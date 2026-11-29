@@ -31,3 +31,9 @@ jobs:
       cargo_pretest: 'run -p native'
       cargo_test: 'test --release --test benchmarks'
       cargo_args: '--locked'
+
+  promote:
+    needs: [test, benchmarks]
+    uses: intisy/workflows/.github/workflows/promote.yml@main
+    permissions:
+      contents: write
