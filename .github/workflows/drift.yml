@@ -7,10 +7,10 @@ permissions:
 
 jobs:
   drift:
-    uses: intisy/workflows/.github/workflows/drift.yml@main
+    uses: naula/workflows/.github/workflows/drift.yml@main
     with:
-      kit_repository: weivel/conformance
-      kit_ref: c0fa305065737c9c237f7202460cf4c744ecd634
+      naula_ref: 93491b06791c361ff768f234658f532dec3922da
+      kit_path: siblings/conformance
       role: rust
       language: rust
       checks: purity names parity layers
