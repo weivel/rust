@@ -1,25 +1,57 @@
 {
-  "format": 1,
-  "importName": "rust",
+  "format": 2,
+  "name": "rust",
   "description": "The Rust language implementation of weivel: it loads the C core its caller names and decides nothing itself.",
   "topics": [
     "weivel"
   ],
+  "implements": [
+    {
+      "id": "git:8f2dedf283e6b152c703cce2dff8e6bb30f589ba",
+      "at": [
+        "github:1426141679"
+      ],
+      "version": 1
+    },
+    {
+      "id": "git:48f4f179323bba14d0bbde60183da7c9d50acdbb",
+      "at": [
+        "github:1455223370"
+      ],
+      "version": 1
+    },
+    {
+      "id": "git:d343862b1b1c21340122e4cc3c30793431ffad22",
+      "at": [
+        "github:1456093642"
+      ],
+      "version": 1
+    }
+  ],
   "dependencies": [
     {
-      "id": "github:1455223370",
-      "importName": "core",
-      "commit": "15800809b3ee4fdb7aba4d43fe2e6f3015ab26a6"
+      "id": "git:48f4f179323bba14d0bbde60183da7c9d50acdbb",
+      "at": [
+        "github:1455223370"
+      ],
+      "commit": "44018c4a76c7d0c980cc9b111f23b4cb41a5c76c",
+      "path": "siblings/core"
     },
     {
-      "id": "github:1456093642",
-      "importName": "standard",
-      "commit": "e363eec3c63255be293357349a6a15fec9827f1b"
+      "id": "git:d343862b1b1c21340122e4cc3c30793431ffad22",
+      "at": [
+        "github:1456093642"
+      ],
+      "commit": "d607e748dd289571d74e489b621e5110131945dd",
+      "path": "siblings/standard"
     },
     {
-      "id": "github:1426141679",
-      "importName": "conformance",
-      "commit": "c0fa305065737c9c237f7202460cf4c744ecd634"
+      "id": "git:8f2dedf283e6b152c703cce2dff8e6bb30f589ba",
+      "at": [
+        "github:1426141679"
+      ],
+      "commit": "865531d81cd3abf74357ce55d3cfd6f9bd75dbdd",
+      "path": "siblings/conformance"
     }
   ]
 }
