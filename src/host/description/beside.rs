@@ -27,6 +27,44 @@ pub struct UnboundDefinition {
     inner: Arc<UnboundInner>,
 }
 
+/// Why an [`UnboundDefinition`] could not be bound.
+#[derive(Debug)]
+pub enum UnboundRefusal {
+    /// It was answered with no description beside it.
+    Undescribed,
+    /// The answer that carried it has ended, or the library it lies in has closed.
+    AnswerEnded,
+    /// The standard's check refused its description, with the check's answer.
+    CheckRefused(Answer),
+    /// Its description passed the check, and this binding cannot bind it, saying why.
+    Unbindable(String),
+}
+
+impl fmt::Display for UnboundRefusal {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            UnboundRefusal::Undescribed => {
+                formatter.write_str("it was answered with no description beside it")
+            }
+            UnboundRefusal::AnswerEnded => formatter.write_str(
+                "the answer that carried it has ended, or the library it lies in has closed",
+            ),
+            UnboundRefusal::CheckRefused(answer) => {
+                write!(
+                    formatter,
+                    "the standard's check refused its description: {answer}"
+                )
+            }
+            UnboundRefusal::Unbindable(why) => write!(
+                formatter,
+                "its description passed the check, and this binding cannot bind it: {why}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for UnboundRefusal {}
+
 impl fmt::Debug for UnboundDefinition {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -66,37 +104,34 @@ impl UnboundDefinition {
         self.inner.description != 0
     }
 
-    /// Checks its description by `check` alone, then binds it through that description.
-    ///
-    /// Answers the caller's mistake for a definition answered with no description, one the check refuses, one this
-    /// binding cannot bind, or one whose answer has ended; the check's own refusal when memory runs out.
-    pub fn bind(&self, check: &dyn DescriptionCheck) -> Result<BoundDefinition, Answer> {
+    /// Checks its description by `check` alone, then binds it through that description, answering what stood in
+    /// the way when it cannot.
+    pub fn bind(&self, check: &dyn DescriptionCheck) -> Result<BoundDefinition, UnboundRefusal> {
         let inner = &self.inner;
         if !self.is_described() {
-            return Err(Answer::Mistake(
-                "the definition was answered with no description beside it".to_owned(),
-            ));
+            return Err(UnboundRefusal::Undescribed);
         }
-        let ended = || {
-            Answer::Mistake(
-                "the definition was carried by an answer that has ended, and lives only as long as that answer"
-                    .to_owned(),
-            )
-        };
         let _running = match &inner.environment.scope {
-            Some(scope) => Some(scope.enter().ok_or_else(ended)?),
+            Some(scope) => Some(scope.enter().ok_or(UnboundRefusal::AnswerEnded)?),
             None => None,
         };
-        let _mapped = inner.environment.mapping.hold().ok_or_else(ended)?;
-        check.check_alone(&DescribedDefinition::pair(
-            inner.description,
-            inner.definition,
-        ))?;
+        let _mapped = inner
+            .environment
+            .mapping
+            .hold()
+            .ok_or(UnboundRefusal::AnswerEnded)?;
+        check
+            .check_alone(&DescribedDefinition::pair(
+                inner.description,
+                inner.definition,
+            ))
+            .map_err(UnboundRefusal::CheckRefused)?;
         // SAFETY: the check passed the description, and its library is held mapped across the read.
-        let read = unsafe { reader::read(inner.description) }.map_err(Answer::Mistake)?;
+        let read =
+            unsafe { reader::read(inner.description) }.map_err(UnboundRefusal::Unbindable)?;
         let bound = Binding::new(read)
             .and_then(|binding| binding.bind(inner.definition, inner.environment.clone()))
-            .map_err(Answer::Mistake)?;
+            .map_err(UnboundRefusal::Unbindable)?;
         if let Some(kept) = inner.keeper.get() {
             bound.kept_by(kept.clone());
         }
@@ -459,7 +494,10 @@ mod tests {
         let (answers, offers) = offered(&holder(Some(vec![offer]), 1));
         let unbound = unbound_of(&offers[0]).expect("the offer carries its definition");
         assert!(!unbound.is_described());
-        assert!(matches!(unbound.bind(&check), Err(Answer::Mistake(_))));
+        assert!(matches!(
+            unbound.bind(&check),
+            Err(UnboundRefusal::Undescribed)
+        ));
         assert!(check.checked.lock().expect("the record").is_empty());
         answers.release();
     }
@@ -472,7 +510,10 @@ mod tests {
         };
         let (answers, offers) = offered(&holder(Some(vec![described_echo(c"alpha")]), 1));
         let unbound = unbound_of(&offers[0]).expect("the offer carries its definition");
-        assert!(matches!(unbound.bind(&check), Err(Answer::Mistake(_))));
+        assert!(matches!(
+            unbound.bind(&check),
+            Err(UnboundRefusal::CheckRefused(Answer::Mistake(_)))
+        ));
         answers.release();
     }
 
@@ -494,8 +535,47 @@ mod tests {
         answers.release();
         assert!(matches!(
             unbound.bind(&Check::default()),
-            Err(Answer::Mistake(_))
+            Err(UnboundRefusal::AnswerEnded)
         ));
+    }
+
+    #[test]
+    fn a_description_the_check_passes_and_this_binding_cannot_bind_is_told_apart() {
+        let unheld = description(
+            c"unheld",
+            vec![described_type(
+                c"echo",
+                24,
+                vec![size_member(), member(c"context", 8, KIND_CONTEXT)],
+            )],
+            c"plugin_name",
+            vec![
+                parameter(c"context", KIND_CONTEXT, ROLE_INPUT, 0, None),
+                parameter(c"name", KIND_TEXT, ROLE_ANSWER, 0, None),
+            ],
+        );
+        let offer = Offer {
+            definition: echo(c"alpha"),
+            description: unheld,
+        };
+        let (answers, offers) = offered(&holder(Some(vec![offer]), 1));
+        let unbound = unbound_of(&offers[0]).expect("the offer carries its definition");
+        assert!(matches!(
+            unbound.bind(&Check::default()),
+            Err(UnboundRefusal::Unbindable(_))
+        ));
+        answers.release();
+    }
+
+    #[test]
+    fn a_bound_definition_keeps_the_answer_that_carried_it() {
+        let (answers, offers) = offered(&holder(Some(vec![described_echo(c"alpha")]), 1));
+        let unbound = unbound_of(&offers[0]).expect("the offer carries its definition");
+        let bound = unbound
+            .bind(&Check::default())
+            .expect("the definition binds");
+        drop((answers, offers, unbound));
+        assert_eq!(name_of(&bound), "alpha");
     }
 
     #[test]

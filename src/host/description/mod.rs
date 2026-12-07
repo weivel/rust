@@ -27,7 +27,7 @@ mod stack;
 mod value;
 mod write;
 
-pub use beside::UnboundDefinition;
+pub use beside::{UnboundDefinition, UnboundRefusal};
 pub use definition::BoundDefinition;
 pub(crate) use definition::{bind_described, contract_of};
 pub use holdings::DescribedHandle;
