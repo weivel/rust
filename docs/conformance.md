@@ -32,12 +32,13 @@ answers `record`, `exit` and `exitsNonZero` from the record and the exit code.
 The test plugins realise every step, action, method and implementation the kit's host doc defines, through the
 services the program offered them: `log` through `Log`, `logSetting` and `set` through `Config`, `absent` through a get
 that answers nothing, `provide` writing `provided <id>`, or `refused contract-mismatch <operation>` for the refusal
-the host's contract check answers.
+the host's contract check answers, and `callScoped` calling `plugin_name` of the definition its scope answered under
+an id, writing `<id> answered <name>`, or `<id> absent` when the get answers nothing.
 
 ## Which vectors the crate sits
 
-Every one, 94 at the pinned kit, with no `layer-exempt` line: `consume` 2, `description` 6, `description/binding` 24,
-`host` 32, `host/contract` 6, `library` 14, `lifecycle` 6, `want` 4. Each is one test named after its id, so the id
+Every one, 111 at the pinned kit, with no `layer-exempt` line: `consume` 2, `description` 6, `description/binding` 24,
+`host` 49, `host/contract` 6, `library` 14, `lifecycle` 6, `want` 4. Each is one test named after its id, so the id
 stands alone in the test sources as the kit's `layers` check asks, and a coverage test holds the suite's list to the
 pinned kit's vector directory both ways. A `library` vector reads the `echo` library's definition through the address
 the host registered, as `echo.h` lays it out, which is the one `unsafe` of the module, and reads the address each

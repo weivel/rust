@@ -69,8 +69,12 @@ impl PluginRun {
         log: ProgramLog,
         libraries: &[LoadedLibrary],
     ) -> PluginRun {
-        let mut scopes =
-            PluginScopes::new(host.clone(), standard.service_ids().clone(), log.clone());
+        let mut scopes = PluginScopes::new(
+            host.clone(),
+            standard.service_ids().clone(),
+            Arc::new(standard.descriptions().clone()),
+            log.clone(),
+        );
         scopes.ask_of(libraries);
         PluginRun {
             host,
@@ -95,7 +99,10 @@ impl PluginRun {
             Ok(handle) => handle,
             Err(detail) => return refused(planned, &detail),
         };
-        let scope = match self.scopes.open(handle, &planned.manifest) {
+        let scope = match self
+            .scopes
+            .open(handle, &planned.manifest, &self.others_of(handle))
+        {
             ScopeOpening::Opened(scope) => scope,
             ScopeOpening::Refused(detail) => return refused(planned, &detail),
         };
@@ -105,6 +112,15 @@ impl PluginRun {
             self.with_plugin(handle, |plugin| plugin.activated = true);
         }
         outcome
+    }
+
+    /// Every plugin the run registered but `handle`.
+    fn others_of(&self, handle: Handle) -> Vec<Handle> {
+        self.registered()
+            .iter()
+            .map(|plugin| plugin.handle)
+            .filter(|other| *other != handle)
+            .collect()
     }
 
     fn with_plugin(&self, handle: Handle, change: impl FnOnce(&mut RunPlugin)) {

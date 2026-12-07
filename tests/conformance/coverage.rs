@@ -14,5 +14,5 @@ fn every_vector_of_the_kit_has_a_test_and_no_test_names_another() {
         .map(|id| (*id).to_owned())
         .collect();
     assert_eq!(tested, in_the_kit);
-    assert_eq!(tested.len(), 94);
+    assert_eq!(tested.len(), 111);
 }

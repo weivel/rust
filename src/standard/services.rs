@@ -4,7 +4,8 @@
 
 use crate::context::Object;
 use crate::host::{
-    Answers, BoundDefinition, DescribedAnswer, DescribedCallError, Inputs, Members, Tree, Value,
+    Answers, BoundDefinition, DescribedAnswer, DescribedCallError, Inputs, Members, Tree,
+    UnboundDefinition, Value,
 };
 
 const SETTING_TEXT: u32 = 1;
@@ -346,6 +347,43 @@ pub struct Scope {
     pub paths: Option<BoundDefinition>,
     /// Its log, when the provider offers the plugin one.
     pub log: Option<BoundDefinition>,
+    /// The further services it answers beside the four, in its order; none from a provider writing nothing past
+    /// `storage`.
+    pub services: Vec<ScopeService>,
+}
+
+/// A further service a scope answers its plugin, `weivel_standard_scope_service`: a definition made for that plugin
+/// alone, under an id its provider names.
+#[derive(Debug, Clone)]
+pub struct ScopeService {
+    /// Its id, none for NULL.
+    pub id: Option<String>,
+    /// Its definition, none for NULL, bound through the description beside it only once its reader binds it.
+    pub definition: Option<UnboundDefinition>,
+}
+
+fn scope_services(members: &Members) -> Vec<ScopeService> {
+    let Some(Value::Array(services)) = member(members, "services") else {
+        return Vec::new();
+    };
+    services
+        .iter()
+        .map(|service| {
+            let Value::Struct(service) = service else {
+                return ScopeService {
+                    id: None,
+                    definition: None,
+                };
+            };
+            ScopeService {
+                id: text_member(service, "id"),
+                definition: match member(service, "definition") {
+                    Some(Value::Unbound(unbound)) => Some(unbound.clone()),
+                    _ => None,
+                },
+            }
+        })
+        .collect()
 }
 
 impl Scope {
@@ -386,6 +424,7 @@ impl Scopes {
                 secrets: definition_member(&members, "secrets"),
                 paths: definition_member(&members, "paths"),
                 log: definition_member(&members, "log"),
+                services: scope_services(&members),
                 answers,
             }
         }))
