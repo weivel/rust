@@ -195,6 +195,7 @@ layer_vectors! {
     a_scope_service_under_a_withheld_standard_id_refuses_its_plugin => "host/a-scope-service-under-a-withheld-standard-id-refuses-its-plugin",
     a_scope_service_under_an_empty_id_refuses_its_plugin => "host/a-scope-service-under-an-empty-id-refuses-its-plugin",
     a_scope_service_under_an_id_another_plugin_provides_refuses_its_plugin => "host/a-scope-service-under-an-id-another-plugin-provides-refuses-its-plugin",
+    a_scope_service_whose_description_breaks_only_a_convention_refuses_its_plugin => "host/a-scope-service-whose-description-breaks-only-a-convention-refuses-its-plugin",
     a_scope_service_whose_description_fails_the_check_refuses_its_plugin => "host/a-scope-service-whose-description-fails-the-check-refuses-its-plugin",
     a_scope_service_with_a_null_definition_refuses_its_plugin => "host/a-scope-service-with-a-null-definition-refuses-its-plugin",
     a_scope_service_without_a_description_refuses_its_plugin => "host/a-scope-service-without-a-description-refuses-its-plugin",
