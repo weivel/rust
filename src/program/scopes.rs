@@ -8,26 +8,54 @@ use crate::core::Handle;
 use crate::host::{BoundDefinition, DescriptionCheck, Host, LoadedLibrary, PluginOffer};
 use crate::standard::{Scope, ScopeService, Scopes, StandardServiceIds};
 
-/// A plugin's scope once opened: its definitions offered to it alone, until [`OpenedScope::release`] withdraws them
-/// and frees it.
-#[derive(Default)]
-pub(super) struct OpenedScope {
-    offers: Vec<PluginOffer>,
-    scope: Option<Scope>,
+/// An offer a released scope withdraws before the scope is handed back.
+pub(super) trait Withdrawable {
+    fn withdraw(&self) -> Result<(), String>;
 }
 
-impl OpenedScope {
+impl Withdrawable for PluginOffer {
+    fn withdraw(&self) -> Result<(), String> {
+        PluginOffer::withdraw(self)
+            .map(|_| ())
+            .map_err(|answer| format!("{} could not be withdrawn: {answer}", self.id()))
+    }
+}
+
+/// What a scope's provider answered, handed back once nothing is offered of it.
+pub(super) trait HandedBack {
+    fn release(&self);
+}
+
+impl HandedBack for Scope {
+    fn release(&self) {
+        Scope::release(self);
+    }
+}
+
+/// A plugin's scope once opened: its definitions offered to it alone, until [`OpenedScope::release`] withdraws them
+/// and frees it.
+pub(super) struct OpenedScope<Offer = PluginOffer, Answered = Scope> {
+    offers: Vec<Offer>,
+    scope: Option<Answered>,
+}
+
+impl<Offer, Answered> Default for OpenedScope<Offer, Answered> {
+    fn default() -> Self {
+        OpenedScope {
+            offers: Vec::new(),
+            scope: None,
+        }
+    }
+}
+
+impl<Offer: Withdrawable, Answered: HandedBack> OpenedScope<Offer, Answered> {
     /// Withdraws every offer, then frees the scope, each whatever became of the one before, answering every failure.
+    /// No offer outlives the scope, so a plugin never resolves a definition its provider has freed.
     pub(super) fn release(&mut self) -> Vec<String> {
         let failures = self
             .offers
             .drain(..)
-            .filter_map(|offer| {
-                offer
-                    .withdraw()
-                    .err()
-                    .map(|answer| format!("{} could not be withdrawn: {answer}", offer.id()))
-            })
+            .filter_map(|offer| offer.withdraw().err())
             .collect();
         if let Some(scope) = self.scope.take() {
             scope.release();
@@ -99,7 +127,7 @@ fn judged_further_service(
     let definition = match &service.definition {
         Some(unbound) => Some(unbound.bind(check).map_err(|answer| {
             format!(
-                "its scope answers the further service {} with a description the standard refuses: {answer}",
+                "its scope answers the further service {}, which could not be bound: {answer}",
                 shown(&service.id)
             )
         })?),
@@ -322,5 +350,49 @@ mod tests {
         let member = judged("stub.null", false).expect("nothing refuses it before its offer");
         assert_eq!(member.id.as_deref(), Some("stub.null"));
         assert!(member.definition.is_none());
+    }
+
+    struct Recorded {
+        steps: Arc<std::sync::Mutex<String>>,
+        step: char,
+    }
+
+    impl Recorded {
+        fn record(&self) {
+            self.steps.lock().expect("the steps").push(self.step);
+        }
+    }
+
+    impl Withdrawable for Recorded {
+        fn withdraw(&self) -> Result<(), String> {
+            self.record();
+            Err(format!("{} refused", self.step))
+        }
+    }
+
+    impl HandedBack for Recorded {
+        fn release(&self) {
+            self.record();
+        }
+    }
+
+    #[test]
+    fn a_scope_is_handed_back_only_once_every_offer_was_withdrawn() {
+        let steps = Arc::new(std::sync::Mutex::new(String::new()));
+        let recorded = |step| Recorded {
+            steps: steps.clone(),
+            step,
+        };
+        let mut opened = OpenedScope {
+            offers: vec![recorded('w'), recorded('w')],
+            scope: Some(recorded('r')),
+        };
+        let failures = opened.release();
+        assert_eq!(*steps.lock().expect("the steps"), "wwr");
+        assert_eq!(
+            failures.len(),
+            2,
+            "a refused withdrawal never stops the next"
+        );
     }
 }
