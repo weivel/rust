@@ -7,8 +7,9 @@ use std::collections::BTreeSet;
 use std::mem::offset_of;
 
 use super::abi::{
-    self, DEPTH_LIMIT, KIND_ARRAY, KIND_BYTES, KIND_DEFINITION, KIND_HANDLE, KIND_POINTER,
-    KIND_STRUCT, KIND_TEXT, KIND_TEXTS, KIND_VALUE, ValueEntry, ValueNode,
+    self, DEPTH_LIMIT, KIND_ARRAY, KIND_BYTES, KIND_DEFINITION, KIND_DESCRIBED_DEFINITION,
+    KIND_HANDLE, KIND_POINTER, KIND_STRUCT, KIND_TEXT, KIND_TEXTS, KIND_VALUE, ValueEntry,
+    ValueNode,
 };
 use super::described::{Member, Parameter};
 use super::layouts::{LaidOut, Layouts};
@@ -22,6 +23,8 @@ pub(crate) trait Answering {
     fn handle(&mut self, pointer: usize, type_name: &str, release: Option<&str>) -> Value;
     /// The definition at `pointer`, of the struct `type_name`, which a nested description describes.
     fn definition(&mut self, pointer: usize, type_name: &str) -> Result<Value, String>;
+    /// The definition at `definition`, described by the description at `description`, or 0 for none, left unbound.
+    fn described_beside(&mut self, definition: usize, description: usize) -> Value;
 }
 
 /// Reads answers back from the memory their provider filled.
@@ -180,6 +183,11 @@ fn pointer_answer(
     }
 }
 
+/// Whether `kind` points at as many items as the member counting it says.
+fn is_counted_pointer(kind: u32) -> bool {
+    matches!(kind, KIND_ARRAY | KIND_TEXTS | KIND_BYTES)
+}
+
 fn an_answer() -> String {
     "an answer".to_owned()
 }
@@ -254,6 +262,27 @@ impl<'layouts> Walk<'layouts, '_> {
                 .count_offset
                 // SAFETY: a count is a SIZE member of the same struct.
                 .map_or(0, |offset| unsafe { get::<usize>(address + offset) });
+            if member.kind == KIND_DESCRIBED_DEFINITION {
+                // SAFETY: as the caller promised.
+                unsafe {
+                    self.described_beside(
+                        address + member.offset,
+                        visible.description_offset.map(|offset| address + offset),
+                        position,
+                        &mut members,
+                    )
+                };
+                continue;
+            }
+            if count > 0 && is_counted_pointer(member.kind) {
+                // SAFETY: a counted member is a pointer.
+                if unsafe { get::<usize>(address + member.offset) } == 0 {
+                    return Err(format!(
+                        "an answer holds {}.{} as NULL beside a count of {count}",
+                        described.name, member.name
+                    ));
+                }
+            }
             // SAFETY: as the caller promised.
             unsafe {
                 self.member(
@@ -269,6 +298,34 @@ impl<'layouts> Walk<'layouts, '_> {
         }
         self.parts[at].value = Value::Struct(members);
         Ok(())
+    }
+
+    /// Puts the definition at `definition` into `members`, unbound beside the description at `description`, or
+    /// nothing for NULL.
+    ///
+    /// # Safety
+    /// `definition` and `description` hold the pointers of one struct's members, as its provider filled them.
+    unsafe fn described_beside(
+        &mut self,
+        definition: usize,
+        description: Option<usize>,
+        position: u32,
+        members: &mut Members,
+    ) {
+        // SAFETY: as the caller promised.
+        let (definition, description) = unsafe {
+            (
+                get::<usize>(definition),
+                description.map_or(0, |address| get::<usize>(address)),
+            )
+        };
+        if definition == 0 {
+            return;
+        }
+        members.push_named(
+            position,
+            self.answering.described_beside(definition, description),
+        );
     }
 
     /// Reads one member into `members`, the struct at `at`, a struct or a node it reaches by a visit of its own.

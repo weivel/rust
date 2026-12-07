@@ -380,7 +380,7 @@ impl Host {
                 )));
             };
             let described = binary.described(&contract.description, 0)?;
-            check.check_contract(&described)?;
+            check.check_alone(&described)?;
             let (operations, enums) = contract_of(&described).map_err(Answer::Mistake)?;
             self.shared
                 .contexts

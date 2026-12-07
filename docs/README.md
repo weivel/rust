@@ -2,7 +2,7 @@ The Rust language implementation of weivel, for a host written in Rust that runs
 
 - [benchmarks.md](benchmarks.md) - `benchmarks`: the gates, what each times against what, how they sample, and how a run measures
 - [building.md](building.md) - how to build the crate and the native siblings its tests load, and run its tests and the kit's drift checks
-- [conformance.md](conformance.md) - `conformance`: the driver for the layer suite, the `host` vectors run through the host program, and the 94 vectors the crate sits
+- [conformance.md](conformance.md) - `conformance`: the driver for the layer suite, the `host` vectors run through the host program, and the 112 vectors the crate sits
 - [context.md](context.md) - `context`: a plugin's context, its calls, `Pending`, and the surface a host builds contexts through
 - [core.md](core.md) - `core`: loading the core's binary, the hand declarations and the tests that hold them, and the one wrapper every call goes through with its lock, drain, answers, dispatch, sink and deadline hooks
 - [descriptions.md](descriptions.md) - `host`'s described definitions: the load, the values a call takes and answers, handles, carried definitions, enums and blocking

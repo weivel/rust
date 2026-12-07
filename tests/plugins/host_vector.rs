@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 use weivel_rust::conformance::{HOST_VECTOR_BOUND, PLUGIN_WORDS_DIRECTORY, run_pointer_file};
 use weivel_rust::context::Context;
 use weivel_rust::core::Answer;
-use weivel_rust::host::{MethodResult, Methods, Tree};
+use weivel_rust::host::{
+    BoundDefinition, DescribedAnswer, Inputs, MethodResult, Methods, Tree, Value,
+};
 use weivel_rust::standard::{Config, Json, Log, LogLevel, Setting, StandardJson};
 
 const POLL: Duration = Duration::from_millis(5);
@@ -215,6 +217,8 @@ impl Run {
             Ok(())
         } else if step.contains_key("provide") {
             self.provide(&text("provide"))
+        } else if step.contains_key("callScoped") {
+            self.call_scoped(&text("callScoped"))
         } else {
             Err(text("throw"))
         }
@@ -232,6 +236,30 @@ impl Run {
             std::thread::sleep(POLL);
         }
         Ok(())
+    }
+
+    /// Calls `plugin_name` of the definition the plugin gets under `id`, writing what it answered, or that the get
+    /// answered nothing.
+    fn call_scoped(&self, id: &str) -> Result<(), String> {
+        let object = match self.context.get(id) {
+            Ok(object) => object,
+            Err(Answer::Absent) => return self.info(&format!("{id} absent")),
+            Err(other) => return Err(format!("{id} was refused: {other}")),
+        };
+        let bound = object
+            .downcast_ref::<BoundDefinition>()
+            .ok_or_else(|| format!("{id} is no described definition"))?;
+        let answered = bound
+            .call("plugin_name", &Inputs::new())
+            .map_err(|refused| refused.to_string())?;
+        let name = match answered {
+            DescribedAnswer::Answered(answers) => match answers.values().get("name") {
+                Some(Value::Text(Some(name))) => name.clone(),
+                other => return Err(format!("{id} answered {other:?} for a name")),
+            },
+            DescribedAnswer::None => return Err(format!("{id} answered no name")),
+        };
+        self.info(&format!("{id} answered {name}"))
     }
 
     /// Provides the implementation of `id` its `implements` names, writing how the provide came out; it never fails.
