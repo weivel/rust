@@ -61,6 +61,56 @@ fn shown(id: &Option<String>) -> &str {
     id.as_deref().unwrap_or("(no id)")
 }
 
+fn is_standard_id(ids: &StandardServiceIds, id: &str) -> bool {
+    [
+        &ids.config,
+        &ids.secrets,
+        &ids.paths,
+        &ids.log,
+        &ids.host,
+        &ids.scope,
+    ]
+    .into_iter()
+    .any(|standard| standard == id)
+}
+
+/// One further service judged before anything is offered, its definition bound through the description beside it once
+/// `check` alone passed that description, or why its plugin is refused; `provided_elsewhere` answers whether another
+/// plugin registered an id. A NULL or empty id, a NULL definition, an id given twice and an id a loaded library
+/// declares are each refused as the service is offered, so none is judged twice here.
+fn judged_further_service(
+    ids: &StandardServiceIds,
+    service: &ScopeService,
+    provided_elsewhere: impl Fn(&str) -> bool,
+    check: &dyn DescriptionCheck,
+) -> Result<ScopeMember, String> {
+    if let Some(id) = &service.id {
+        if is_standard_id(ids, id) {
+            return Err(format!(
+                "its scope answers a further service under {id}, one of the standard's own ids"
+            ));
+        }
+        if provided_elsewhere(id) {
+            return Err(format!(
+                "its scope answers a further service under {id}, which another plugin provides"
+            ));
+        }
+    }
+    let definition = match &service.definition {
+        Some(unbound) => Some(unbound.bind(check).map_err(|answer| {
+            format!(
+                "its scope answers the further service {} with a description the standard refuses: {answer}",
+                shown(&service.id)
+            )
+        })?),
+        None => None,
+    };
+    Ok(ScopeMember {
+        id: service.id.clone(),
+        definition,
+    })
+}
+
 impl PluginScopes {
     pub(super) fn new(
         host: Host,
@@ -151,53 +201,17 @@ impl PluginScopes {
         Ok(standard.chain(further).collect())
     }
 
-    /// One further service, its definition bound, or why its plugin is refused. A NULL or empty id, a NULL definition,
-    /// an id given twice and an id a loaded library declares are each refused as the service is offered, so none is
-    /// judged twice here.
     fn further_member(
         &self,
         service: &ScopeService,
         others: &[Handle],
     ) -> Result<ScopeMember, String> {
-        if let Some(id) = &service.id {
-            if self.is_standard_id(id) {
-                return Err(format!(
-                    "its scope answers a further service under {id}, one of the standard's own ids"
-                ));
-            }
-            if self.another_provides(others, id) {
-                return Err(format!(
-                    "its scope answers a further service under {id}, which another plugin provides"
-                ));
-            }
-        }
-        let definition = match &service.definition {
-            Some(unbound) => Some(unbound.bind(self.check.as_ref()).map_err(|answer| {
-                format!(
-                    "its scope answers the further service {} with a description the standard refuses: {answer}",
-                    shown(&service.id)
-                )
-            })?),
-            None => None,
-        };
-        Ok(ScopeMember {
-            id: service.id.clone(),
-            definition,
-        })
-    }
-
-    fn is_standard_id(&self, id: &str) -> bool {
-        let ids = &self.ids;
-        [
-            &ids.config,
-            &ids.secrets,
-            &ids.paths,
-            &ids.log,
-            &ids.host,
-            &ids.scope,
-        ]
-        .into_iter()
-        .any(|standard| standard == id)
+        judged_further_service(
+            &self.ids,
+            service,
+            |id| self.another_provides(others, id),
+            self.check.as_ref(),
+        )
     }
 
     fn another_provides(&self, others: &[Handle], id: &str) -> bool {
@@ -235,5 +249,78 @@ impl PluginScopes {
             offers.push(offer);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::{Answer, DescribedDefinition};
+
+    struct NothingChecked;
+
+    impl DescriptionCheck for NothingChecked {
+        fn check(&self, _: &DescribedDefinition) -> Result<(), Answer> {
+            unreachable!("a further service is never held to its answered_by")
+        }
+
+        fn check_alone(&self, _: &DescribedDefinition) -> Result<(), Answer> {
+            unreachable!("a service with no definition binds nothing")
+        }
+    }
+
+    fn standard_ids() -> StandardServiceIds {
+        StandardServiceIds {
+            config: "weivel.config".to_owned(),
+            secrets: "weivel.secrets".to_owned(),
+            paths: "weivel.paths".to_owned(),
+            log: "weivel.log".to_owned(),
+            scope: "weivel.scope".to_owned(),
+            host: "weivel.host".to_owned(),
+        }
+    }
+
+    fn judged(id: &str, provided_elsewhere: bool) -> Result<ScopeMember, String> {
+        let service = ScopeService {
+            id: Some(id.to_owned()),
+            definition: None,
+        };
+        judged_further_service(
+            &standard_ids(),
+            &service,
+            |_| provided_elsewhere,
+            &NothingChecked,
+        )
+    }
+
+    #[test]
+    fn a_further_service_under_any_of_the_standards_six_ids_is_refused() {
+        for id in [
+            "weivel.config",
+            "weivel.secrets",
+            "weivel.paths",
+            "weivel.log",
+            "weivel.scope",
+            "weivel.host",
+        ] {
+            let refused = judged(id, false).err().unwrap_or_default();
+            assert!(
+                refused.contains("the standard's own ids"),
+                "{id}: {refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_further_service_under_an_id_another_plugin_provides_is_refused() {
+        let refused = judged("gamma:accounts", true).err().unwrap_or_default();
+        assert!(refused.contains("another plugin provides"), "{refused}");
+    }
+
+    #[test]
+    fn a_further_service_with_no_definition_is_left_to_its_offer() {
+        let member = judged("stub.null", false).expect("nothing refuses it before its offer");
+        assert_eq!(member.id.as_deref(), Some("stub.null"));
+        assert!(member.definition.is_none());
     }
 }
