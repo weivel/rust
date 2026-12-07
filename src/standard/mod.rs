@@ -23,5 +23,6 @@ pub use description::StandardDescriptions;
 pub use json::{Json, JsonRefusal, StandardJson};
 pub use services::{
     ActionEnding, Config, HostOutcome, HostPlan, HostProvider, Log, LogLevel, NextTick, Paths,
-    PlannedLibrary, PlannedPlugin, Scope, Scopes, Secrets, Setting, host_modes, plugin_states,
+    PlannedLibrary, PlannedPlugin, Scope, ScopeService, Scopes, Secrets, Setting, host_modes,
+    plugin_states,
 };

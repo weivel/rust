@@ -24,8 +24,9 @@ a document reaches them only as values the standard read.
 
 `StandardDescriptions` is the host's `DescriptionCheck`: a description a C library's service declares is checked
 whole with `weivel_standard_description_check`, then held to the definition its service's symbol answered with
-`weivel_standard_description_answers`, and a contract's description, which describes a definition the library serves
-none of, is checked whole alone. A refusal of either is the caller's mistake naming the check and the path it refused
+`weivel_standard_description_answers`, and a description no definition's symbol answered is checked whole alone, as a
+contract's is, which describes a definition the library serves none of, and a definition's described beside it, which
+is made at run time. A refusal of either is the caller's mistake naming the check and the path it refused
 at.
 
 ## Typed access to the standard's services
@@ -41,7 +42,7 @@ first shape that the provider does not offer is the caller's mistake, calling no
 | `Secrets` | `weivel_standard_secrets` | `get`, `set` and `remove` of bytes |
 | `Paths` | `weivel_standard_paths` | `cache`, `config` and `plugin`, each an absolute directory |
 | `Log` | `weivel_standard_log` | `write` of an entry at a `LogLevel`, with fields as a record |
-| `Scopes` | `weivel_standard_scopes` | `open` of one plugin's `Scope`: its config, secrets, paths and log, each the plugin's alone until `Scope::release` |
+| `Scopes` | `weivel_standard_scopes` | `open` of one plugin's `Scope`: its config, secrets, paths and log, and each further `ScopeService` beside them, an id and an `UnboundDefinition`, each the plugin's alone until `Scope::release` |
 | `HostProvider` | `weivel_standard_host` | `start`, answering a `HostPlan`; `started`, told each `HostOutcome`; `tick`, answering a `NextTick`; `finished`, told an `ActionEnding`; `stop`, answering the exit code |
 
 `Config`, `Secrets`, `Paths` and `Log` are made from the object a plugin's context resolved, `Scopes` and
