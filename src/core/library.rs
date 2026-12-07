@@ -60,6 +60,14 @@ pub struct DescribedDefinition {
 }
 
 impl DescribedDefinition {
+    /// The description at `description` beside the definition at `definition`.
+    pub(crate) fn pair(description: usize, definition: usize) -> DescribedDefinition {
+        DescribedDefinition {
+            description,
+            definition,
+        }
+    }
+
     /// The address of the `weivel_standard_description` the description symbol answered.
     pub fn description_address(&self) -> usize {
         self.description

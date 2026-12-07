@@ -41,6 +41,7 @@ const STEP_KINDS: &[&str] = &[
     "pause",
     "throw",
     "provide",
+    "callScoped",
 ];
 const ACTION_KINDS: &[&str] = &["echo", "answer", "throw"];
 const LONGEST_PAUSE: i64 = 10_000;
@@ -151,7 +152,9 @@ fn is_step_of_its_kind(step: &Members) -> bool {
         return false;
     }
     match *kind {
-        "waitFor" | "provide" => step[*kind].as_text().is_some_and(|text| !text.is_empty()),
+        "waitFor" | "provide" | "callScoped" => {
+            step[*kind].as_text().is_some_and(|text| !text.is_empty())
+        }
         "pause" => step[*kind].as_number().is_some_and(|millis| {
             millis.fract() == 0.0 && (1.0..=LONGEST_PAUSE as f64).contains(&millis)
         }),

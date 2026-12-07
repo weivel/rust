@@ -114,7 +114,8 @@ pub trait DescriptionCheck: Send + Sync {
     /// Checks `described`, answering why not when it fails.
     fn check(&self, described: &DescribedDefinition) -> Result<(), Answer>;
 
-    /// Checks the description a C library publishes as a contract, which describes a definition the library serves
-    /// none of, so only the description itself is checked, answering why not when it fails.
-    fn check_contract(&self, description: &DescribedDefinition) -> Result<(), Answer>;
+    /// Checks a description alone, answering why not when it fails: one no definition's symbol answered, as a
+    /// contract's describes a definition its library serves none of, and a definition described beside its
+    /// description is made at run time, so its `answered_by` is never read.
+    fn check_alone(&self, description: &DescribedDefinition) -> Result<(), Answer>;
 }

@@ -31,10 +31,11 @@ the binary closes and how a holder lets go is the same for a bound definition as
 `BoundDefinition::call(operation, inputs)` takes `Inputs`, a map keyed by input parameter name, over one `Value` enum:
 `U32` (an enum's value included), `U64`, `I64`, `F64`, `Size`, `Text` (none for NULL), `Texts`, `Bytes`, `Array`,
 `Struct` (`Members`, a struct's members by name in the order they were put, an answer's in the description's
-order, its names shared with the description rather than copied), `Tree` (the standard's value tree), `Handle` and `Definition`. A
+order, its names shared with the description rather than copied), `Tree` (the standard's value tree), `Handle`, `Definition` and `Unbound`. A
 pointer is what it points at, a counted array, texts or bytes carry their own count, which the binding writes, and a
 left-out input or member is its kind's zero: 0, NULL, an empty array or a value of kind NONE. A leading `size`, every
-count, the context and storage are the binding's: naming one, a name the operation or struct does not take, a value of
+count, the context, storage and a DESCRIPTION member, which the definition described beside it carries, are the
+binding's: naming one, a name the operation or struct does not take, a value of
 another kind than its parameter's, a text holding a NUL, a number in a value tree that is not finite, a key twice in a
 record, or structs nested deeper than `WEIVEL_STANDARD_VALUE_DEPTH_LIMIT` is the caller's mistake, and nothing is
 called. Every input is written into memory of the call's own, which lives until the call answers: cut, with the
@@ -75,6 +76,18 @@ answer carrying a definition; an answer naming no release, as a text the provide
   call through the definition is the caller's mistake, and once the calls running in it have returned, whatever was
   got through it is released, then the answer through the release its description names. The drop of the answer and
   of every clone of the definitions it carried ends it too, and so does the library's unload.
+- **A definition described beside its description is bound only when read.** A DESCRIBED_DEFINITION member is an
+  `UnboundDefinition`, its DESCRIPTION member, the one its `type` names, carried with it and never a member of its own.
+  Nothing of it is checked or bound while the answer holding it is read, so a definition reaching itself through such
+  members never recurses: `UnboundDefinition::bind` hands the description to the host's `DescriptionCheck::check_alone`,
+  the standard's `weivel_standard_description_check` alone, its `answered_by` never read since no function answers a
+  definition made at run time, and only then binds the definition through it. It lives, as everything bound of it
+  does, as long as the answer that carried it. What stands in the way is an `UnboundRefusal`, told apart: no
+  description beside it, the answer that carried it ended, the check's refusal, or a description the check passed that
+  this binding cannot bind.
+- **A counted pointer answered NULL beside a count is a fault.** An ARRAY, TEXTS or BYTES member of an answer that is
+  NULL while the member counting it is above zero refuses the answer, released as any answer whose read failed; NULL
+  beside a count of zero is empty.
 - **Binary lifetime.** A holding outlives the unload, so a bound definition stays callable while its holder holds it,
   and answers `Unloaded` once the binary has closed; each call holds the binary mapped until it returns. The unload
   shuts the library's holdings as it releases them, so a handle or a carried definition that a call still running

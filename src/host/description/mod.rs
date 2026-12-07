@@ -4,6 +4,7 @@
 
 #[forbid(unsafe_code)]
 pub(crate) mod abi;
+mod beside;
 mod definition;
 #[forbid(unsafe_code)]
 mod described;
@@ -26,6 +27,7 @@ mod stack;
 mod value;
 mod write;
 
+pub use beside::{UnboundDefinition, UnboundRefusal};
 pub use definition::BoundDefinition;
 pub(crate) use definition::{bind_described, contract_of};
 pub use holdings::DescribedHandle;
