@@ -8,9 +8,9 @@ use std::ffi::c_char;
 use std::mem::offset_of;
 
 use super::abi::{
-    self, DEPTH_LIMIT, KIND_ARRAY, KIND_BYTES, KIND_CONTEXT, KIND_DEFINITION, KIND_HANDLE,
-    KIND_POINTER, KIND_STORAGE, KIND_STRUCT, KIND_TEXT, KIND_TEXTS, KIND_VALUE, ValueEntry,
-    ValueNode,
+    self, DEPTH_LIMIT, KIND_ARRAY, KIND_BYTES, KIND_CONTEXT, KIND_DEFINITION,
+    KIND_DESCRIBED_DEFINITION, KIND_HANDLE, KIND_POINTER, KIND_STORAGE, KIND_STRUCT, KIND_TEXT,
+    KIND_TEXTS, KIND_VALUE, ValueEntry, ValueNode,
 };
 use super::described::{Member, Parameter};
 use super::invoke::Slot;
@@ -198,7 +198,7 @@ impl<'a> Writer<'a> {
                 self.arena.handles.push(using);
                 Ok(Reached { address, count: 0 })
             }
-            (KIND_DEFINITION, _) => Err(format!(
+            (KIND_DEFINITION | KIND_DESCRIBED_DEFINITION, _) => Err(format!(
                 "{} is a definition, which is no input",
                 self.spelled(place)
             )),

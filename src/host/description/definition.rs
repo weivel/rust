@@ -84,7 +84,7 @@ impl Binding {
 
     /// Binds the definition's struct at `address` in `environment`: its context, every operation's function and every
     /// release read once from it, within the `size` it answered.
-    fn bind(
+    pub(super) fn bind(
         self: &Arc<Binding>,
         address: usize,
         environment: Environment,
@@ -139,6 +139,7 @@ impl Binding {
 
 /// What a bound definition shares with what it was got from: its library's binary, the holdings everything got
 /// through it lives in, and, for a definition an answer carried, the scope that answer ends.
+#[derive(Clone)]
 pub(crate) struct Environment {
     pub(crate) mapping: Mapping,
     pub(crate) holdings: Arc<Holdings>,

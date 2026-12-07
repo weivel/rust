@@ -567,6 +567,12 @@ impl Kept {
                 self.handle = Some(handle.clone());
                 Json::Object(BTreeMap::from([("handle".to_owned(), Json::Text(name))]))
             }
+            Value::Unbound(_) => {
+                return Err(
+                    "a call answered a definition described beside it, which no vector keeps"
+                        .to_owned(),
+                );
+            }
             Value::Definition(definition) => {
                 let name = self.name("a definition")?;
                 self.definition = Some(definition.clone());

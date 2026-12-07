@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
+use super::beside::UnboundDefinition;
 use super::definition::BoundDefinition;
 use super::holdings::{DescribedHandle, KeptAnswer};
 
@@ -47,6 +48,8 @@ pub enum Value {
     Handle(DescribedHandle),
     /// A definition an answer carried, bound from the description nested in its carrier's.
     Definition(BoundDefinition),
+    /// A definition an answer carried beside the description of it, bound only once its reader binds it.
+    Unbound(UnboundDefinition),
 }
 
 /// The standard's value tree, `weivel/value.h`'s node as a Rust value. A record keeps its entries in the provider's

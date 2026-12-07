@@ -2,6 +2,7 @@ The described definitions of the `host` module: a C library's definition bound f
 
 <!-- generated: source-children -->
 - [abi.rs](../../../../../src/host/description/abi.rs) - `description.h` and `value.h`, declared by hand, and the kinds, roles and value kinds they number
+- [beside.rs](../../../../../src/host/description/beside.rs) - `UnboundDefinition`: a definition an answer carried beside its description, checked and bound only when its reader binds it
 - [definition.rs](../../../../../src/host/description/definition.rs) - a description bound once at the load, and `BoundDefinition`: a service's definition, a carried one, or one bound with no library
 - [described.rs](../../../../../src/host/description/described.rs) - a description as Rust values, read once at the load
 - [enums.rs](../../../../../src/host/description/enums.rs) - a description's enums by name, `weivel_status` beside them and refused when it is not `core.h`'s

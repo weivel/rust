@@ -75,6 +75,16 @@ answer carrying a definition; an answer naming no release, as a text the provide
   call through the definition is the caller's mistake, and once the calls running in it have returned, whatever was
   got through it is released, then the answer through the release its description names. The drop of the answer and
   of every clone of the definitions it carried ends it too, and so does the library's unload.
+- **A definition described beside its description is bound only when read.** A DESCRIBED_DEFINITION member is an
+  `UnboundDefinition`, its DESCRIPTION member, the one its `type` names, carried with it and never a member of its own.
+  Nothing of it is checked or bound while the answer holding it is read, so a definition reaching itself through such
+  members never recurses: `UnboundDefinition::bind` hands the description to the host's `DescriptionCheck::check_alone`,
+  the standard's `weivel_standard_description_check` alone, its `answered_by` never read since no function answers a
+  definition made at run time, and only then binds the definition through it. One with no description beside it binds
+  nothing, and it lives, as everything bound of it does, as long as the answer that carried it.
+- **A counted pointer answered NULL beside a count is a fault.** An ARRAY, TEXTS or BYTES member of an answer that is
+  NULL while the member counting it is above zero refuses the answer, released as any answer whose read failed; NULL
+  beside a count of zero is empty.
 - **Binary lifetime.** A holding outlives the unload, so a bound definition stays callable while its holder holds it,
   and answers `Unloaded` once the binary has closed; each call holds the binary mapped until it returns. The unload
   shuts the library's holdings as it releases them, so a handle or a carried definition that a call still running
