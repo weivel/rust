@@ -573,3 +573,75 @@ impl Carried<'_> {
         kept
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::{Answer, DescribedDefinition};
+    use crate::host::DescriptionCheck;
+    use crate::host::description::beside::UnboundRefusal;
+    use crate::host::description::described::Description;
+
+    struct NoNested;
+
+    impl CarriedBinder for NoNested {
+        fn bind_carried(
+            &self,
+            type_name: &str,
+            _: usize,
+        ) -> Result<(BoundDefinition, Arc<CarriedScope>), String> {
+            Err(format!("no {type_name} is nested"))
+        }
+    }
+
+    struct Refuses;
+
+    impl DescriptionCheck for Refuses {
+        fn check(&self, _: &DescribedDefinition) -> Result<(), Answer> {
+            Err(Answer::Mistake("refused".to_owned()))
+        }
+
+        fn check_alone(&self, _: &DescribedDefinition) -> Result<(), Answer> {
+            Err(Answer::Mistake("refused".to_owned()))
+        }
+    }
+
+    #[test]
+    fn an_answer_never_handed_to_its_caller_ends_every_definition_it_left_unbound() {
+        let layouts = Layouts::new(&Description {
+            address: 0,
+            definition: "none".to_owned(),
+            types: Vec::new(),
+            enums: Vec::new(),
+            operations: Vec::new(),
+            blocking: Vec::new(),
+            definitions: Vec::new(),
+        })
+        .expect("an empty description lays out");
+        let releases = BTreeMap::new();
+        let holdings = Holdings::of_a_library();
+        let target = CallTarget {
+            layouts: &layouts,
+            function: 0,
+            context: 0,
+            releases: &releases,
+            mapping: &Mapping::Unowned,
+            holdings: &holdings,
+            carrier: &NoNested,
+        };
+        let mut carried = Carried {
+            target: &target,
+            handles: Vec::new(),
+            definitions: Vec::new(),
+            unbound: Vec::new(),
+        };
+        let Value::Unbound(unbound) = carried.described_beside(0x1000, 0x2000) else {
+            panic!("a definition described beside it is read unbound")
+        };
+        carried.release_all();
+        assert!(matches!(
+            unbound.bind(&Refuses),
+            Err(UnboundRefusal::AnswerEnded)
+        ));
+    }
+}
