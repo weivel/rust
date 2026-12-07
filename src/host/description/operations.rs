@@ -8,7 +8,8 @@ use super::abi::{
     KIND_CONTEXT, KIND_HANDLE, KIND_POINTER, KIND_VALUE, ROLE_ANSWER, ROLE_INPUT, ROLE_REFUSAL,
     ValueTree,
 };
-use super::definition::BoundDefinition;
+use super::beside::UnboundDefinition;
+use super::definition::{BoundDefinition, Environment};
 use super::described::{Operation, Parameter};
 use super::holdings::{CarriedScope, DescribedHandle, Holdings, KeptAnswer, KeptBlocks, Mapping};
 use super::invoke::{self, MOST_PARAMETERS, ReleaseCall, Slot};
@@ -324,6 +325,7 @@ impl OperationPlan {
             target,
             handles: Vec::new(),
             definitions: Vec::new(),
+            unbound: Vec::new(),
         };
         let values = match self.read_answers(target, &blocks, &mut carried) {
             Ok(values) => values,
@@ -341,7 +343,7 @@ impl OperationPlan {
             [(index, _)] => Some(self.parameters[*index].name.clone()),
             _ => None,
         };
-        if carried.definitions.is_empty() {
+        if carried.carries_nothing() {
             let answers = Answers {
                 values,
                 only,
@@ -495,6 +497,7 @@ struct Carried<'a> {
     target: &'a CallTarget<'a>,
     handles: Vec<DescribedHandle>,
     definitions: Vec<(BoundDefinition, Arc<CarriedScope>)>,
+    unbound: Vec<(UnboundDefinition, Arc<CarriedScope>)>,
 }
 
 impl Answering for Carried<'_> {
@@ -519,6 +522,18 @@ impl Answering for Carried<'_> {
         self.definitions.push((definition.clone(), scope));
         Ok(Value::Definition(definition))
     }
+
+    fn described_beside(&mut self, definition: usize, description: usize) -> Value {
+        let scope = CarriedScope::within(self.target.holdings);
+        let environment = Environment {
+            mapping: self.target.mapping.clone(),
+            holdings: scope.holdings.clone(),
+            scope: Some(scope.clone()),
+        };
+        let unbound = UnboundDefinition::carried(definition, description, environment);
+        self.unbound.push((unbound.clone(), scope));
+        Value::Unbound(unbound)
+    }
 }
 
 impl Carried<'_> {
@@ -530,6 +545,13 @@ impl Carried<'_> {
         for (definition, _) in &self.definitions {
             definition.end_carried();
         }
+        for (unbound, _) in &self.unbound {
+            unbound.end_carried();
+        }
+    }
+
+    fn carries_nothing(&self) -> bool {
+        self.definitions.is_empty() && self.unbound.is_empty()
     }
 
     /// Keeps an answer that carried a definition, its blocks freed at its end, and ties each definition to it.
@@ -537,11 +559,16 @@ impl Carried<'_> {
         let scopes = self
             .definitions
             .iter()
-            .map(|(_, scope)| scope.clone())
+            .map(|(_, scope)| scope)
+            .chain(self.unbound.iter().map(|(_, scope)| scope))
+            .cloned()
             .collect();
         let kept = KeptAnswer::keep(self.target.holdings, scopes, blocks);
         for (definition, _) in &self.definitions {
             definition.kept_by(kept.clone());
+        }
+        for (unbound, _) in &self.unbound {
+            unbound.kept_by(kept.clone());
         }
         kept
     }

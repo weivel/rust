@@ -5,8 +5,9 @@ use std::cell::RefCell;
 use std::ffi::{CStr, c_char};
 
 use super::abi::{
-    KIND_ARRAY, KIND_BYTES, KIND_DEFINITION, KIND_F64, KIND_HANDLE, KIND_I64, KIND_POINTER,
-    KIND_SIZE, KIND_STRUCT, KIND_TEXT, KIND_TEXTS, KIND_U32, KIND_U64, KIND_VALUE,
+    KIND_ARRAY, KIND_BYTES, KIND_DEFINITION, KIND_DESCRIBED_DEFINITION, KIND_DESCRIPTION, KIND_F64,
+    KIND_HANDLE, KIND_I64, KIND_POINTER, KIND_SIZE, KIND_STRUCT, KIND_TEXT, KIND_TEXTS, KIND_U32,
+    KIND_U64, KIND_VALUE,
 };
 use super::holdings::HandleUse;
 use super::invoke::Slot;
@@ -169,6 +170,8 @@ fn kind_name(kind: u32) -> &'static str {
         KIND_VALUE => "value",
         KIND_HANDLE => "handle",
         KIND_DEFINITION => "definition",
+        KIND_DESCRIPTION => "description",
+        KIND_DESCRIBED_DEFINITION => "definition described beside it",
         _ => "kind it cannot write",
     }
 }

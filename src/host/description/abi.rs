@@ -19,8 +19,10 @@ pub(crate) const KIND_HANDLE: u32 = 13;
 pub(crate) const KIND_CONTEXT: u32 = 14;
 pub(crate) const KIND_STORAGE: u32 = 15;
 pub(crate) const KIND_DEFINITION: u32 = 16;
+pub(crate) const KIND_DESCRIPTION: u32 = 17;
+pub(crate) const KIND_DESCRIBED_DEFINITION: u32 = 18;
 /// The highest kind this binding knows; a description holding a higher one is refused whole.
-pub(crate) const KIND_LAST: u32 = KIND_DEFINITION;
+pub(crate) const KIND_LAST: u32 = KIND_DESCRIBED_DEFINITION;
 
 pub(crate) const ROLE_INPUT: u32 = 1;
 pub(crate) const ROLE_ANSWER: u32 = 2;

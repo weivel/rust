@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::abi::{KIND_CONTEXT, KIND_STORAGE, KIND_U32};
+use super::abi::{KIND_CONTEXT, KIND_DESCRIPTION, KIND_STORAGE, KIND_U32};
 
 /// One member of a described struct.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,13 +94,14 @@ impl Type {
             .any(|other| other.count.as_deref() == Some(&*member.name))
     }
 
-    /// Whether a caller writes `member` and an answer carries it: all but a leading size, a count, the context and
-    /// storage.
+    /// Whether a caller writes `member` and an answer carries it: all but a leading size, a count, the context,
+    /// storage and a description, which the definition described beside it carries.
     pub(crate) fn is_visible(&self, member: &Member) -> bool {
         !member.is_leading_size()
             && !self.counts(member)
             && member.kind != KIND_CONTEXT
             && member.kind != KIND_STORAGE
+            && member.kind != KIND_DESCRIPTION
     }
 
     pub(crate) fn leading_size(&self) -> Option<u32> {

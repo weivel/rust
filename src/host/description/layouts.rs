@@ -6,9 +6,9 @@ use std::ffi::c_void;
 use std::sync::Arc;
 
 use super::abi::{
-    KIND_ARRAY, KIND_BYTES, KIND_CONTEXT, KIND_DEFINITION, KIND_F64, KIND_HANDLE, KIND_I64,
-    KIND_LAST, KIND_POINTER, KIND_SIZE, KIND_STORAGE, KIND_STRUCT, KIND_TEXT, KIND_TEXTS, KIND_U32,
-    KIND_U64, KIND_VALUE, ValueNode,
+    KIND_ARRAY, KIND_BYTES, KIND_CONTEXT, KIND_DEFINITION, KIND_DESCRIBED_DEFINITION,
+    KIND_DESCRIPTION, KIND_F64, KIND_HANDLE, KIND_I64, KIND_LAST, KIND_POINTER, KIND_SIZE,
+    KIND_STORAGE, KIND_STRUCT, KIND_TEXT, KIND_TEXTS, KIND_U32, KIND_U64, KIND_VALUE, ValueNode,
 };
 use super::described::{Description, Member, Type};
 
@@ -49,12 +49,13 @@ impl LaidOut {
     }
 }
 
-/// One member a caller writes and an answer carries: its index among the struct's members, and the offset of the
-/// member that counts it, if one does.
+/// One member a caller writes and an answer carries: its index among the struct's members, the offset of the member
+/// that counts it, if one does, and of the member describing it, for a definition described beside it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Visible {
     pub(crate) index: usize,
     pub(crate) count_offset: Option<usize>,
+    pub(crate) description_offset: Option<usize>,
 }
 
 /// The layouts of every struct one description names, built once at the load.
@@ -72,6 +73,11 @@ fn round_up(offset: usize, align: usize) -> usize {
     offset.div_ceil(align) * align
 }
 
+fn offset_of_named(described: &Type, name: Option<&str>) -> Option<usize> {
+    name.and_then(|name| described.member_named(name))
+        .map(|member| member.offset)
+}
+
 fn is_pointer_sized(kind: u32) -> bool {
     matches!(
         kind,
@@ -84,6 +90,8 @@ fn is_pointer_sized(kind: u32) -> bool {
             | KIND_CONTEXT
             | KIND_STORAGE
             | KIND_DEFINITION
+            | KIND_DESCRIPTION
+            | KIND_DESCRIBED_DEFINITION
     )
 }
 
@@ -131,13 +139,15 @@ impl Builder<'_> {
         let align = self.check(&described, &fields)?;
         let visible: Vec<Visible> = (0..described.members.len())
             .filter(|index| described.is_visible(&described.members[*index]))
-            .map(|index| Visible {
-                index,
-                count_offset: described.members[index]
-                    .count
-                    .as_deref()
-                    .and_then(|name| described.member_named(name))
-                    .map(|counted_by| counted_by.offset),
+            .map(|index| {
+                let member = &described.members[index];
+                Visible {
+                    index,
+                    count_offset: offset_of_named(&described, member.count.as_deref()),
+                    description_offset: (member.kind == KIND_DESCRIBED_DEFINITION)
+                        .then(|| offset_of_named(&described, member.type_name.as_deref()))
+                        .flatten(),
+                }
             })
             .collect();
         let leading_size = described.leading_size();

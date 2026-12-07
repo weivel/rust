@@ -134,7 +134,7 @@ impl DescriptionCheck for StandardDescriptions {
         })
     }
 
-    fn check_contract(&self, described: &DescribedDefinition) -> Result<(), Answer> {
+    fn check_alone(&self, described: &DescribedDefinition) -> Result<(), Answer> {
         let description = described.description_address() as *const c_void;
         // SAFETY: the address was answered by a library the host holds open across the check, and the refusal is
         // the crate's own of its size.
