@@ -240,6 +240,13 @@ pub(crate) struct ServiceDeclarations {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub(crate) struct EventDeclarations {
+    pub(crate) publishes: Strings,
+    pub(crate) subscribes: Strings,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub(crate) struct Manifest {
     pub(crate) size: u32,
     pub(crate) import_name: *const c_char,
@@ -250,6 +257,7 @@ pub(crate) struct Manifest {
     pub(crate) services: ServiceDeclarations,
     pub(crate) permissions: Strings,
     pub(crate) identity: *const c_char,
+    pub(crate) events: EventDeclarations,
 }
 
 #[repr(C)]
@@ -417,6 +425,7 @@ pub(crate) struct LedgerRow {
     pub(crate) capabilities_consumed: Strings,
     pub(crate) subject: *const c_char,
     pub(crate) has_fix: u32,
+    pub(crate) events: EventDeclarations,
 }
 
 #[repr(C)]

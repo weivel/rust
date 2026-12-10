@@ -92,8 +92,9 @@ fn declaration_layouts() -> Vec<StructLayout> {
         layout!(abi::ServiceWants as "weivel_service_wants" { items, count }),
         layout!(abi::CapabilityDeclarations as "weivel_capability_declarations" { provides, consumes }),
         layout!(abi::ServiceDeclarations as "weivel_service_declarations" { provides, consumes }),
+        layout!(abi::EventDeclarations as "weivel_event_declarations" { publishes, subscribes }),
         layout!(abi::Manifest as "weivel_manifest" {
-            size, import_name, api, entry, targets, capabilities, services, permissions, identity,
+            size, import_name, api, entry, targets, capabilities, services, permissions, identity, events,
         }),
         layout!(abi::ConstraintEntry as "weivel_constraint_entry" { size, constraint_name, attribute_name, bound }),
         layout!(abi::ConstraintVocabulary as "weivel_constraint_vocabulary" { items, count }),
@@ -127,7 +128,7 @@ fn answer_layouts() -> Vec<StructLayout> {
         layout!(abi::LedgerRow as "weivel_ledger_row" {
             size, plugin, import_name, identity, status, verified, refusal, capabilities_declared, permissions,
             services_provided, capabilities_provided, services_consumed, storage, capabilities_consumed, subject,
-            has_fix,
+            has_fix, events,
         }),
         layout!(abi::DeclarationRefusal as "weivel_declaration_refusal" { size, kind, plugin, id, code, subject, has_fix }),
         layout!(abi::LedgerSnapshot as "weivel_ledger_snapshot" { size, rows, row_count, refusals, refusal_count, storage }),

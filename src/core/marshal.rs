@@ -172,6 +172,10 @@ impl Arena {
             },
             permissions: self.strings("a permission", &manifest.permissions)?,
             identity: self.optional_text("the identity", manifest.identity.as_deref())?,
+            events: abi::EventDeclarations {
+                publishes: self.strings("a published topic", &manifest.events_published)?,
+                subscribes: self.strings("a subscribed topic", &manifest.events_subscribed)?,
+            },
         })
     }
 
