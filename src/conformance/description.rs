@@ -573,6 +573,9 @@ impl Kept {
                         .to_owned(),
                 );
             }
+            Value::Handed(_) => {
+                return Err("a call answered a definition handed in, which is no answer".to_owned());
+            }
             Value::Definition(definition) => {
                 let name = self.name("a definition")?;
                 self.definition = Some(definition.clone());

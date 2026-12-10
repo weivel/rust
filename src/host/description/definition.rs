@@ -6,9 +6,10 @@ use std::ffi::c_void;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
-use super::abi::{KIND_CONTEXT, RETURNS_NOTHING, RETURNS_STATUS};
+use super::abi::{KIND_CONTEXT, KIND_DEFINITION, RETURNS_NOTHING, RETURNS_STATUS};
 use super::described::Description;
 use super::enums::enums_of;
+use super::handed::{HandedDefinition, HandedOperations};
 use super::holdings::{CarriedScope, Holdings, KeptAnswer, Mapping};
 use super::invoke::ReleaseCall;
 use super::layouts::{LayoutRefusal, Layouts};
@@ -80,6 +81,14 @@ impl Binding {
             enums,
             blocking,
         }))
+    }
+
+    pub(super) fn description(&self) -> &Description {
+        &self.description
+    }
+
+    pub(super) fn layouts(&self) -> &Layouts {
+        &self.layouts
     }
 
     /// Binds the definition's struct at `address` in `environment`: its context, every operation's function and every
@@ -345,6 +354,39 @@ impl BoundDefinition {
         binding.operations[index].call(&target, inputs)
     }
 
+    /// Makes in Rust the definition the operation `operation` takes as its input `input`, laid out by the description
+    /// this one nests for it, each of `operations` a closure the provider calls back. Answers the caller's mistake for
+    /// an operation or an input this definition does not have, an input that takes no definition, or `operations`
+    /// naming one its description does not list, or one taking a parameter a handed operation does not read.
+    pub fn hand_in(
+        &self,
+        operation: &str,
+        input: &str,
+        operations: HandedOperations,
+    ) -> Result<HandedDefinition, DescribedCallError> {
+        let binding = &self.inner.binding;
+        let mistake = |detail: String| DescribedCallError::mistake(operation, detail);
+        let plan = self
+            .plan(operation)
+            .ok_or_else(|| mistake(format!("{} has no operation {operation}", self.name())))?;
+        let parameter = plan
+            .input(input)
+            .filter(|parameter| parameter.kind == KIND_DEFINITION)
+            .ok_or_else(|| {
+                mistake(format!(
+                    "{operation} takes no definition as its input {input}"
+                ))
+            })?;
+        let type_name = parameter.type_name.as_deref().unwrap_or_default();
+        let nested = binding.nested.get(type_name).ok_or_else(|| {
+            mistake(format!(
+                "the description of {} nests no description of {type_name}",
+                self.name()
+            ))
+        })?;
+        HandedDefinition::build(nested, operations).map_err(mistake)
+    }
+
     /// The plan of `operation`, for the suite translating a vector's values by the kinds it takes.
     pub(crate) fn plan(&self, operation: &str) -> Option<&OperationPlan> {
         self.inner
@@ -411,6 +453,28 @@ pub(crate) fn bind_described(
         scope: None,
     };
     Binding::new(read)?.bind(described.definition_address(), environment)
+}
+
+/// Binds the definition a description describes as a carried one, among `holdings`: it lives until the scope answered
+/// beside it ends, after which every call through it, its own and one across the plugin seam alike, is refused, and
+/// every handle got through it on this side has been released.
+///
+/// Its caller hands only a pair the standard's check passed, while the binary is mapped.
+pub(crate) fn bind_described_carried(
+    described: &DescribedDefinition,
+    mapping: Mapping,
+    holdings: &Arc<Holdings>,
+) -> Result<(BoundDefinition, Arc<CarriedScope>), String> {
+    // SAFETY: as the caller promised: the check passed the description, and the library is open.
+    let read = unsafe { reader::read(described.description_address()) }?;
+    let scope = CarriedScope::within(holdings);
+    let environment = Environment {
+        mapping,
+        holdings: scope.holdings.clone(),
+        scope: Some(scope.clone()),
+    };
+    let bound = Binding::new(read)?.bind(described.definition_address(), environment)?;
+    Ok((bound, scope))
 }
 
 /// The operations a contract's description asks of an implementation, in the order it lists them: every operation

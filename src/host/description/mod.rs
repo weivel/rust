@@ -10,6 +10,7 @@ mod definition;
 mod described;
 #[forbid(unsafe_code)]
 mod enums;
+mod handed;
 #[forbid(unsafe_code)]
 mod holdings;
 mod invoke;
@@ -29,7 +30,8 @@ mod write;
 
 pub use beside::{UnboundDefinition, UnboundRefusal};
 pub use definition::BoundDefinition;
-pub(crate) use definition::{bind_described, contract_of};
+pub(crate) use definition::{bind_described, bind_described_carried, contract_of};
+pub use handed::{HandedDefinition, HandedOperation, HandedOperations};
 pub use holdings::DescribedHandle;
 pub(crate) use holdings::{CarriedScope, Holdings, Mapping, RemoteMapping, ScopeCall};
 pub(crate) use layouts::Layouts;

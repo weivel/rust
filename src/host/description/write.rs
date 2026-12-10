@@ -198,8 +198,22 @@ impl<'a> Writer<'a> {
                 self.arena.handles.push(using);
                 Ok(Reached { address, count: 0 })
             }
+            (KIND_DEFINITION, Value::Handed(handed))
+                if Some(handed.name()) == type_name && depth == 0 =>
+            {
+                Ok(Reached {
+                    address: handed.address(),
+                    count: 0,
+                })
+            }
+            (KIND_DEFINITION, Value::Handed(handed)) if depth == 0 => Err(format!(
+                "{} takes a {}, and was handed a {}",
+                self.spelled(place),
+                type_name.unwrap_or_default(),
+                handed.name()
+            )),
             (KIND_DEFINITION | KIND_DESCRIBED_DEFINITION, _) => Err(format!(
-                "{} is a definition, which is no input",
+                "{} is a definition, which is an input only as a definition handed in",
                 self.spelled(place)
             )),
             _ => Err(wrong(&self.spelled(place), kind, value)),
