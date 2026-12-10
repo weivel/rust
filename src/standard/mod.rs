@@ -14,15 +14,17 @@ mod binding;
 #[doc(hidden)]
 pub mod declarations;
 mod description;
+mod events;
 mod json;
 #[forbid(unsafe_code)]
 mod services;
 
 pub use binding::{LoadedManifest, Standard, StandardRefused, StandardServiceIds};
 pub use description::StandardDescriptions;
+pub use events::{EventBus, EventBusRefused, PluginEvents, StandardEvents};
 pub use json::{Json, JsonRefusal, StandardJson};
 pub use services::{
-    ActionEnding, Config, HostOutcome, HostPlan, HostProvider, Log, LogLevel, NextTick, Paths,
-    PlannedLibrary, PlannedPlugin, Scope, ScopeService, Scopes, Secrets, Setting, host_modes,
-    plugin_states,
+    ActionEnding, Config, Events, HeardEvent, HostOutcome, HostPlan, HostProvider, Log, LogLevel,
+    NextTick, Paths, PlannedLibrary, PlannedPlugin, Scope, ScopeService, Scopes, Secrets, Setting,
+    Subscription, host_modes, plugin_states,
 };

@@ -19,16 +19,18 @@ a program with one embeds `start_host` and draws while the run goes on. Its file
 ## One run
 
 The program loads the standard and the core by path and makes a host whose description check is the standard's. It
-loads the library it was started with from the declaration the standard reads beside it, withholding `weivel.host`
-and `weivel.scope`, binds `weivel.host` from its description as a `HostProvider`, and calls `start` with its arguments.
+loads the library it was started with from the declaration the standard reads beside it, withholding `weivel.host`,
+`weivel.scope` and `weivel.events`, binds `weivel.host` from its description as a `HostProvider`, and calls `start` with its arguments.
 A `start` that does not answer OK ends the run with exit code 1 and nothing else called. Otherwise, whatever happens
 next, it calls `stop` last, once, and exits with the code `stop` answered, or 1 when `stop` does not answer OK.
 
 A plan whose mode is neither SERVE nor ACTION, or an ACTION plan naming `action_service` without `action_method`, the
 other way round, or either one empty, is malformed and ends the run before any library is loaded. The plan's libraries
-are loaded in order, each withholding the same two ids, and the first that will not load ends the run. Scopes are
-asked of the first loaded library serving a described `weivel.scope`, the one the program was started with first; with
-none, every plugin's scope opens empty.
+are loaded in order, each withholding the same three ids, and the first that will not load ends the run; a withheld id
+is never registered, so it does not stop the program offering its own under it. The run's one event bus is then made
+from the standard (`weivel/event_bus.h`), its queues holding the plan's `event_queue_capacity`, and one that cannot be
+made ends the run. Scopes are asked of the first loaded library serving a described `weivel.scope`, the one the
+program was started with first; with none, every plugin's scope opens empty.
 
 Each plugin of the plan is then taken in turn. Its manifest is read and validated by the standard and registered with
 an entry on disk, the library its plan names, before anything else of it, and one that cannot be read or is refused is
@@ -38,25 +40,36 @@ further service it lists under that service's own id, bound through the descript
 `weivel_standard_description_check` alone passed that description (a definition made for one plugin has no
 `answered_by` to call). A scope refused, or one that cannot be offered, is released again, every offer already made
 withdrawn, and the plugin is told as REFUSED, not activated: a NULL list beside a count above zero is refused as the
-scope is read, a further service under one of the standard's six ids, or an id another plugin of the plan has
+scope is read, a further service under one of the standard's seven ids, or an id another plugin of the plan has
 registered, or with no description or one the check refuses, is refused before anything is offered, and a NULL or
 empty id, a NULL definition, an id given twice, or an id a loaded library declares, as one of the four may be, when its
 offer is refused. A plugin later in the plan that provides such an id has not registered it when the scope opens, so
-it is that later plugin whose activation fails, told as FAILED. Its activation is then waited out before the next plugin's scope is opened: activated is ACTIVATED, refused is
-REFUSED, and an activation that failed is FAILED, its detail the reason the core's ledger keeps. `started` is told
-every outcome in the plan's order.
+it is that later plugin whose activation fails, told as FAILED. After its scope, a plugin whose manifest declares any
+event, as the core's ledger row keeps it, is made its own `weivel.events` by the bus under the identity the core
+registered and offered it alone; one that cannot be made or offered releases the scope again and the plugin is told as
+REFUSED. Its activation is then waited out before the next plugin's scope is opened: activated is ACTIVATED, refused is
+REFUSED, and an activation that failed is FAILED, its detail the reason the core's ledger keeps; a plugin whose
+activation was not ACTIVATED has its events withdrawn and closed at once, so its subscriptions hear nothing more.
+`started` is told every outcome in the plan's order.
+
+The program delivers what the bus holds on its own thread, each delivery hearing only what was queued when it began:
+after each plugin's activation, before the next scope and before `started`; after an action ran, before `finished`;
+before each tick; and, while it serves, whenever the bus wakes it, a tick that is due going first. The bus's wake, which
+may come from any thread, only marks the run's stop request and wakes whoever waits on it.
 
 A stop requested before `started` returned takes effect then, with no tick and no action. In SERVE mode the program
 ticks at once, then at each time a tick answered, reading its clock again before each tick and waiting again while it
 still reads before that time, until a stop is requested; a tick answering no next time is followed by a wait for the
-stop request alone, and a `has_next` of neither 0 nor 1 ends the run. In ACTION mode it never ticks: with
+stop request and the bus's wakes alone, and a `has_next` of neither 0 nor 1 ends the run. In ACTION mode it never ticks: with
 `action_service` and `action_method` both set it calls the method of that name of the service object the plugin
 itself registered, which is a `Methods`, and otherwise the action `action_name` among its entry's `actions`; a plugin
 not activated, a service it does not provide, or a method or action it does not offer is told to `finished` as a
 failure, and so is one that failed. A stop requested while the action runs takes effect once `finished` returned.
 
-Before `stop` the program releases every plugin it registered, the last first, and then that plugin's scope, each
-whatever became of the one before; after `stop` it destroys the host, which unloads every library. A text the program
+Before `stop` the program releases every plugin it registered, the last first, then that plugin's scope, then its
+events, which the bus forgets once every call through them is refused and every subscription got through them on the
+host's side of the seam released, each whatever became of the one before; then it destroys the bus. After `stop` it
+destroys the host, which unloads every library. A text the program
 tells the provider that holds a NUL is written with each NUL as `\0`, so a C text carries it whole.
 
 ## Stop requests and signals
