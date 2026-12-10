@@ -1,5 +1,5 @@
 //! The standard's manifest loader, library declaration reader and service ids, resolved by name from the standard's
-//! binary and declared by hand from `standard.h`, `library.h`, `services.h`, `scope.h` and `host.h`.
+//! binary and declared by hand from `standard.h`, `library.h`, `services.h`, `scope.h`, `host.h` and `events.h`.
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::fmt;
@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::description::{StandardDescriptions, StandardRefusal};
+use super::events::StandardEvents;
 use super::json::StandardJson;
 use crate::core::binary::SharedLibrary;
 use crate::core::{LoadFailure, Manifest, manifest_at};
@@ -117,6 +118,8 @@ pub struct StandardServiceIds {
     pub scope: String,
     /// `weivel.host`.
     pub host: String,
+    /// `weivel.events`.
+    pub events: String,
 }
 
 /// A manifest the standard validated and read: the core's `Manifest`, and beside it the language the manifest names,
@@ -163,6 +166,7 @@ pub struct Standard {
     service_ids: StandardServiceIds,
     json: StandardJson,
     descriptions: StandardDescriptions,
+    events: StandardEvents,
 }
 
 impl fmt::Debug for Standard {
@@ -245,6 +249,7 @@ fn service_ids(library: &SharedLibrary) -> Result<StandardServiceIds, LoadFailur
         log: service_id(library, c"weivel_standard_service_log")?,
         scope: service_id(library, c"weivel_standard_service_scope")?,
         host: service_id(library, c"weivel_standard_service_host")?,
+        events: service_id(library, c"weivel_standard_service_events")?,
     })
 }
 
@@ -283,11 +288,13 @@ impl Standard {
         let path = path.as_ref();
         let library = SharedLibrary::open(path).ok_or(LoadFailure::NotALibrary)?;
         let service_ids = service_ids(&library)?;
+        let descriptions = StandardDescriptions::load(path)?;
         Ok(Standard {
             functions: Arc::new(functions_of(library)?),
             service_ids,
             json: StandardJson::load(path)?,
-            descriptions: StandardDescriptions::load(path)?,
+            events: StandardEvents::load(path, &descriptions)?,
+            descriptions,
         })
     }
 
@@ -299,6 +306,11 @@ impl Standard {
     /// The standard's JSON reader.
     pub fn json(&self) -> &StandardJson {
         &self.json
+    }
+
+    /// The standard's event bus, from which a host program makes each plugin its `weivel.events`.
+    pub fn events(&self) -> &StandardEvents {
+        &self.events
     }
 
     /// The standard's description checks, the description check a host takes.

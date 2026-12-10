@@ -193,7 +193,7 @@ impl LoadedLibrary {
             .cloned()
     }
 
-    /// Whether it declares the service `id` and has not been unloaded.
+    /// Whether it declares the service `id`, other than one it withholds, and has not been unloaded.
     pub(super) fn declares(&self, id: &str) -> bool {
         locked(&self.inner.registrations).is_some()
             && self
@@ -202,6 +202,7 @@ impl LoadedLibrary {
                 .services
                 .iter()
                 .any(|service| service.id == id)
+            && !self.is_withheld(id)
     }
 
     fn take_for_unloading(&self) -> Option<Vec<(String, ServiceRegistration)>> {

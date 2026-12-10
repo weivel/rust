@@ -13,6 +13,8 @@
 #[forbid(unsafe_code)]
 mod command_line;
 #[forbid(unsafe_code)]
+mod events;
+#[forbid(unsafe_code)]
 mod options;
 #[forbid(unsafe_code)]
 mod plugins;

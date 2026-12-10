@@ -639,6 +639,8 @@ unsafe fn read_row(row: &abi::LedgerRow) -> LedgerRow {
             capabilities_provided: reader.strings(row.capabilities_provided),
             services_consumed: reader.strings(row.services_consumed),
             capabilities_consumed: reader.strings(row.capabilities_consumed),
+            events_published: reader.strings(row.events.publishes),
+            events_subscribed: reader.strings(row.events.subscribes),
         }
     }
 }

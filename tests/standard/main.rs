@@ -4,6 +4,8 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod events;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -33,6 +35,7 @@ fn the_service_ids_are_the_ones_the_standard_publishes() {
         ids.log,
         ids.scope,
         ids.host,
+        ids.events,
     ];
     assert_eq!(
         read,
@@ -42,7 +45,8 @@ fn the_service_ids_are_the_ones_the_standard_publishes() {
             "weivel.paths",
             "weivel.log",
             "weivel.scope",
-            "weivel.host"
+            "weivel.host",
+            "weivel.events"
         ]
     );
 }
