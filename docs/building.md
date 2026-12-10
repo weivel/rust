@@ -13,7 +13,7 @@ to, or a clone of, a checkout at the pinned commit. `scripts/native` is a binary
 core's shared library, its `echo` test library and its `layouts` program, the standard's shared library, its
 `described` test library and its `layouts` program, and the kit's `stub-host`, configured as a project of its own
 against the standard and the core siblings, with CMake in Release, then builds the test plugins under `tests/plugins`
-with Cargo, and gathers all of them into `build/native`, `stub-host` with the kit's three declarations of it beside it
+with Cargo, and gathers all of them into `build/native`, `stub-host` with the kit's four declarations of it beside it
 in `build/native/stub-host`, where the tests find them. A test
 that finds one missing says to run `scripts/native` first. The layer suite reads the kit's vectors from `siblings/conformance/vectors/layer`.
 

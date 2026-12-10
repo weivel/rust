@@ -111,6 +111,10 @@ pub struct Manifest {
     pub permissions: Vec<String>,
     /// Its identity; `None` for none.
     pub identity: Option<String>,
+    /// The topics of the events it publishes.
+    pub events_published: Vec<String>,
+    /// The topics of the events it subscribes to.
+    pub events_subscribed: Vec<String>,
 }
 
 /// Whether a core supports a manifest, and if not, why.
@@ -230,6 +234,10 @@ pub struct LedgerRow {
     pub services_consumed: Vec<String>,
     /// The capabilities it consumed.
     pub capabilities_consumed: Vec<String>,
+    /// The topics of the events its manifest publishes.
+    pub events_published: Vec<String>,
+    /// The topics of the events its manifest subscribes to.
+    pub events_subscribed: Vec<String>,
 }
 
 /// A refusal of reach reported for a plugin, as the ledger records it.

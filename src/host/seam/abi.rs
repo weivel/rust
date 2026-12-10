@@ -132,6 +132,8 @@ pub struct SeamManifest {
     pub(super) services_provided_count: usize,
     pub(super) services_consumed: *const SeamWant,
     pub(super) services_consumed_count: usize,
+    pub(super) events_published: SeamTexts,
+    pub(super) events_subscribed: SeamTexts,
 }
 
 /// The host's context table of one plugin. `data` is the host's own id for it, never an address, so a call made after
@@ -326,6 +328,7 @@ pub(super) const CONTEXT_HOLD_END: usize = first_shape!(SeamContext, unhold);
 pub(super) const ANSWER_FIRST_SHAPE: usize = first_shape!(SeamAnswer, take);
 pub(super) const ANSWERED_FIRST_SHAPE: usize = first_shape!(SeamAnswered, kind);
 pub(super) const MANIFEST_FIRST_SHAPE: usize = first_shape!(SeamManifest, services_consumed_count);
+pub(super) const MANIFEST_EVENTS_END: usize = first_shape!(SeamManifest, events_subscribed);
 pub(super) const WANT_LIMITS_FIRST_SHAPE: usize = first_shape!(SeamWantLimits, poll_millis);
 pub(super) const CAPACITY_FIRST_SHAPE: usize = first_shape!(SeamCapacity, take);
 
@@ -715,6 +718,8 @@ pub(super) struct LentManifest<'a> {
     capabilities_provided: Vec<SeamText>,
     capabilities_consumed: Vec<SeamText>,
     permissions: Vec<SeamText>,
+    events_published: Vec<SeamText>,
+    events_subscribed: Vec<SeamText>,
     attributes: Vec<Vec<SeamNumber>>,
     constraints: Vec<Vec<SeamNumber>>,
     offers: Vec<SeamOffer>,
@@ -745,6 +750,8 @@ impl<'a> LentManifest<'a> {
             capabilities_provided: lend_texts(&manifest.capabilities_provided),
             capabilities_consumed: lend_texts(&manifest.capabilities_consumed),
             permissions: lend_texts(&manifest.permissions),
+            events_published: lend_texts(&manifest.events_published),
+            events_subscribed: lend_texts(&manifest.events_subscribed),
             attributes: manifest
                 .services_provided
                 .iter()
@@ -806,6 +813,8 @@ impl<'a> LentManifest<'a> {
             services_provided_count: self.offers.len(),
             services_consumed: self.wants.as_ptr(),
             services_consumed_count: self.wants.len(),
+            events_published: texts(&self.events_published),
+            events_subscribed: texts(&self.events_subscribed),
         }
     }
 }
@@ -846,8 +855,22 @@ pub(super) unsafe fn read_manifest(manifest: &SeamManifest) -> Option<Manifest> 
                 .collect(),
             permissions: read_texts(manifest.permissions),
             identity: (manifest.has_identity != 0).then(|| manifest.identity.read()),
+            events_published: events_of(manifest, |lent| lent.events_published),
+            events_subscribed: events_of(manifest, |lent| lent.events_subscribed),
         })
     }
+}
+
+/// One list of a lent manifest's events, none from a side whose manifest ends before them.
+///
+/// # Safety
+/// As for [`read_manifest`].
+unsafe fn events_of(manifest: &SeamManifest, list: fn(&SeamManifest) -> SeamTexts) -> Vec<String> {
+    if !carries(manifest.size, MANIFEST_EVENTS_END) {
+        return Vec::new();
+    }
+    // SAFETY: the manifest's size covers its events, which live for the call, as the caller promised.
+    unsafe { read_texts(list(manifest)) }
 }
 
 /// The number every kind of failure travels as; a code this build does not know is read as a plugin's callback.
