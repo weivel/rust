@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use super::beside::UnboundDefinition;
 use super::definition::BoundDefinition;
+use super::handed::HandedDefinition;
 use super::holdings::{DescribedHandle, KeptAnswer};
 
 pub use super::members::{Members, MembersIter};
@@ -50,6 +51,8 @@ pub enum Value {
     Definition(BoundDefinition),
     /// A definition an answer carried beside the description of it, bound only once its reader binds it.
     Unbound(UnboundDefinition),
+    /// A definition made in Rust, handed to an operation that takes one as an input.
+    Handed(HandedDefinition),
 }
 
 /// The standard's value tree, `weivel/value.h`'s node as a Rust value. A record keeps its entries in the provider's

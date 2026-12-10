@@ -124,6 +124,11 @@ impl LibraryBinary {
             })
     }
 
+    /// The address of the symbol `name` exports, or none.
+    pub(crate) fn symbol_address(&self, name: &str) -> Option<usize> {
+        self.address(name).ok().map(|address| address as usize)
+    }
+
     /// Resolves a declared bytes function.
     pub(crate) fn bytes_function(&self, symbol: &str) -> Result<BytesFunction, Answer> {
         let address = self.address(symbol)?;

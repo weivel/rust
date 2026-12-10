@@ -1,4 +1,4 @@
-The described definitions of the `host` module: a C library's definition bound from the description it answers, its layouts and plans built at the load, and each call made from them. The memory walk, the native call and the reading of a description are the module's `unsafe`; every other file here forbids it. What it guarantees is [the descriptions doc](../../../../descriptions.md)'s.
+The described definitions of the `host` module: a C library's definition bound from the description it answers, its layouts and plans built at the load, and each call made from them. The memory walk, the native call, the trampolines of a handed definition and the reading of a description are the module's `unsafe`; every other file here forbids it. What it guarantees is [the descriptions doc](../../../../descriptions.md)'s.
 
 <!-- generated: source-children -->
 - [abi.rs](../../../../../src/host/description/abi.rs) - `description.h` and `value.h`, declared by hand, and the kinds, roles and value kinds they number
@@ -6,6 +6,7 @@ The described definitions of the `host` module: a C library's definition bound f
 - [definition.rs](../../../../../src/host/description/definition.rs) - a description bound once at the load, and `BoundDefinition`: a service's definition, a carried one, or one bound with no library
 - [described.rs](../../../../../src/host/description/described.rs) - a description as Rust values, read once at the load
 - [enums.rs](../../../../../src/host/description/enums.rs) - a description's enums by name, `weivel_status` beside them and refused when it is not `core.h`'s
+- [handed.rs](../../../../../src/host/description/handed.rs) - `HandedDefinition`: a definition made in Rust and handed to an operation as an input, each of its operations a closure behind an `extern "C"` trampoline
 - [holdings.rs](../../../../../src/host/description/holdings.rs) - what outlives its call: a handle, an answer carrying a definition, the scope a carried definition lives in, and the holdings an unload releases
 - [invoke.rs](../../../../../src/host/description/invoke.rs) - the one native call an operation makes, typed at the call from its parameters' kinds, and the call of a release
 - [layouts.rs](../../../../../src/host/description/layouts.rs) - every described struct laid out by this platform's C rules and held against the description

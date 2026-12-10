@@ -38,9 +38,12 @@ pub use declaration::{
 };
 pub use description::{
     Answers, BoundDefinition, CallStatus, DescribedAnswer, DescribedCallError, DescribedHandle,
-    Inputs, Members, MembersIter, NonFiniteNumber, Tree, UnboundDefinition, UnboundRefusal, Value,
+    HandedDefinition, HandedOperation, HandedOperations, Inputs, Members, MembersIter,
+    NonFiniteNumber, Tree, UnboundDefinition, UnboundRefusal, Value,
 };
-pub(crate) use description::{Layouts, abi as description_abi};
+pub(crate) use description::{
+    CarriedScope, Holdings, Layouts, Mapping, abi as description_abi, bind_described_carried,
+};
 pub use entry::{
     Activation, ActivationState, DescriptionCheck, Entry, Finished, HostOptions, HostScheduler,
     Outcome,

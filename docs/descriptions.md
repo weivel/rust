@@ -31,7 +31,7 @@ the binary closes and how a holder lets go is the same for a bound definition as
 `BoundDefinition::call(operation, inputs)` takes `Inputs`, a map keyed by input parameter name, over one `Value` enum:
 `U32` (an enum's value included), `U64`, `I64`, `F64`, `Size`, `Text` (none for NULL), `Texts`, `Bytes`, `Array`,
 `Struct` (`Members`, a struct's members by name in the order they were put, an answer's in the description's
-order, its names shared with the description rather than copied), `Tree` (the standard's value tree), `Handle`, `Definition` and `Unbound`. A
+order, its names shared with the description rather than copied), `Tree` (the standard's value tree), `Handle`, `Definition`, `Unbound` and `Handed`. A
 pointer is what it points at, a counted array, texts or bytes carry their own count, which the binding writes, and a
 left-out input or member is its kind's zero: 0, NULL, an empty array or a value of kind NONE. A leading `size`, every
 count, the context, storage and a DESCRIPTION member, which the definition described beside it carries, are the
@@ -85,6 +85,17 @@ answer carrying a definition; an answer naming no release, as a text the provide
   does, as long as the answer that carried it. What stands in the way is an `UnboundRefusal`, told apart: no
   description beside it, the answer that carried it ended, the check's refusal, or a description the check passed that
   this binding cannot bind.
+- **A definition handed in is made in Rust.** A DEFINITION input is a `HandedDefinition`, which
+  `BoundDefinition::hand_in(operation, input, operations)` lays out by the description nested for the input's type: its
+  `size`, its context the handed definition itself, and each operation of `HandedOperations` a closure over the
+  operation's inputs by name, reached through an `extern "C"` trampoline, one per operation and number of inputs, since
+  Rust makes no function at run time. An operation it leaves out is NULL. A handed operation reads inputs only, each a
+  scalar but a double, a text or a pointer to a struct read as an answer's struct is; one taking anything else, more
+  than six inputs, or a definition of more than eight operations is the caller's mistake at `hand_in`. It answers OK,
+  the status its closure gives instead, or REFUSED for one that panicked. The operation borrows the struct for the call
+  and its provider copies what it keeps, so the caller keeps the handed definition, or a clone, until whatever the
+  provider answered for it is released; a call already running holds the context alive past a release it makes itself.
+  Handed where its input takes another struct, or anywhere but as an input, it is the caller's mistake.
 - **A counted pointer answered NULL beside a count is a fault.** An ARRAY, TEXTS or BYTES member of an answer that is
   NULL while the member counting it is above zero refuses the answer, released as any answer whose read failed; NULL
   beside a count of zero is empty.
