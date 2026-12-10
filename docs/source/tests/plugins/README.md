@@ -3,4 +3,5 @@ The test plugins the suite loads across the plugin seam, one `cdylib` that `scri
 <!-- generated: source-children -->
 - [host_vector.rs](../../../../tests/plugins/host_vector.rs) - a `host` vector's plugin: its steps, actions, methods and implementations realised from the vector's words
 - [lib.rs](../../../../tests/plugins/lib.rs) - the test plugins, each exported under a symbol of its own: one providing, one consuming, one panicking
+- [payload_json.rs](../../../../tests/plugins/payload_json.rs) - a heard payload written as JSON exactly as ECMAScript's `JSON.stringify` writes it
 <!-- end generated -->

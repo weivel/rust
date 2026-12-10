@@ -1,11 +1,12 @@
 //! Typed access to the standard's services, each a wrapper over the definition its description bound: config,
-//! secrets, paths and log of `services.h`, the scopes of `scope.h` and the host provider of `host.h`. A call the
-//! provider declines answers the binding's [`DescribedCallError`], its `detail` and `fix` the provider's own.
+//! secrets, paths and log of `services.h`, the events of `events.h`, the scopes of `scope.h` and the host provider of
+//! `host.h`. A call the provider declines answers the binding's [`DescribedCallError`], its `detail` and `fix` the
+//! provider's own.
 
 use crate::context::Object;
 use crate::host::{
-    Answers, BoundDefinition, DescribedAnswer, DescribedCallError, Inputs, Members, Tree,
-    UnboundDefinition, Value,
+    Answers, BoundDefinition, DescribedAnswer, DescribedCallError, DescribedHandle,
+    HandedDefinition, HandedOperations, Inputs, Members, Tree, UnboundDefinition, Value,
 };
 
 const SETTING_TEXT: u32 = 1;
@@ -335,6 +336,109 @@ impl Log {
     }
 }
 
+/// One event as a listener hears it, `weivel_standard_event`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeardEvent {
+    /// The topic it was published on.
+    pub topic: String,
+    /// The identity of the plugin that published it, filled by the host, never by the publisher.
+    pub publisher: String,
+    /// What was published, `None` for nothing, a value of kind NONE.
+    pub payload: Option<Tree>,
+    /// How many events of this subscription its full queue dropped since the event heard before this one.
+    pub dropped: u64,
+}
+
+fn heard_event(inputs: &Members) -> Option<HeardEvent> {
+    let Some(Value::Struct(event)) = inputs.get("event") else {
+        return None;
+    };
+    Some(HeardEvent {
+        topic: text_member(event, "topic").unwrap_or_default(),
+        publisher: text_member(event, "publisher").unwrap_or_default(),
+        payload: match member(event, "payload") {
+            Some(Value::Tree(tree)) => Some(tree.clone()),
+            _ => None,
+        },
+        dropped: number_member(event, "dropped").unwrap_or(0),
+    })
+}
+
+/// A plugin's own events, `weivel_standard_events`: it publishes on the topics its manifest declares it publishes,
+/// and subscribes to those it declares it subscribes to; anything else is refused.
+#[derive(Debug, Clone)]
+pub struct Events {
+    bound: BoundDefinition,
+}
+
+/// One subscription: its listener is heard until it is released, by [`Subscription::release`] or its drop, and never
+/// once that has returned. A release made inside its own listener takes effect when the listener returns.
+#[derive(Debug)]
+pub struct Subscription {
+    handle: DescribedHandle,
+    _listener: HandedDefinition,
+}
+
+impl Subscription {
+    /// Ends the subscription.
+    pub fn release(self) {}
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        self.handle.release();
+    }
+}
+
+impl Events {
+    /// The events `object` is, when it is a definition a description bound.
+    pub fn of(object: &Object) -> Option<Events> {
+        bound_of(object).map(|bound| Events { bound })
+    }
+
+    /// Publishes `payload`, `None` for nothing, to every subscription to `topic` open now; it never waits for a
+    /// listener.
+    pub fn publish(&self, topic: &str, payload: Option<&Tree>) -> Result<(), DescribedCallError> {
+        let payload = payload.cloned().map_or(Value::NoValue, Value::Tree);
+        self.bound
+            .call(
+                "publish",
+                &inputs([("topic", text(topic)), ("payload", payload)]),
+            )
+            .map(|_| ())
+    }
+
+    /// Subscribes `listener` to `topic`: it hears every event published on it from now on, on the host program's
+    /// thread, until the subscription is released.
+    pub fn subscribe(
+        &self,
+        topic: &str,
+        listener: impl Fn(&HeardEvent) + Send + Sync + 'static,
+    ) -> Result<Subscription, DescribedCallError> {
+        let hear = HandedOperations::new().with("hear", move |inputs: &Members| {
+            if let Some(event) = heard_event(inputs) {
+                listener(&event);
+            }
+            Ok(())
+        });
+        let handed = self.bound.hand_in("subscribe", "listener", hear)?;
+        let answer = self.bound.call(
+            "subscribe",
+            &inputs([
+                ("topic", text(topic)),
+                ("listener", Value::Handed(handed.clone())),
+            ]),
+        )?;
+        match answered(answer).and_then(|answers| answers.values().get("subscription").cloned()) {
+            Some(Value::Handle(handle)) => Ok(Subscription {
+                handle,
+                _listener: handed,
+            }),
+            _ => Err(fault("subscribe", "the provider answered no subscription")),
+        }
+    }
+}
+
 /// One plugin's own services, as the scopes' `open` answered them, each valid until [`Scope::release`].
 #[derive(Debug)]
 pub struct Scope {
@@ -489,6 +593,9 @@ pub struct HostPlan {
     pub action_service: Option<String>,
     /// The method of `action_service` an ACTION run calls.
     pub action_method: Option<String>,
+    /// How many events each subscription to `weivel.events` holds, 0 meaning the standard's default, as a plan from a
+    /// provider compiled before it reads.
+    pub event_queue_capacity: u32,
 }
 
 /// What became of one plugin, as `started` is told it, `weivel_standard_host_outcome`.
@@ -563,6 +670,9 @@ fn plan_of(members: &Members) -> HostPlan {
         },
         action_service: text_member(members, "action_service"),
         action_method: text_member(members, "action_method"),
+        event_queue_capacity: number_member(members, "event_queue_capacity")
+            .and_then(|capacity| u32::try_from(capacity).ok())
+            .unwrap_or(0),
     }
 }
 

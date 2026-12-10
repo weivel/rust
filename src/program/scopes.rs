@@ -97,6 +97,7 @@ fn is_standard_id(ids: &StandardServiceIds, id: &str) -> bool {
         &ids.log,
         &ids.host,
         &ids.scope,
+        &ids.events,
     ]
     .into_iter()
     .any(|standard| standard == id)
@@ -305,6 +306,7 @@ mod tests {
             log: "weivel.log".to_owned(),
             scope: "weivel.scope".to_owned(),
             host: "weivel.host".to_owned(),
+            events: "weivel.events".to_owned(),
         }
     }
 
@@ -322,7 +324,7 @@ mod tests {
     }
 
     #[test]
-    fn a_further_service_under_any_of_the_standards_six_ids_is_refused() {
+    fn a_further_service_under_any_of_the_standards_seven_ids_is_refused() {
         for id in [
             "weivel.config",
             "weivel.secrets",
@@ -330,6 +332,7 @@ mod tests {
             "weivel.log",
             "weivel.scope",
             "weivel.host",
+            "weivel.events",
         ] {
             let refused = judged(id, false).err().unwrap_or_default();
             assert!(

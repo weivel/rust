@@ -1,10 +1,11 @@
 //! What a `host` vector's plugin does, realised from the vector's words: the steps of its activation, the actions it
 //! offers, the methods of the services it provides and the operations of the capabilities it implements, each through
 //! the services the program offers it, bound by their descriptions, as the kit's `docs/vectors/layer/host.md` says.
+//! The words are read in the order the vector writes them, so a payload's record keeps its members' order.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use weivel_rust::conformance::{HOST_VECTOR_BOUND, PLUGIN_WORDS_DIRECTORY, run_pointer_file};
@@ -13,32 +14,70 @@ use weivel_rust::core::Answer;
 use weivel_rust::host::{
     BoundDefinition, DescribedAnswer, Inputs, MethodResult, Methods, Tree, Value,
 };
-use weivel_rust::standard::{Config, Json, Log, LogLevel, Setting, StandardJson};
+use weivel_rust::standard::{
+    Config, Events, HeardEvent, Json, Log, LogLevel, Setting, StandardJson, Subscription,
+};
+
+use crate::payload_json::payload_json;
 
 const POLL: Duration = Duration::from_millis(5);
 
 type Words = BTreeMap<String, Json>;
 
-/// One plugin of a run: its context, the run's directory and its words.
+/// One `subscribe` step's subscription, kept under its topic until a `release` step or the plugin's deactivation ends
+/// it.
+struct Listening {
+    topic: String,
+    subscription: Option<Subscription>,
+}
+
+/// One plugin of a run: its context, the run's directory, its words, in the order the vector writes them too, and the
+/// subscriptions its steps made.
 pub struct Run {
     context: Context,
     directory: PathBuf,
     words: Words,
+    words_in_order: Tree,
+    listenings: Mutex<Vec<Listening>>,
 }
 
-fn tree_of(json: &Json) -> Tree {
-    match json {
-        Json::Null => Tree::Null,
-        Json::Bool(flag) => Tree::Boolean(*flag),
-        Json::Number(number) => Tree::Number(*number),
-        Json::Text(text) => Tree::Text(text.clone()),
-        Json::Array(items) => Tree::List(items.iter().map(tree_of).collect()),
-        Json::Object(members) => Tree::Record(
+fn json_of(tree: &Tree) -> Json {
+    match tree {
+        Tree::Null => Json::Null,
+        Tree::Boolean(flag) => Json::Bool(*flag),
+        Tree::Number(number) => Json::Number(*number),
+        Tree::Text(text) => Json::Text(text.clone()),
+        Tree::List(items) => Json::Array(items.iter().map(json_of).collect()),
+        Tree::Record(members) => Json::Object(
             members
                 .iter()
-                .map(|(key, value)| (key.clone(), tree_of(value)))
+                .map(|(key, value)| (key.clone(), json_of(value)))
                 .collect(),
         ),
+    }
+}
+
+fn tree_member<'a>(tree: &'a Tree, key: &str) -> Option<&'a Tree> {
+    match tree {
+        Tree::Record(members) => members
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value),
+        _ => None,
+    }
+}
+
+fn tree_items(tree: Option<&Tree>) -> Vec<Tree> {
+    match tree {
+        Some(Tree::List(items)) => items.clone(),
+        _ => Vec::new(),
+    }
+}
+
+fn tree_records(tree: Option<&Tree>) -> Vec<(String, Tree)> {
+    match tree {
+        Some(Tree::Record(members)) => members.clone(),
+        _ => Vec::new(),
     }
 }
 
@@ -58,12 +97,6 @@ fn setting_text(setting: Option<Setting>) -> String {
         Some(Setting::Number(number)) => number.to_string(),
         Some(Setting::Boolean(flag)) => flag.to_string(),
     }
-}
-
-fn objects(json: Option<&Json>) -> Vec<Words> {
-    json.and_then(Json::as_array)
-        .map(|items| items.iter().filter_map(Json::as_object).cloned().collect())
-        .unwrap_or_default()
 }
 
 fn named(json: Option<&Json>) -> Vec<(String, Words)> {
@@ -96,9 +129,10 @@ impl Run {
             .join(format!("{name}.json"));
         let bytes = std::fs::read(&path)
             .map_err(|error| format!("{} could not be read: {error}", path.display()))?;
-        let words = json
-            .parse(&bytes)
-            .map_err(|refusal| format!("{}: {refusal}", path.display()))?
+        let words_in_order = json
+            .parse_in_order(&bytes)
+            .map_err(|refusal| format!("{}: {refusal}", path.display()))?;
+        let words = json_of(&words_in_order)
             .as_object()
             .cloned()
             .ok_or_else(|| format!("{} holds no object", path.display()))?;
@@ -106,19 +140,33 @@ impl Run {
             context: context.clone(),
             directory: PathBuf::from(directory),
             words,
+            words_in_order,
+            listenings: Mutex::new(Vec::new()),
         })
     }
 
     /// Runs the activation's steps in order.
-    pub fn activate(&self) -> Result<(), String> {
-        objects(self.words.get("activate"))
+    pub fn activate(self: &Arc<Run>) -> Result<(), String> {
+        tree_items(tree_member(&self.words_in_order, "activate"))
             .iter()
             .try_for_each(|step| self.step(step))
     }
 
+    /// Releases every subscription its steps made and still hold, as its deactivation does.
+    pub fn release_subscriptions(&self) {
+        let released: Vec<Listening> = std::mem::take(&mut *self.listenings());
+        drop(released);
+    }
+
+    fn listenings(&self) -> MutexGuard<'_, Vec<Listening>> {
+        self.listenings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// Each service the plugin provides, with its methods.
     pub fn provided(self: &Arc<Run>) -> Vec<(String, Methods)> {
-        named(self.words.get("provides"))
+        tree_records(tree_member(&self.words_in_order, "provides"))
             .into_iter()
             .map(|(id, methods)| (id, self.methods_of(&methods)))
             .collect()
@@ -126,34 +174,34 @@ impl Run {
 
     /// The actions the plugin's entry offers.
     pub fn actions(self: &Arc<Run>) -> Methods {
-        let words: Words = self
-            .words
-            .get("actions")
-            .and_then(Json::as_object)
-            .cloned()
-            .unwrap_or_default();
-        self.methods_of(&words)
+        match tree_member(&self.words_in_order, "actions") {
+            Some(actions) => self.methods_of(actions),
+            None => Methods::new(),
+        }
     }
 
-    fn methods_of(self: &Arc<Run>, methods: &Words) -> Methods {
-        methods
-            .iter()
+    fn methods_of(self: &Arc<Run>, methods: &Tree) -> Methods {
+        tree_records(Some(methods))
+            .into_iter()
             .fold(Methods::new(), |offered, (name, action)| {
                 let run = self.clone();
-                let action = action.as_object().cloned().unwrap_or_default();
-                offered.with(name.clone(), move |arguments| run.act(&action, arguments))
+                offered.with(name, move |arguments| run.act(&action, arguments))
             })
     }
 
-    fn act(&self, action: &Words, arguments: Option<&Tree>) -> MethodResult {
-        for step in objects(action.get("steps")) {
+    fn act(self: &Arc<Run>, action_in_order: &Tree, arguments: Option<&Tree>) -> MethodResult {
+        for step in tree_items(tree_member(action_in_order, "steps")) {
             self.step(&step)?;
         }
+        let action = json_of(action_in_order)
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
         if action.contains_key("echo") {
             return Ok(arguments.cloned());
         }
-        if let Some(answer) = action.get("answer") {
-            return Ok(Some(tree_of(answer)));
+        if let Some(answer) = tree_member(action_in_order, "answer") {
+            return Ok(Some(answer.clone()));
         }
         if let Some(thrown) = action.get("throw") {
             return Err(thrown.as_text().unwrap_or_default().to_owned());
@@ -183,7 +231,24 @@ impl Run {
         Config::of(&object).ok_or_else(|| "weivel.config is no described definition".to_owned())
     }
 
-    fn step(&self, step: &Words) -> Result<(), String> {
+    fn step(self: &Arc<Run>, step_in_order: &Tree) -> Result<(), String> {
+        let step = json_of(step_in_order)
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        if step.contains_key("subscribe") {
+            return self.subscribe(&step, step_in_order);
+        }
+        if let Some(publish) = tree_member(step_in_order, "publish") {
+            return self.publish(publish);
+        }
+        if let Some(Json::Text(topic)) = step.get("release") {
+            return self.release(topic);
+        }
+        self.plain_step(&step)
+    }
+
+    fn plain_step(&self, step: &Words) -> Result<(), String> {
         let text = |key: &str| {
             step.get(key)
                 .and_then(Json::as_text)
@@ -221,6 +286,114 @@ impl Run {
             self.call_scoped(&text("callScoped"))
         } else {
             Err(text("throw"))
+        }
+    }
+
+    fn plugin_name(&self) -> String {
+        self.context.manifest().import_name.clone()
+    }
+
+    fn events(&self) -> Result<Events, String> {
+        let object = self
+            .context
+            .get("weivel.events")
+            .map_err(|answer| format!("weivel.events answered nothing: {answer}"))?;
+        Events::of(&object).ok_or_else(|| "weivel.events is no described definition".to_owned())
+    }
+
+    fn refused(&self, operation: &str, topic: &str) -> Result<(), String> {
+        self.info(&format!(
+            "refused {operation} {} {topic}",
+            self.plugin_name()
+        ))
+    }
+
+    /// Subscribes to the step's topic: what the listener hears is written unless it is quiet, then its `onHear` steps
+    /// run.
+    fn subscribe(self: &Arc<Run>, step: &Words, step_in_order: &Tree) -> Result<(), String> {
+        let events = self.events()?;
+        let topic = step
+            .get("subscribe")
+            .and_then(Json::as_text)
+            .unwrap_or_default()
+            .to_owned();
+        let quiet = step.get("quiet").and_then(Json::as_bool) == Some(true);
+        let on_hear = tree_items(tree_member(step_in_order, "onHear"));
+        let run: Weak<Run> = Arc::downgrade(self);
+        let subscribed = events.subscribe(&topic, move |event| {
+            if let Some(run) = run.upgrade() {
+                let _ = run.hear(event, quiet, &on_hear);
+            }
+        });
+        match subscribed {
+            Ok(subscription) => {
+                self.listenings().push(Listening {
+                    topic,
+                    subscription: Some(subscription),
+                });
+                Ok(())
+            }
+            Err(_) => self.refused("subscribe", &topic),
+        }
+    }
+
+    fn hear(
+        self: &Arc<Run>,
+        event: &HeardEvent,
+        quiet: bool,
+        on_hear: &[Tree],
+    ) -> Result<(), String> {
+        if !quiet {
+            let payload = match &event.payload {
+                Some(payload) => payload_json(payload),
+                None => "none".to_owned(),
+            };
+            self.info(&format!(
+                "heard {} {} from {} {payload} dropped {}",
+                self.plugin_name(),
+                event.topic,
+                event.publisher,
+                event.dropped
+            ))?;
+        }
+        on_hear.iter().try_for_each(|step| self.step(step))
+    }
+
+    /// Publishes the step's payload `times` times, stopping at the first refusal, which it writes.
+    fn publish(&self, publish: &Tree) -> Result<(), String> {
+        let events = self.events()?;
+        let topic = match tree_member(publish, "topic") {
+            Some(Tree::Text(topic)) => topic.clone(),
+            _ => String::new(),
+        };
+        let times = match tree_member(publish, "times") {
+            Some(Tree::Number(times)) => *times as u64,
+            _ => 1,
+        };
+        let payload = tree_member(publish, "payload");
+        for _ in 0..times {
+            if events.publish(&topic, payload).is_err() {
+                return self.refused("publish", &topic);
+            }
+        }
+        Ok(())
+    }
+
+    /// Releases the earliest subscription to `topic` still held, outside the lock, since a release waits for its
+    /// listener while another thread hears it.
+    fn release(&self, topic: &str) -> Result<(), String> {
+        self.events()?;
+        let released = self
+            .listenings()
+            .iter_mut()
+            .find(|listening| listening.topic == topic && listening.subscription.is_some())
+            .and_then(|listening| listening.subscription.take());
+        match released {
+            Some(subscription) => {
+                subscription.release();
+                Ok(())
+            }
+            None => self.refused("release", topic),
         }
     }
 

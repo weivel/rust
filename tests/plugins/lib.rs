@@ -388,6 +388,26 @@ impl Entry for HostVectorPlugin {
             None => weivel_rust::host::Methods::new(),
         }
     }
+
+    fn deactivate(&self) -> Option<Pending<Finished>> {
+        self.release_subscriptions();
+        Some(finished(Ok(())))
+    }
+
+    fn forgotten(&self, _: &Context) {
+        self.release_subscriptions();
+    }
+}
+
+impl HostVectorPlugin {
+    /// Releases the subscriptions its steps made, before the program forgets its events, so a release never comes
+    /// after them; one whose activation failed is never deactivated, so its forgetting does it.
+    fn release_subscriptions(&self) {
+        let run = self.run.lock().unwrap().clone();
+        if let Some(run) = run {
+            run.release_subscriptions();
+        }
+    }
 }
 
 weivel_rust::export_entry!(keeping_entry, Keeping::default());
@@ -488,3 +508,4 @@ weivel_rust::export_entry!(methods_entry, MethodsProviding::default());
 weivel_rust::export_entry!(host_vector_entry, HostVectorPlugin::default());
 
 mod host_vector;
+mod payload_json;
