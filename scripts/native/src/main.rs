@@ -84,6 +84,7 @@ fn native_siblings() -> Vec<NativeSibling> {
             companions: &[
                 "library.json",
                 "library-declares-log.json",
+                "library-declares-events.json",
                 "library-declares-a-contract.json",
             ],
         },

@@ -42,6 +42,9 @@ const STEP_KINDS: &[&str] = &[
     "throw",
     "provide",
     "callScoped",
+    "subscribe",
+    "publish",
+    "release",
 ];
 const ACTION_KINDS: &[&str] = &["echo", "answer", "throw"];
 const LONGEST_PAUSE: i64 = 10_000;
@@ -51,6 +54,7 @@ const CONSUMED_BY_DEFAULT: &[&str] = &[
     "weivel.paths",
     "weivel.log",
 ];
+const EVENTS_ID: &str = "weivel.events";
 
 /// What a `host` vector's run is made of besides the vector: the `stub-host` library, with its declarations beside it,
 /// the core and the standard the program loads, and the suite's test plugins library.
@@ -139,10 +143,50 @@ fn write_file(path: &Path, text: &str) -> Result<(), DriverFailure> {
         .map_err(|error| format!("{} could not be written: {error}", path.display()))
 }
 
+fn is_non_empty_text(json: &Json) -> bool {
+    json.as_text().is_some_and(|text| !text.is_empty())
+}
+
+/// A `subscribe` step: its topic, whether it is quiet, and the steps its listener runs, each of its own kind.
+fn is_subscribe_of_its_kind(step: &Members) -> bool {
+    step.keys()
+        .all(|key| ["subscribe", "quiet", "onHear"].contains(&key.as_str()))
+        && is_non_empty_text(&step["subscribe"])
+        && step
+            .get("quiet")
+            .is_none_or(|quiet| quiet.as_bool().is_some())
+        && step.get("onHear").is_none_or(|steps| {
+            steps.as_array().is_some_and(|steps| {
+                steps
+                    .iter()
+                    .all(|step| step.as_object().is_some_and(is_step_of_its_kind))
+            })
+        })
+}
+
+/// A `publish` step: its topic, any payload, and how many times, a whole number from 1.
+fn is_publish_of_its_kind(publish: &Json) -> bool {
+    let Some(publish) = publish.as_object() else {
+        return false;
+    };
+    publish
+        .keys()
+        .all(|key| ["topic", "payload", "times"].contains(&key.as_str()))
+        && publish.get("topic").is_some_and(is_non_empty_text)
+        && publish.get("times").is_none_or(|times| {
+            times
+                .as_number()
+                .is_some_and(|times| times.fract() == 0.0 && times >= 1.0)
+        })
+}
+
 fn is_step_of_its_kind(step: &Members) -> bool {
     let Some(kind) = STEP_KINDS.iter().find(|kind| step.contains_key(**kind)) else {
         return false;
     };
+    if *kind == "subscribe" {
+        return is_subscribe_of_its_kind(step);
+    }
     let expected: &[&str] = if *kind == "set" {
         &["set", "to"]
     } else {
@@ -152,9 +196,8 @@ fn is_step_of_its_kind(step: &Members) -> bool {
         return false;
     }
     match *kind {
-        "waitFor" | "provide" | "callScoped" => {
-            step[*kind].as_text().is_some_and(|text| !text.is_empty())
-        }
+        "waitFor" | "provide" | "callScoped" | "release" => is_non_empty_text(&step[*kind]),
+        "publish" => is_publish_of_its_kind(&step[*kind]),
         "pause" => step[*kind].as_number().is_some_and(|millis| {
             millis.fract() == 0.0 && (1.0..=LONGEST_PAUSE as f64).contains(&millis)
         }),
@@ -234,9 +277,11 @@ fn keys_in_order(plugin: &Tree, key: &str) -> Vec<Tree> {
     }
 }
 
-/// The manifest of the vector's plugin `name`: consuming the four standard ids unless it carries `consumes`,
-/// providing the services of its `provides` and the capabilities of its `implements`.
+/// The manifest of the vector's plugin `name`: consuming the four standard ids, and `weivel.events` beside them when
+/// it carries `events`, unless it carries `consumes`, providing the services of its `provides` and the capabilities of
+/// its `implements`, and declaring its `events` as written.
 fn manifest_of(name: &str, plugin: &Members, in_order: &Tree, entry: &str) -> Tree {
+    let events = tree_member(in_order, "events");
     let consumes = match plugin.get("consumes").and_then(Json::as_array) {
         Some(ids) => ids
             .iter()
@@ -244,6 +289,7 @@ fn manifest_of(name: &str, plugin: &Members, in_order: &Tree, entry: &str) -> Tr
             .collect(),
         None => CONSUMED_BY_DEFAULT
             .iter()
+            .chain(events.map(|_| &EVENTS_ID))
             .map(|id| Tree::Text((*id).to_owned()))
             .collect(),
     };
@@ -268,6 +314,9 @@ fn manifest_of(name: &str, plugin: &Members, in_order: &Tree, entry: &str) -> Tr
                 Tree::List(keys_in_order(in_order, "implements")),
             )]),
         ));
+    }
+    if let Some(events) = events {
+        manifest.push(("events".to_owned(), events.clone()));
     }
     Tree::Record(manifest)
 }

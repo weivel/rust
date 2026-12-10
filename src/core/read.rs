@@ -147,6 +147,25 @@ pub(crate) unsafe fn strided<T: abi::SizePrefixed>(items: *const T, count: u32) 
         .collect()
 }
 
+/// One list of the events `manifest` declares, none for a manifest whose `size` stops before them.
+///
+/// # Safety
+/// As for [`manifest_at`].
+unsafe fn events_of(
+    manifest: &abi::Manifest,
+    list: impl Fn(&abi::EventDeclarations) -> abi::Strings,
+    reader: &mut Reader,
+) -> Vec<String> {
+    let carries_events = manifest.size as usize
+        >= std::mem::offset_of!(abi::Manifest, events)
+            + std::mem::size_of::<abi::EventDeclarations>();
+    if !carries_events {
+        return Vec::new();
+    }
+    // SAFETY: the manifest's size covers its events, as the caller promises of every list it points at.
+    unsafe { reader.strings(list(&manifest.events)) }
+}
+
 fn choice_of(choice: u32) -> Option<bool> {
     match choice {
         abi::CHOICE_NO => Some(false),
@@ -198,6 +217,8 @@ pub(crate) unsafe fn manifest_at(manifest: *const std::ffi::c_void) -> Manifest 
             .collect(),
             permissions: reader.strings(manifest.permissions),
             identity: reader.optional_text(manifest.identity),
+            events_published: events_of(manifest, |events| events.publishes, &mut reader),
+            events_subscribed: events_of(manifest, |events| events.subscribes, &mut reader),
         }
     }
 }

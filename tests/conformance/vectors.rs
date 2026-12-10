@@ -206,6 +206,22 @@ layer_vectors! {
     an_implementation_offering_every_operation_is_accepted => "host/contract/an-implementation-offering-every-operation-is-accepted",
     an_implementation_offering_more_than_the_contract_is_accepted => "host/contract/an-implementation-offering-more-than-the-contract-is-accepted",
     the_first_missing_operation_the_description_lists_is_named => "host/contract/the-first-missing-operation-the-description-lists-is-named",
+    a_full_queue_drops_its_oldest_and_the_next_event_counts_them => "host/events/a-full-queue-drops-its-oldest-and-the-next-event-counts-them",
+    a_library_declaring_weivel_events_is_withheld_and_the_bus_answers => "host/events/a-library-declaring-weivel-events-is-withheld-and-the-bus-answers",
+    a_payload_is_heard_as_json => "host/events/a-payload-is-heard-as-json",
+    a_plugin_declaring_no_events_is_offered_none => "host/events/a-plugin-declaring-no-events-is-offered-none",
+    a_plugin_whose_activation_fails_hears_nothing => "host/events/a-plugin-whose-activation-fails-hears-nothing",
+    a_released_subscription_hears_nothing_more => "host/events/a-released-subscription-hears-nothing-more",
+    a_scope_answering_weivel_events_refuses_its_plugin => "host/events/a-scope-answering-weivel-events-refuses-its-plugin",
+    a_subscriber_activated_after_the_publish_hears_nothing => "host/events/a-subscriber-activated-after-the-publish-hears-nothing",
+    an_action_is_followed_by_one_delivery => "host/events/an-action-is-followed-by-one-delivery",
+    an_event_a_listener_publishes_is_heard_on_a_later_delivery => "host/events/an-event-a-listener-publishes-is-heard-on-a-later-delivery",
+    an_event_an_action_publishes_is_heard_before_finished => "host/events/an-event-an-action-publishes-is-heard-before-finished",
+    an_event_is_heard_once_the_activation_that_published_it_ended => "host/events/an-event-is-heard-once-the-activation-that-published-it-ended",
+    an_event_reaches_a_subscriber_with_its_publisher => "host/events/an-event-reaches-a-subscriber-with-its-publisher",
+    an_undeclared_publish_and_subscribe_are_refused_and_the_run_goes_on => "host/events/an-undeclared-publish-and-subscribe-are-refused-and-the-run-goes-on",
+    listeners_publishing_to_each_other_do_not_hold_back_a_tick => "host/events/listeners-publishing-to-each-other-do-not-hold-back-a-tick",
+    one_publishers_events_are_heard_in_the_order_published => "host/events/one-publishers-events-are-heard-in-the-order-published",
 }
 
 /// Its one listener panics on every call, which is a plugin callback's failure told to the sink, and nothing else.

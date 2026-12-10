@@ -1,9 +1,11 @@
-//! The plan's plugins as one run activates them: each registered from its manifest, its scope opened, and activated
-//! alone, in the plan's order; every one released on the way out, then its scope.
+//! The plan's plugins as one run activates them: each registered from its manifest, its scope opened, its events
+//! offered when it declares any, and activated alone, in the plan's order; every one released on the way out, then its
+//! scope, then its events.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use super::events::{OpenedEvents, RunEvents};
 use super::options::{ProgramLog, text_for_c};
 use super::scopes::{OpenedScope, PluginScopes, ScopeOpening};
 use crate::context::Object;
@@ -18,6 +20,7 @@ struct RunPlugin {
     handle: Handle,
     entry: Arc<dyn Entry>,
     scope: Option<OpenedScope>,
+    events: Option<OpenedEvents>,
     activated: bool,
 }
 
@@ -57,17 +60,20 @@ pub(super) struct PluginRun {
     entry_symbol: Option<String>,
     log: ProgramLog,
     scopes: PluginScopes,
+    events: RunEvents,
     registered: Mutex<Vec<RunPlugin>>,
 }
 
 impl PluginRun {
-    /// The plugins of a run whose scopes are asked of the first of `libraries` that serves `weivel.scope`.
+    /// The plugins of a run whose scopes are asked of the first of `libraries` that serves `weivel.scope`, and whose
+    /// events `events` carries.
     pub(super) fn new(
         host: Host,
         standard: Standard,
         entry_symbol: Option<String>,
         log: ProgramLog,
         libraries: &[LoadedLibrary],
+        events: RunEvents,
     ) -> PluginRun {
         let mut scopes = PluginScopes::new(
             host.clone(),
@@ -82,6 +88,7 @@ impl PluginRun {
             entry_symbol,
             log,
             scopes,
+            events,
             registered: Mutex::new(Vec::new()),
         }
     }
@@ -93,7 +100,8 @@ impl PluginRun {
     }
 
     /// Activates one plugin of the plan and answers what became of it: its manifest read and checked, then its scope
-    /// opened, then its activation, each step only once the one before it passed.
+    /// opened, then its events offered, then its activation, each step only once the one before it passed. A plugin
+    /// whose activation was not ACTIVATED has its events closed at once.
     pub(super) fn activate(&self, planned: &PlannedPlugin) -> HostOutcome {
         let handle = match self.register(planned) {
             Ok(handle) => handle,
@@ -107,11 +115,44 @@ impl PluginRun {
             ScopeOpening::Refused(detail) => return refused(planned, &detail),
         };
         self.with_plugin(handle, |plugin| plugin.scope = Some(scope));
+        match self.events.open(handle) {
+            Ok(events) => self.with_plugin(handle, |plugin| plugin.events = events),
+            Err(detail) => {
+                self.release_scope_of(handle);
+                return refused(planned, &detail);
+            }
+        }
         let outcome = self.activate_registered(planned, handle);
         if outcome.state == plugin_states::ACTIVATED {
             self.with_plugin(handle, |plugin| plugin.activated = true);
+        } else {
+            self.with_plugin(handle, |plugin| {
+                if let Some(events) = plugin.events.as_mut() {
+                    self.events.close(events);
+                }
+            });
         }
         outcome
+    }
+
+    /// Delivers on the run's thread what the event bus holds.
+    pub(super) fn deliver(&self) {
+        self.events.deliver();
+    }
+
+    /// Releases the scope of `handle`, whose events could not be offered.
+    fn release_scope_of(&self, handle: Handle) {
+        let scope = self
+            .registered()
+            .iter_mut()
+            .find(|plugin| plugin.handle == handle)
+            .and_then(|plugin| plugin.scope.take());
+        if let Some(mut scope) = scope {
+            for failure in scope.release() {
+                self.log
+                    .error(format!("A scope could not be released: {failure}"));
+            }
+        }
     }
 
     /// Every plugin the run registered but `handle`.
@@ -169,6 +210,7 @@ impl PluginRun {
             handle,
             entry,
             scope: None,
+            events: None,
             activated: false,
         });
         Ok(handle)
@@ -288,7 +330,8 @@ impl PluginRun {
         self.host.service_registered_by(handle, id)
     }
 
-    /// Releases every plugin registered, the last first, and then its scope, each whatever became of the one before.
+    /// Releases every plugin registered, the last first, then its scope, then its events, each whatever became of the
+    /// one before; then ends the event bus.
     pub(super) fn release_every(&self) {
         let mut taken = std::mem::take(&mut *self.registered());
         for plugin in taken.iter_mut().rev() {
@@ -306,6 +349,10 @@ impl PluginRun {
                     ));
                 }
             }
+            if let Some(events) = plugin.events.take() {
+                self.events.forget(events);
+            }
         }
+        self.events.end();
     }
 }

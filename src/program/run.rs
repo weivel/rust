@@ -3,9 +3,10 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use super::events::RunEvents;
 use super::options::{FAILED_RUN_EXIT, ProgramLog, RunHostOptions, text_for_c};
 use super::plugins::PluginRun;
-use super::stop::{StopRequest, now_millis};
+use super::stop::{StopRequest, WaitEnd, now_millis};
 use crate::context::{Object, Pending, Settle, pending};
 use crate::core::CoreBinary;
 use crate::host::{DescribedCallError, Host, HostOptions, LoadedLibrary};
@@ -38,8 +39,8 @@ fn names_its_method_malformedly(plan: &HostPlan) -> bool {
 }
 
 /// Loads a C library from its binary and the declaration the standard reads, as host services, withholding
-/// `weivel.host` and `weivel.scope` from every plugin: the program binds them for itself, and a scope is made for one
-/// plugin and handed to no other.
+/// `weivel.host`, `weivel.scope` and `weivel.events` from every plugin: the program binds the first two for itself, a
+/// scope is made for one plugin and handed to no other, and the events a plugin is offered are always the bus's own.
 fn load_declared(
     host: &Host,
     standard: &Standard,
@@ -59,7 +60,8 @@ fn load_declared(
         )
     })?;
     let ids = standard.service_ids();
-    host.load_library_withholding(binary, &declared, &[ids.host.as_str(), ids.scope.as_str()])
+    let withheld = [ids.host.as_str(), ids.scope.as_str(), ids.events.as_str()];
+    host.load_library_withholding(binary, &declared, &withheld)
         .map_err(|answer| format!("{} could not be loaded: {answer}", binary.display()))
 }
 
@@ -142,19 +144,32 @@ impl Run<'_> {
             ));
         }
         self.load_every_library()?;
+        let events = RunEvents::new(
+            self.host.clone(),
+            self.standard,
+            self.plan.event_queue_capacity,
+            &self.options.stop,
+            self.log.clone(),
+        )
+        .map_err(Ending::Failed)?;
         let plugins = Arc::new(PluginRun::new(
             self.host.clone(),
             self.standard.clone(),
             self.options.entry_symbol.clone(),
             self.log.clone(),
             &self.libraries,
+            events,
         ));
         self.plugins = Some(plugins.clone());
         let outcomes: Vec<_> = self
             .plan
             .plugins
             .iter()
-            .map(|planned| plugins.activate(planned))
+            .map(|planned| {
+                let outcome = plugins.activate(planned);
+                plugins.deliver();
+                outcome
+            })
             .collect();
         self.provider.started(&outcomes)?;
         starting.reach(Some(plugins.clone()));
@@ -184,7 +199,11 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// Delivers what the event bus holds, then ticks.
     fn tick(&self) -> Result<NextTick, Ending> {
+        if let Some(plugins) = &self.plugins {
+            plugins.deliver();
+        }
         match self.provider.tick(now_millis())? {
             NextTick::Malformed(has_next) => Err(Ending::Failed(format!(
                 "tick answered has_next {has_next}, which is neither 0 nor 1"
@@ -193,22 +212,25 @@ impl Run<'_> {
         }
     }
 
-    /// Ticks at once, then at each time a tick answered, until a stop is requested.
+    /// Ticks at once, then at each time a tick answered, until a stop is requested, delivering whenever the event bus
+    /// wakes the run meanwhile.
     fn serve(&self) -> Result<(), Ending> {
         let stop = &self.options.stop;
         let mut next = self.tick()?;
         while !stop.is_requested() {
-            match next {
-                NextTick::At(at) => stop.wait_until(at),
-                NextTick::Never | NextTick::Malformed(_) => {
-                    stop.wait();
-                    return Ok(());
+            let until = match next {
+                NextTick::At(at) => Some(at),
+                NextTick::Never | NextTick::Malformed(_) => None,
+            };
+            match stop.wait_or_wake(until) {
+                WaitEnd::Stopped => return Ok(()),
+                WaitEnd::Woken => {
+                    if let Some(plugins) = &self.plugins {
+                        plugins.deliver();
+                    }
                 }
+                WaitEnd::TimedOut => next = self.tick()?,
             }
-            if stop.is_requested() {
-                return Ok(());
-            }
-            next = self.tick()?;
         }
         Ok(())
     }
@@ -221,7 +243,11 @@ impl Run<'_> {
             }
             _ => plugins.action_of(plan.action_plugin.as_deref(), plan.action_name.as_deref()),
         };
-        let ran = action.and_then(|action| action(plan.action_arguments.as_ref()));
+        let ran = action.and_then(|action| {
+            let ran = action(plan.action_arguments.as_ref());
+            plugins.deliver();
+            ran
+        });
         match ran {
             Ok(result) => ActionEnding::Answered(result),
             Err(failure) => ActionEnding::Failed(text_for_c(&failure)),
