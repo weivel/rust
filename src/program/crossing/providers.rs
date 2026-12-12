@@ -19,14 +19,15 @@ const STATUS_REFUSED: u32 = 3;
 enum Serving {
     /// C definitions the engine calls itself, each in the capabilities' order.
     Engine(Vec<usize>),
-    /// A Rust provider's methods, answering the one capability's contract.
-    Native(Served),
+    /// A Rust provider's methods, answering each capability's contract, in the capabilities' order.
+    Native(Vec<Served>),
 }
 
 pub(super) unsafe extern "C" fn on_serve(
     context: *mut c_void,
     call: u64,
     token: u64,
+    capability: u32,
     operation: u32,
     _blocking: u32,
     native: *mut c_void,
@@ -34,7 +35,11 @@ pub(super) unsafe extern "C" fn on_serve(
     _inputs_length: usize,
 ) {
     let shared = Shared::shared_of(context);
-    let served = locked(&shared.state).served.get(&token).cloned();
+    let served = locked(&shared.state)
+        .served
+        .get(&token)
+        .and_then(|served| served.get(capability as usize))
+        .cloned();
     let status = match served {
         // SAFETY: a HOST_NATIVE SERVE's native arguments are one pointer per parameter, the engine's until answered.
         Some(served) => unsafe {
@@ -50,6 +55,9 @@ pub(super) unsafe extern "C" fn on_serve(
     });
 }
 
+/// Runs a release of what a served call answered. A RELEASE record names the provider but not the capability, so
+/// each capability's contract is offered the place, and the one that wrote there, or whose operation is the release,
+/// ends it.
 pub(super) unsafe extern "C" fn on_release(
     context: *mut c_void,
     token: u64,
@@ -58,10 +66,13 @@ pub(super) unsafe extern "C" fn on_release(
 ) {
     let shared = Shared::shared_of(context);
     let served = locked(&shared.state).served.get(&token).cloned();
-    if let Some(served) = served {
-        served
+    for served in served.into_iter().flatten() {
+        if served
             .contract
-            .release(&served.methods, operation, released);
+            .release(&served.methods, operation, released)
+        {
+            return;
+        }
     }
 }
 
@@ -142,30 +153,34 @@ impl Crossing {
         if let Some(definitions) = definitions {
             return Some((capabilities, Serving::Engine(definitions)));
         }
-        let [(capability, object)] = provided.as_slice() else {
-            shared.log.error(format!(
-                "{import_name} cannot be served: it provides {} capabilities of one export in Rust, and a SERVE \
-                 record names its provider but not the capability",
-                provided.len()
-            ));
-            return None;
-        };
+        let mut served = Vec::with_capacity(provided.len());
+        for (capability, object) in &provided {
+            served.push(Self::served(shared, import_name, capability, object)?);
+        }
+        Some((capabilities, Serving::Native(served)))
+    }
+
+    /// The methods `object` offers, bound to answer `capability`'s contract.
+    fn served(
+        shared: &Shared,
+        import_name: &str,
+        capability: &str,
+        object: &crate::context::Object,
+    ) -> Option<Served> {
         let Some(methods) = methods_of(object) else {
             shared.log.error(format!(
-                "{import_name} cannot be served: its {capability} is neither a Methods nor a bound definition"
+                "{import_name} cannot be served: its {capability} is neither a Methods nor a bound definition, and a \
+                 provider is served one way for every capability of an export"
             ));
             return None;
         };
         let description = shared.contract(capability)?;
         // SAFETY: the description is a checked contract of a library loaded for the whole run.
         match unsafe { NativeContract::of(description) } {
-            Ok(contract) => Some((
-                capabilities,
-                Serving::Native(Served {
-                    methods,
-                    contract: Arc::new(contract),
-                }),
-            )),
+            Ok(contract) => Some(Served {
+                methods,
+                contract: Arc::new(contract),
+            }),
             Err(detail) => {
                 shared.log.error(format!(
                     "{import_name} cannot be served: {capability}'s contract: {detail}"

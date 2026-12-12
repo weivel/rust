@@ -11,7 +11,7 @@ use crate::core::LoadFailure;
 use crate::core::binary::SharedLibrary;
 
 /// `WEIVEL_STANDARD_WIRE_ENGINE_VERSION` this binding is built against.
-pub(crate) const ENGINE_VERSION: u32 = 4;
+pub(crate) const ENGINE_VERSION: u32 = 5;
 pub(crate) const ENGINE_DONE: u32 = 0;
 pub(crate) const SERVED_BY_HOST_NATIVE: u32 = 3;
 pub(crate) const MIRROR_ACTIVE: u32 = 1;
@@ -37,7 +37,7 @@ type MirrorCallback = unsafe extern "C" fn(
     *const DriverCapability,
 );
 type ServeCallback =
-    unsafe extern "C" fn(*mut c_void, u64, u64, u32, u32, *mut c_void, *const u8, usize);
+    unsafe extern "C" fn(*mut c_void, u64, u64, u32, u32, u32, *mut c_void, *const u8, usize);
 
 /// `weivel_standard_wire_driver_callbacks`.
 #[repr(C)]
@@ -102,12 +102,12 @@ type Unused = *const c_void;
 pub(crate) struct EngineFunctions {
     pub(crate) size: u32,
     pub(crate) version: u32,
-    create: Unused,
-    destroy: Unused,
-    advance: Unused,
-    next_deadline: Unused,
-    mark_thread: Unused,
-    records: Unused,
+    pub(crate) create: Unused,
+    pub(crate) destroy: Unused,
+    pub(crate) advance: Unused,
+    pub(crate) next_deadline: Unused,
+    pub(crate) mark_thread: Unused,
+    pub(crate) records: Unused,
     pub(crate) contract: unsafe extern "C" fn(
         *mut Engine,
         *const c_char,
@@ -119,20 +119,20 @@ pub(crate) struct EngineFunctions {
     pub(crate) provide:
         unsafe extern "C" fn(*mut Engine, u64, *const EngineProvider, *mut u64) -> u32,
     pub(crate) withdraw: unsafe extern "C" fn(*mut Engine, u64) -> u32,
-    open: Unused,
-    feed: Unused,
-    take: Unused,
-    writable: Unused,
-    end: Unused,
-    adopt: Unused,
-    call: Unused,
-    invoke: Unused,
+    pub(crate) open: Unused,
+    pub(crate) feed: Unused,
+    pub(crate) take: Unused,
+    pub(crate) writable: Unused,
+    pub(crate) end: Unused,
+    pub(crate) adopt: Unused,
+    pub(crate) call: Unused,
+    pub(crate) invoke: Unused,
     pub(crate) answer: unsafe extern "C" fn(*mut Engine, *mut c_void, u64, u32) -> u32,
-    release: Unused,
-    description: Unused,
+    pub(crate) release: Unused,
+    pub(crate) description: Unused,
     pub(crate) stand_in: unsafe extern "C" fn(*mut Engine, u64, *mut *const c_void) -> u32,
-    is_stand_in: Unused,
-    run: Unused,
+    pub(crate) is_stand_in: Unused,
+    pub(crate) run: Unused,
     pub(crate) mirrored: unsafe extern "C" fn(*mut Engine, u64, u32) -> u32,
     pub(crate) forget: unsafe extern "C" fn(*mut Engine, u64) -> u32,
 }

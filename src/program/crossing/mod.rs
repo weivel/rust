@@ -64,7 +64,8 @@ struct Mirror {
 struct State {
     imports: Vec<Import>,
     providers: Vec<Provider>,
-    served: BTreeMap<u64, Served>,
+    /// Each HOST_NATIVE provider's capabilities by token, in the order it listed them.
+    served: BTreeMap<u64, Vec<Served>>,
     mirrors: BTreeMap<u64, Mirror>,
     accepted: Vec<u64>,
     next_token: u64,

@@ -46,6 +46,7 @@ const STEP_KINDS: &[&str] = &[
     "publish",
     "release",
     "greet",
+    "greetAs",
     "count",
     "wait",
     "waitForTheEnd",
@@ -316,18 +317,19 @@ fn manifest_of(name: &str, plugin: &Members, in_order: &Tree, entry: &str) -> Tr
     ];
     let mut provided = keys_in_order(in_order, "implements");
     let relay = plugin.get("relay").and_then(Json::as_text);
+    let mut relays = vec![Tree::Text(RELAY_ID.to_owned())];
+    if let Some(also) = plugin.get("relayAlsoAs").and_then(Json::as_text) {
+        relays.push(Tree::Text(also.to_owned()));
+    }
     if relay == Some("provides") {
-        provided.push(Tree::Text(RELAY_ID.to_owned()));
+        provided.extend(relays.iter().cloned());
     }
     let mut capabilities = Vec::new();
     if !provided.is_empty() {
         capabilities.push(("provides".to_owned(), Tree::List(provided)));
     }
     if relay == Some("consumes") {
-        capabilities.push((
-            "consumes".to_owned(),
-            Tree::List(vec![Tree::Text(RELAY_ID.to_owned())]),
-        ));
+        capabilities.push(("consumes".to_owned(), Tree::List(relays)));
     }
     if !capabilities.is_empty() {
         manifest.push(("capabilities".to_owned(), Tree::Record(capabilities)));

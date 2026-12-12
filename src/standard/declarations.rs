@@ -1,7 +1,8 @@
 //! What the crate declares by hand of the standard's headers, described so a test can hold it to the C compiler: the
 //! layout of every struct of `description.h` and `value.h` the description binder reads and writes, of the
 //! `weivel_standard_refusal` the description checks fill, and of the validation and library declaration the
-//! manifest loader and the library reader fill.
+//! manifest loader and the library reader fill, and of every struct of `wire_engine.h` and `wire_driver.h` the crossing
+//! glue hands the wire's driver and engine.
 
 use std::mem::offset_of;
 
@@ -9,7 +10,9 @@ use super::binding::{
     DeclaredContract, DeclaredFunction, DeclaredLibrary, DeclaredService, Validation,
 };
 use super::description::StandardRefusal;
-use super::wire::HostExport;
+use super::wire::{
+    DriverCallbacks, DriverCapability, DriverOptions, EngineFunctions, EngineProvider, HostExport,
+};
 use crate::core::declarations::{FieldLayout, StructLayout, pointee_size};
 use crate::host::description_abi as abi;
 
@@ -37,7 +40,39 @@ pub fn standard_struct_layouts() -> Vec<StructLayout> {
         size as "size", code as "code", detail as "detail", fix as "fix", path as "path", storage as "storage",
     }));
     layouts.extend(reader_layouts());
+    layouts.extend(wire_layouts());
     layouts
+}
+
+fn wire_layouts() -> Vec<StructLayout> {
+    vec![
+        named_layout!(DriverCapability as "weivel_standard_wire_driver_capability" {
+            entry as "entry", capability as "capability",
+        }),
+        named_layout!(DriverCallbacks as "weivel_standard_wire_driver_callbacks" {
+            size as "size", context as "context", mirror as "mirror", withdrawn as "withdrawn",
+            provider_idle as "provider_idle", ended as "ended", log as "log", listed as "listed",
+            connected as "connected", serve as "serve", release as "release", let_go as "let_go",
+        }),
+        named_layout!(DriverOptions as "weivel_standard_wire_driver_options" {
+            size as "size", callbacks as "callbacks", limits as "limits", bounds as "bounds",
+            withdrawal_milliseconds as "withdrawal_milliseconds", thread_ceiling as "thread_ceiling",
+        }),
+        named_layout!(EngineProvider as "weivel_standard_wire_engine_provider" {
+            size as "size", capability as "capability", import_name as "import_name", identity as "identity",
+            serving as "serving", definition as "definition", token as "token", capabilities as "capabilities",
+            definitions as "definitions", capability_count as "capability_count",
+        }),
+        named_layout!(EngineFunctions as "weivel_standard_wire_engine_functions" {
+            size as "size", version as "version", create as "create", destroy as "destroy", advance as "advance",
+            next_deadline as "next_deadline", mark_thread as "mark_thread", records as "records",
+            contract as "contract", export_capabilities as "export_capabilities", provide as "provide",
+            withdraw as "withdraw", open as "open", feed as "feed", take as "take", writable as "writable",
+            end as "end", adopt as "adopt", call as "call", invoke as "invoke", answer as "answer",
+            release as "release", description as "description", stand_in as "stand_in",
+            is_stand_in as "is_stand_in", run as "run", mirrored as "mirrored", forget as "forget",
+        }),
+    ]
 }
 
 fn reader_layouts() -> Vec<StructLayout> {

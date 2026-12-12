@@ -8,7 +8,7 @@ use weivel_rust::core::{FailureKind, LogLevel};
 
 use crate::support;
 
-fn driver() -> &'static LayerDriver {
+pub fn driver() -> &'static LayerDriver {
     static DRIVER: OnceLock<LayerDriver> = OnceLock::new();
     DRIVER.get_or_init(|| {
         LayerDriver::new(support::core_binary(), support::standard_json())
@@ -51,14 +51,19 @@ fn runs_alone(id: &str) -> bool {
 }
 
 fn witnessed(id: &str) -> LayerWitness {
+    witnessed_vector(&vector(id))
+}
+
+/// Sits `vector` and holds the witness to its whole `then`, with no error logged.
+pub fn witnessed_vector(vector: &LayerVector) -> LayerWitness {
+    let id = vector.id.as_str();
     let _alone = runs_alone(id).then(|| {
         ONE_LIBRARY_RUN_AT_A_TIME
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     });
-    let vector = vector(id);
     let witness = driver()
-        .witness(&vector)
+        .witness(vector)
         .unwrap_or_else(|failure| panic!("{id} could not be driven: {failure}"));
     assert_eq!(witness.observed, vector.then, "{id}");
     let errors: Vec<_> = witness

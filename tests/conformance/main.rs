@@ -5,4 +5,5 @@
 mod support;
 
 mod coverage;
+mod crossing;
 mod vectors;

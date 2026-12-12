@@ -40,7 +40,7 @@ pub struct Run {
     words: Words,
     words_in_order: Tree,
     listenings: Mutex<Vec<Listening>>,
-    relay: Mutex<Option<Arc<Relay>>>,
+    relays: Mutex<Vec<Arc<Relay>>>,
     kept: Mutex<Vec<DescribedHandle>>,
 }
 
@@ -151,7 +151,7 @@ impl Run {
             words,
             words_in_order,
             listenings: Mutex::new(Vec::new()),
-            relay: Mutex::new(None),
+            relays: Mutex::new(Vec::new()),
             kept: Mutex::new(Vec::new()),
         })
     }
@@ -159,16 +159,20 @@ impl Run {
     /// Runs the activation's steps in order.
     pub fn activate(self: &Arc<Run>) -> Result<(), String> {
         if self.words.get("relay").and_then(Json::as_text) == Some("provides") {
-            self.provide_relay()?;
+            self.provide_relay(RELAY_ID, self.plugin_name())?;
+            if let Some(capability) = self.words.get("relayAlsoAs").and_then(Json::as_text) {
+                self.provide_relay(capability, format!("{} as {capability}", self.plugin_name()))?;
+            }
         }
         tree_items(tree_member(&self.words_in_order, "activate"))
             .iter()
             .try_for_each(|step| self.step(step))
     }
 
-    fn provide_relay(&self) -> Result<(), String> {
+    /// Provides a relay named `name` as `capability`.
+    fn provide_relay(&self, capability: &str, name: String) -> Result<(), String> {
         let context = self.context.clone();
-        let relay = Relay::new(self.plugin_name(), move |line| {
+        let relay = Relay::new(name, move |line| {
             if let Some(log) = context
                 .get("weivel.log")
                 .ok()
@@ -178,22 +182,22 @@ impl Run {
             }
         });
         self.context
-            .provide(RELAY_ID, Arc::new(relay.methods()))
+            .provide(capability, Arc::new(relay.methods()))
             .map_err(|answer| format!("the relay was not provided: {answer}"))?;
-        *self
-            .relay
+        self.relays
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(relay);
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(relay);
         Ok(())
     }
 
-    /// Ends every wait in flight in the relay it provides, as its deactivation does.
+    /// Ends every wait in flight in the relays it provides, as its deactivation does.
     pub fn stop_relay(&self) {
-        if let Some(relay) = self
-            .relay
+        for relay in self
+            .relays
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .as_ref()
+            .iter()
         {
             relay.stop();
         }

@@ -251,8 +251,13 @@ impl Relay {
 
 /// The first implementation of the relay `context` reaches.
 fn relay_reached(context: &Context) -> Option<BoundDefinition> {
+    relay_reached_as(context, RELAY_ID)
+}
+
+/// The first implementation of `capability`, a capability of the relay's contract, `context` reaches.
+fn relay_reached_as(context: &Context, capability: &str) -> Option<BoundDefinition> {
     context
-        .implementations(RELAY_ID)
+        .implementations(capability)
         .ok()?
         .into_iter()
         .find_map(|object| object.downcast_ref::<BoundDefinition>().cloned())
@@ -391,6 +396,16 @@ pub fn relay_step(
 ) -> Option<Vec<String>> {
     if step.contains_key("awaitWithdrawn") {
         return Some(vec![await_withdrawn(context)]);
+    }
+    if let Some(Json::Object(greeting)) = step.get("greetAs") {
+        let capability = greeting.get("capability").and_then(Json::as_text);
+        let name = greeting.get("name").and_then(Json::as_text);
+        return Some(vec![
+            match relay_reached_as(context, capability.unwrap_or_default()) {
+                Some(relay) => greet(&relay, name.unwrap_or_default()),
+                None => "relay absent".to_owned(),
+            },
+        ]);
     }
     let (kind, value) = ["greet", "count", "wait", "waitForTheEnd", "waitAndCancel"]
         .iter()

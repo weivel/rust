@@ -205,8 +205,49 @@ fn the_crate_declares_every_struct_of_the_standard_it_reads_and_writes() {
         "weivel_standard_library_service",
         "weivel_standard_library_contract",
         "weivel_standard_library",
+        "weivel_standard_wire_driver_capability",
+        "weivel_standard_wire_driver_callbacks",
+        "weivel_standard_wire_driver_options",
+        "weivel_standard_wire_engine_provider",
+        "weivel_standard_wire_engine_functions",
     ];
     assert_eq!(declared, wanted);
+}
+
+/// The wire structs the crate never hands the standard nor reads from it: the engine's own bytes, which the driver
+/// carries for it, and the options of an engine the driver makes.
+const WIRE_STRUCTS_NEVER_CROSSED: [&str; 11] = [
+    "weivel_standard_wire_header",
+    "weivel_standard_wire_buffer",
+    "weivel_standard_wire_limits",
+    "weivel_standard_wire_handles",
+    "weivel_standard_wire_staged_references",
+    "weivel_standard_wire_engine_area",
+    "weivel_standard_wire_engine_bounds",
+    "weivel_standard_wire_engine_options",
+    "weivel_standard_wire_engine_opening",
+    "weivel_standard_wire_engine_adoption",
+    "weivel_standard_wire_session",
+];
+
+#[test]
+fn every_wire_struct_the_standard_prints_is_declared_or_never_crossed() {
+    let printed = printed_by(&program("standard-layouts"));
+    let declared: Vec<&str> = standard_struct_layouts()
+        .iter()
+        .map(|layout| layout.name)
+        .collect();
+    let unaccounted: Vec<&String> = printed
+        .keys()
+        .filter(|name| name.starts_with("weivel_standard_wire_"))
+        .filter(|name| {
+            !declared.contains(&name.as_str()) && !WIRE_STRUCTS_NEVER_CROSSED.contains(&name.as_str())
+        })
+        .collect();
+    assert!(
+        unaccounted.is_empty(),
+        "wire structs the standard prints that the crate neither declares nor rules out: {unaccounted:?}"
+    );
 }
 
 #[test]

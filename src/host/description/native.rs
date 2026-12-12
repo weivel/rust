@@ -124,9 +124,10 @@ impl NativeContract {
         }
     }
 
-    /// Ends what the call answered at `released`: the texts written there, or, for a handle the method answered, the
-    /// method of the release's name handed the handle under its parameter's name.
-    pub(crate) fn release(&self, methods: &Methods, operation: u32, released: u64) {
+    /// Ends what a call of this contract answered at `released`: the texts written there, or, for a handle the method
+    /// answered, the method of the release's name handed the handle under its parameter's name. Answers whether this
+    /// contract answered there, since a provider of several capabilities is offered each release by every one.
+    pub(crate) fn release(&self, methods: &Methods, operation: u32, released: u64) -> bool {
         let kept = {
             let mut written = self
                 .written
@@ -142,20 +143,24 @@ impl NativeContract {
             }
             kept
         };
-        if kept.is_some() {
-            return;
+        let Some(kept) = kept else {
+            return false;
+        };
+        if !kept.is_empty() {
+            return true;
         }
         let Some(release) = self.operation(operation) else {
-            return;
+            return true;
         };
         let Some(parameter) = release.parameters.get(1) else {
-            return;
+            return true;
         };
         let handed = Tree::Record(vec![(
             parameter.name.to_string(),
             Tree::Number(released as f64),
         )]);
         let _ = methods.call(&release.name, Some(&handed));
+        true
     }
 
     fn refuse(
@@ -219,6 +224,9 @@ impl NativeContract {
                         .ok_or_else(|| {
                             format!("the answer {} is of a kind not served", parameter.name)
                         })?;
+                    if parameter.release.is_some() {
+                        self.keep(block, Vec::new());
+                    }
                 }
             }
         }
