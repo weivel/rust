@@ -108,10 +108,16 @@ pub(crate) struct EngineFunctions {
     next_deadline: Unused,
     mark_thread: Unused,
     records: Unused,
-    pub(crate) contract:
-        unsafe extern "C" fn(*mut Engine, *const c_char, *const c_void, *mut StandardRefusal) -> u32,
-    pub(crate) export_capabilities: unsafe extern "C" fn(*mut Engine, *const HostExport, *mut u64) -> u32,
-    pub(crate) provide: unsafe extern "C" fn(*mut Engine, u64, *const EngineProvider, *mut u64) -> u32,
+    pub(crate) contract: unsafe extern "C" fn(
+        *mut Engine,
+        *const c_char,
+        *const c_void,
+        *mut StandardRefusal,
+    ) -> u32,
+    pub(crate) export_capabilities:
+        unsafe extern "C" fn(*mut Engine, *const HostExport, *mut u64) -> u32,
+    pub(crate) provide:
+        unsafe extern "C" fn(*mut Engine, u64, *const EngineProvider, *mut u64) -> u32,
     pub(crate) withdraw: unsafe extern "C" fn(*mut Engine, u64) -> u32,
     open: Unused,
     feed: Unused,
@@ -137,8 +143,14 @@ pub(crate) type Driver = c_void;
 type DriverCreate = unsafe extern "C" fn(*const DriverOptions, *mut *mut Driver) -> u32;
 type DriverEngine = unsafe extern "C" fn(*mut Driver) -> *mut Engine;
 type DriverApi = unsafe extern "C" fn() -> *const EngineFunctions;
-type DriverListen =
-    unsafe extern "C" fn(*mut Driver, u64, *const c_char, *const u8, usize, *mut StandardRefusal) -> u32;
+type DriverListen = unsafe extern "C" fn(
+    *mut Driver,
+    u64,
+    *const c_char,
+    *const u8,
+    usize,
+    *mut StandardRefusal,
+) -> u32;
 type DriverConnect = unsafe extern "C" fn(
     *mut Driver,
     *const c_char,
@@ -198,7 +210,9 @@ impl StandardWire {
                 connect: std::mem::transmute::<*mut c_void, DriverConnect>(connect),
                 end: std::mem::transmute::<*mut c_void, DriverEnd>(end),
                 destroy: std::mem::transmute::<*mut c_void, DriverDestroy>(destroy),
-                refusal_release: std::mem::transmute::<*mut c_void, RefusalRelease>(refusal_release),
+                refusal_release: std::mem::transmute::<*mut c_void, RefusalRelease>(
+                    refusal_release,
+                ),
                 _library: library,
             }
         };

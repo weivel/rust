@@ -42,7 +42,8 @@ pub use description::{
     NonFiniteNumber, Tree, UnboundDefinition, UnboundRefusal, Value,
 };
 pub(crate) use description::{
-    CarriedScope, Holdings, Layouts, Mapping, NativeContract, abi as description_abi, bind_described_carried,
+    CarriedScope, Holdings, Layouts, Mapping, NativeContract, abi as description_abi,
+    bind_described_carried,
 };
 pub use entry::{
     Activation, ActivationState, DescriptionCheck, Entry, Finished, HostOptions, HostScheduler,

@@ -45,7 +45,14 @@ const STEP_KINDS: &[&str] = &[
     "subscribe",
     "publish",
     "release",
+    "greet",
+    "count",
+    "wait",
+    "waitForTheEnd",
+    "waitAndCancel",
+    "awaitWithdrawn",
 ];
+const RELAY_ID: &str = "stub-host.relay";
 const ACTION_KINDS: &[&str] = &["echo", "answer", "throw"];
 const LONGEST_PAUSE: i64 = 10_000;
 const CONSUMED_BY_DEFAULT: &[&str] = &[
@@ -70,7 +77,8 @@ pub struct HostProgramFixtures {
     pub plugins: PathBuf,
 }
 
-/// The file this process's test plugins read the run from: the standard's path, then the run's directory, a line each.
+/// The file this process's test plugins read the run from: the standard's path, then the directory of each run laid out,
+/// a line each, where a plugin finds its words under its own name.
 pub fn run_pointer_file() -> PathBuf {
     std::env::temp_dir().join(format!(
         "weivel-rust-host-vector-run-{}",
@@ -96,13 +104,22 @@ impl Drop for RunPointer {
 /// Points this process's test plugins at the run in `directory` over the standard at `standard`, waiting for any run
 /// pointed at before to end.
 pub fn point_runs_at(standard: &Path, directory: &Path) -> Result<RunPointer, DriverFailure> {
+    point_runs_at_every(standard, &[directory])
+}
+
+/// Points this process's test plugins at the runs in `directories`, as [`point_runs_at`] points them at one.
+pub fn point_runs_at_every(
+    standard: &Path,
+    directories: &[&Path],
+) -> Result<RunPointer, DriverFailure> {
     let turn = ONE_POINTED_RUN_AT_A_TIME
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    write_file(
-        &run_pointer_file(),
-        &format!("{}\n{}\n", standard.display(), directory.display()),
-    )?;
+    let mut pointer = format!("{}\n", standard.display());
+    for directory in directories {
+        pointer.push_str(&format!("{}\n", directory.display()));
+    }
+    write_file(&run_pointer_file(), &pointer)?;
     Ok(RunPointer { _turn: turn })
 }
 
@@ -261,14 +278,6 @@ fn refuse_unknown(name: &str, plugin: &Members) -> Result<(), DriverFailure> {
     }
 }
 
-fn keys_of(plugin: &Members, key: &str) -> Vec<Tree> {
-    plugin
-        .get(key)
-        .and_then(Json::as_object)
-        .map(|ids| ids.keys().map(|id| Tree::Text(id.clone())).collect())
-        .unwrap_or_default()
-}
-
 /// Keys of a plugin's `provides` or `implements` in the order the vector writes them.
 fn keys_in_order(plugin: &Tree, key: &str) -> Vec<Tree> {
     match tree_member(plugin, key) {
@@ -305,15 +314,23 @@ fn manifest_of(name: &str, plugin: &Members, in_order: &Tree, entry: &str) -> Tr
         ("entry".to_owned(), Tree::Text(entry.to_owned())),
         ("services".to_owned(), Tree::Record(services)),
     ];
-    let implemented = keys_of(plugin, "implements");
-    if !implemented.is_empty() {
-        manifest.push((
-            "capabilities".to_owned(),
-            Tree::Record(vec![(
-                "provides".to_owned(),
-                Tree::List(keys_in_order(in_order, "implements")),
-            )]),
+    let mut provided = keys_in_order(in_order, "implements");
+    let relay = plugin.get("relay").and_then(Json::as_text);
+    if relay == Some("provides") {
+        provided.push(Tree::Text(RELAY_ID.to_owned()));
+    }
+    let mut capabilities = Vec::new();
+    if !provided.is_empty() {
+        capabilities.push(("provides".to_owned(), Tree::List(provided)));
+    }
+    if relay == Some("consumes") {
+        capabilities.push((
+            "consumes".to_owned(),
+            Tree::List(vec![Tree::Text(RELAY_ID.to_owned())]),
         ));
+    }
+    if !capabilities.is_empty() {
+        manifest.push(("capabilities".to_owned(), Tree::Record(capabilities)));
     }
     if let Some(events) = events {
         manifest.push(("events".to_owned(), events.clone()));
@@ -343,15 +360,15 @@ impl Given<'_> {
     }
 }
 
-fn library_of(library: &Tree, fixtures: &HostProgramFixtures) -> Tree {
+fn library_of(library: &Tree, stub_host: &Path) -> Tree {
     let Some(declaration) = tree_text(library, "stubHostDeclaration") else {
         return library.clone();
     };
-    let beside = fixtures.stub_host.parent().unwrap_or(Path::new(""));
+    let beside = stub_host.parent().unwrap_or(Path::new(""));
     Tree::Record(vec![
         (
             "binary".to_owned(),
-            Tree::Text(fixtures.stub_host.to_string_lossy().into_owned()),
+            Tree::Text(stub_host.to_string_lossy().into_owned()),
         ),
         (
             "declaration".to_owned(),
@@ -367,6 +384,7 @@ fn lay_out(
     given: &Given<'_>,
     directory: &Path,
     fixtures: &HostProgramFixtures,
+    run: &RunPlace,
 ) -> Result<(), DriverFailure> {
     let entry_file = format!("weivel_test_plugins{DLL_SUFFIX}");
     let entry_path = Tree::Text(fixtures.plugins.to_string_lossy().into_owned());
@@ -407,7 +425,13 @@ fn lay_out(
             ("libraries", Tree::List(libraries)) => Tree::List(
                 libraries
                     .iter()
-                    .map(|library| library_of(library, fixtures))
+                    .map(|library| library_of(library, &run.stub_host))
+                    .collect(),
+            ),
+            ("exports" | "imports", Tree::List(crossings)) => Tree::List(
+                crossings
+                    .iter()
+                    .map(|crossing| with_endpoint(crossing, &run.endpoints))
                     .collect(),
             ),
             _ => value.clone(),
@@ -496,14 +520,104 @@ fn drive_to_the_end(
     ended_within(exits, Instant::now(), "its stop request")
 }
 
-fn run_in(
+/// Where one run of a vector is laid out: the `stub-host` it loads, and the platform endpoint each endpoint name of
+/// its `exports` and `imports` stands for.
+struct RunPlace {
+    stub_host: PathBuf,
+    endpoints: Endpoints,
+}
+
+/// The platform endpoint of each endpoint name, the same in both runs of one vector.
+#[derive(Clone)]
+struct Endpoints {
+    /// The directory a socket is made in, or `None` on Windows, where an endpoint is a local pipe name.
+    sockets: Option<PathBuf>,
+    unique: String,
+}
+
+impl Endpoints {
+    fn new(directory: &Path) -> Endpoints {
+        let unique = directory
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Endpoints {
+            sockets: (!cfg!(windows))
+                .then(|| PathBuf::from(format!("/tmp/wr-{}", short_name(&unique)))),
+            unique,
+        }
+    }
+
+    fn of(&self, name: &str) -> String {
+        match &self.sockets {
+            Some(directory) => directory.join(name).to_string_lossy().into_owned(),
+            None => format!(r"\\.\pipe\{}-{name}", self.unique),
+        }
+    }
+
+    fn make(&self) -> Result<(), DriverFailure> {
+        let Some(directory) = &self.sockets else {
+            return Ok(());
+        };
+        let _ = fs::remove_dir_all(directory);
+        fs::create_dir_all(directory)
+            .map_err(|error| format!("{} could not be made: {error}", directory.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).map_err(|error| {
+                format!(
+                    "{} could not be kept the user's: {error}",
+                    directory.display()
+                )
+            })?;
+        }
+        Ok(())
+    }
+
+    fn remove(&self) {
+        if let Some(directory) = &self.sockets {
+            let _ = fs::remove_dir_all(directory);
+        }
+    }
+}
+
+/// A name short enough to keep a socket path under the platform's limit.
+fn short_name(unique: &str) -> String {
+    let digest = unique.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+    });
+    format!("{digest:016x}")
+}
+
+fn with_endpoint(crossing: &Tree, endpoints: &Endpoints) -> Tree {
+    let Tree::Record(members) = crossing else {
+        return crossing.clone();
+    };
+    Tree::Record(
+        members
+            .iter()
+            .map(|(key, value)| match (key.as_str(), value) {
+                ("endpoint", Tree::Text(name)) => (key.clone(), Tree::Text(endpoints.of(name))),
+                _ => (key.clone(), value.clone()),
+            })
+            .collect(),
+    )
+}
+
+/// A run started on a thread of its own: its stop request and where its exit code arrives.
+struct Started {
+    stop: StopRequest,
+    exits: mpsc::Receiver<u32>,
+}
+
+fn start_run(
     directory: &Path,
     arguments: Vec<String>,
-    stop_after: Option<&str>,
     fixtures: &HostProgramFixtures,
-) -> Result<u32, DriverFailure> {
-    let _pointer = point_runs_at(&fixtures.standard, directory)?;
-    let mut options = RunHostOptions::new(&fixtures.stub_host, &fixtures.core, &fixtures.standard);
+    stub_host: &Path,
+) -> Result<Started, DriverFailure> {
+    let mut options = RunHostOptions::new(stub_host, &fixtures.core, &fixtures.standard);
     options.arguments = std::iter::once(directory.to_string_lossy().into_owned())
         .chain(arguments)
         .collect();
@@ -517,29 +631,27 @@ fn run_in(
             let _ = exited.send(run_host(options));
         })
         .map_err(|error| format!("the run's thread could not be started: {error}"))?;
-    drive_to_the_end(directory, &stop, &exits, stop_after)
+    Ok(Started { stop, exits })
 }
 
-/// Runs one `host` vector and answers each field of its `then` from the run: `record` as `{equals: lines}`, `exit`
-/// as the exit code, and `exitsNonZero` as whether it was not 0.
-pub(super) fn witness(
-    given: &Members,
-    given_in_order: &Tree,
-    then: &Members,
-    fixtures: &HostProgramFixtures,
-) -> Result<Json, DriverFailure> {
-    let place = "the vector's given";
+/// One run of a vector as its words give it.
+struct RunWords<'a> {
+    given: Given<'a>,
+    arguments: Vec<String>,
+    stop_after: Option<String>,
+}
+
+fn run_words<'a>(
+    given: &'a Members,
+    given_in_order: &'a Tree,
+    place: &str,
+) -> Result<RunWords<'a>, DriverFailure> {
     let plugins_in_order = match tree_member(given_in_order, "plugins") {
         Some(Tree::List(plugins)) => plugins.iter().collect(),
         _ => Vec::new(),
     };
     let stub_host =
-        tree_member(given_in_order, "stubHost").ok_or("the vector's given has no stubHost")?;
-    let laid = Given {
-        plugins: shapes::objects(place, given, "plugins")?,
-        plugins_in_order,
-        stub_host,
-    };
+        tree_member(given_in_order, "stubHost").ok_or(format!("{place} has no stubHost"))?;
     let arguments = match given.get("arguments") {
         Some(_) => shapes::texts(place, given, "arguments")?,
         None => Vec::new(),
@@ -548,20 +660,152 @@ pub(super) fn witness(
         Some(_) => Some(shapes::text(place, given, "stopAfter")?),
         None => None,
     };
-    let directory = fresh_directory()?;
-    let ran = lay_out(&laid, &directory, fixtures)
-        .and_then(|()| run_in(&directory, arguments, stop_after.as_deref(), fixtures));
-    let record = record_lines(&directory);
-    let _ = fs::remove_dir_all(&directory);
-    let exit = ran?;
+    Ok(RunWords {
+        given: Given {
+            plugins: shapes::objects(place, given, "plugins")?,
+            plugins_in_order,
+            stub_host,
+        },
+        arguments,
+        stop_after,
+    })
+}
+
+/// A copy of `stub-host` and every file beside it in a directory of its own, so a second run in this process loads
+/// a library of its own, as the stub keeps one run open at a time.
+fn copy_of_stub_host(stub_host: &Path, into: &Path) -> Result<PathBuf, DriverFailure> {
+    let beside = stub_host.parent().ok_or("the stub-host has no directory")?;
+    fs::create_dir_all(into)
+        .map_err(|error| format!("{} could not be made: {error}", into.display()))?;
+    let entries = fs::read_dir(beside)
+        .map_err(|error| format!("{} could not be read: {error}", beside.display()))?;
+    for entry in entries.flatten() {
+        if entry.path().is_file() {
+            fs::copy(entry.path(), into.join(entry.file_name())).map_err(|error| {
+                format!("{} could not be copied: {error}", entry.path().display())
+            })?;
+        }
+    }
+    Ok(into.join(
+        stub_host
+            .file_name()
+            .ok_or("the stub-host has no file name")?,
+    ))
+}
+
+/// Waits within the bound until the record in `directory` holds `line`; fails once the run ended without it.
+fn await_line(
+    directory: &Path,
+    line: &str,
+    exits: &mpsc::Receiver<u32>,
+) -> Result<(), DriverFailure> {
+    let started = Instant::now();
+    while !record_lines(directory)
+        .iter()
+        .any(|recorded| recorded == line)
+    {
+        if let Ok(exit) = exits.try_recv() {
+            return Err(format!(
+                "the exporter ended, exiting {exit}, before its record held {line:?}"
+            ));
+        }
+        if started.elapsed() > HOST_VECTOR_BOUND {
+            return Err(format!(
+                "the exporter's record did not hold {line:?} within {HOST_VECTOR_BOUND:?}"
+            ));
+        }
+        std::thread::sleep(POLL);
+    }
+    Ok(())
+}
+
+/// The exporting program of a vector with an `exporter`, started first and stopped once its `stopAfter` line is
+/// recorded or the program witnessed ended.
+struct Exporter {
+    directory: PathBuf,
+    started: Started,
+    ended: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    stopper: std::thread::JoinHandle<()>,
+}
+
+impl Exporter {
+    fn start(
+        words: &RunWords<'_>,
+        ready_after: &str,
+        directory: PathBuf,
+        fixtures: &HostProgramFixtures,
+        endpoints: &Endpoints,
+    ) -> Result<Exporter, DriverFailure> {
+        let stub_host = copy_of_stub_host(&fixtures.stub_host, &directory.join("stub"))?;
+        let run = RunPlace {
+            stub_host: stub_host.clone(),
+            endpoints: endpoints.clone(),
+        };
+        lay_out(&words.given, &directory, fixtures, &run)?;
+        let started = start_run(&directory, words.arguments.clone(), fixtures, &stub_host)?;
+        await_line(&directory, ready_after, &started.exits)?;
+        let ended = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopper = {
+            let (directory, stop, ended) = (directory.clone(), started.stop.clone(), ended.clone());
+            let stop_after = words.stop_after.clone();
+            std::thread::spawn(move || {
+                let deadline = Instant::now() + HOST_VECTOR_BOUND * 2;
+                while !ended.load(Ordering::Acquire) && Instant::now() < deadline {
+                    let recorded = stop_after.as_ref().is_some_and(|line| {
+                        record_lines(&directory).iter().any(|seen| seen == line)
+                    });
+                    if recorded {
+                        break;
+                    }
+                    std::thread::sleep(POLL);
+                }
+                stop.request();
+            })
+        };
+        Ok(Exporter {
+            directory,
+            started,
+            ended,
+            stopper,
+        })
+    }
+
+    /// Stops the exporter, once its stopper has, and answers its record and exit code.
+    fn finish(self) -> (Vec<String>, Result<u32, DriverFailure>) {
+        self.ended.store(true, Ordering::Release);
+        let _ = self.stopper.join();
+        let exit = ended_within(&self.started.exits, Instant::now(), "its stop request");
+        (record_lines(&self.directory), exit)
+    }
+}
+
+fn observed_of(
+    then: &Members,
+    record: &[String],
+    exit: u32,
+    exporter: Option<&(Vec<String>, u32)>,
+) -> Result<Json, DriverFailure> {
     then.keys()
         .map(|key| {
             let observed = match key.as_str() {
-                "record" => {
-                    Json::Object([("equals".to_owned(), shapes::texts_json(record.clone()))].into())
-                }
+                "record" => Json::Object(
+                    [("equals".to_owned(), shapes::texts_json(record.to_vec()))].into(),
+                ),
                 "exit" => Json::Number(f64::from(exit)),
                 "exitsNonZero" => Json::Bool(exit != 0),
+                "exporter" => {
+                    let (record, exit) =
+                        exporter.ok_or("the vector's then holds exporter, and it has none")?;
+                    let wanted = then
+                        .get("exporter")
+                        .ok_or("the vector's then has no exporter")?;
+                    observed_of(
+                        shapes::object("the vector's then exporter", wanted)?,
+                        record,
+                        *exit,
+                        None,
+                    )?
+                }
                 other => {
                     return Err(format!(
                         "the vector's then holds {other}, which a host run does not witness"
@@ -572,4 +816,79 @@ pub(super) fn witness(
         })
         .collect::<Result<_, DriverFailure>>()
         .map(Json::Object)
+}
+
+/// Runs one `host` vector and answers each field of its `then` from the run: `record` as `{equals: lines}`, `exit`
+/// as the exit code, `exitsNonZero` as whether it was not 0, and `exporter` as the exporting program's own.
+pub(super) fn witness(
+    given: &Members,
+    given_in_order: &Tree,
+    then: &Members,
+    fixtures: &HostProgramFixtures,
+) -> Result<Json, DriverFailure> {
+    let words = run_words(given, given_in_order, "the vector's given")?;
+    let directory = fresh_directory()?;
+    let endpoints = Endpoints::new(&directory);
+    let exporter_words = match (
+        given.get("exporter"),
+        tree_member(given_in_order, "exporter"),
+    ) {
+        (Some(Json::Object(exporter)), Some(in_order)) => Some((
+            run_words(exporter, in_order, "the vector's exporter")?,
+            shapes::text("the vector's exporter", exporter, "readyAfter")?,
+        )),
+        _ => None,
+    };
+    let exporter_directory = match exporter_words {
+        Some(_) => Some(fresh_directory()?),
+        None => None,
+    };
+    let mut pointed: Vec<&Path> = vec![&directory];
+    pointed.extend(exporter_directory.as_deref());
+    let ran = point_runs_at_every(&fixtures.standard, &pointed).and_then(|_pointer| {
+        endpoints.make()?;
+        let exporter = match (&exporter_words, &exporter_directory) {
+            (Some((words, ready_after)), Some(exporter_directory)) => Some(Exporter::start(
+                words,
+                ready_after,
+                exporter_directory.clone(),
+                fixtures,
+                &endpoints,
+            )?),
+            _ => None,
+        };
+        let run = RunPlace {
+            stub_host: fixtures.stub_host.clone(),
+            endpoints: endpoints.clone(),
+        };
+        let witnessed = lay_out(&words.given, &directory, fixtures, &run).and_then(|()| {
+            let started = start_run(
+                &directory,
+                words.arguments.clone(),
+                fixtures,
+                &fixtures.stub_host,
+            )?;
+            drive_to_the_end(
+                &directory,
+                &started.stop,
+                &started.exits,
+                words.stop_after.as_deref(),
+            )
+        });
+        let exported = exporter.map(Exporter::finish);
+        Ok((witnessed, exported))
+    });
+    let record = record_lines(&directory);
+    let _ = fs::remove_dir_all(&directory);
+    if let Some(exporter_directory) = &exporter_directory {
+        let _ = fs::remove_dir_all(exporter_directory);
+    }
+    endpoints.remove();
+    let (witnessed, exported) = ran?;
+    let exit = witnessed?;
+    let exporter = match exported {
+        Some((record, exit)) => Some((record, exit?)),
+        None => None,
+    };
+    observed_of(then, &record, exit, exporter.as_ref())
 }

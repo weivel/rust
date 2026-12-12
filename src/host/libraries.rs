@@ -406,6 +406,33 @@ impl Host {
         Ok(())
     }
 
+    /// Binds `definition`, a C definition made elsewhere, by the contract `library` publishes for `capability`, as the
+    /// library's own described services are bound: its calls hold the library mapped, everything got through it is
+    /// among the library's holdings, and it crosses the plugin seam with its description. Its caller hands only a
+    /// definition laid out by that contract that stays callable until the library is unloaded.
+    pub(crate) fn bind_by_contract(
+        &self,
+        library: &LoadedLibrary,
+        capability: &str,
+        definition: usize,
+    ) -> Result<BoundDefinition, Answer> {
+        let contract = library
+            .declaration()
+            .contracts
+            .iter()
+            .find(|contract| contract.capability == capability)
+            .ok_or_else(|| {
+                Answer::Mistake(format!(
+                    "the library publishes no contract for {capability}"
+                ))
+            })?;
+        let binary = library.inner.lifetime.binary().ok_or(Answer::Destroyed)?;
+        let described = binary.described(&contract.description, definition)?;
+        self.shared.seam.remember_described(&described, &binary);
+        let mapping = Mapping::Library(Arc::downgrade(&binary));
+        bind_described(&described, mapping, library.inner.holdings.clone()).map_err(Answer::Mistake)
+    }
+
     fn definition(
         &self,
         binary: &Arc<LibraryBinary>,

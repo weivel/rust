@@ -94,6 +94,7 @@ fn native_siblings() -> Vec<NativeSibling> {
                 "library-declares-log.json",
                 "library-declares-events.json",
                 "library-declares-a-contract.json",
+                "library-publishes-the-relay.json",
             ],
         },
     ]

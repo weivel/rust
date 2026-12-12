@@ -27,7 +27,11 @@ impl Entry for MirrorEntry {
 }
 
 /// Binds each capability's stand-in by its contract; `None` when one cannot be.
-fn stand_ins(shared: &Shared, count: usize, capabilities: *const DriverCapability) -> Option<Vec<(String, BoundDefinition)>> {
+fn stand_ins(
+    shared: &Shared,
+    count: usize,
+    capabilities: *const DriverCapability,
+) -> Option<Vec<(String, BoundDefinition)>> {
     if capabilities.is_null() || count == 0 {
         return None;
     }
@@ -37,16 +41,19 @@ fn stand_ins(shared: &Shared, count: usize, capabilities: *const DriverCapabilit
         .iter()
         .map(|capability| {
             let id = text_at(capability.capability);
-            let description = shared.contract(&id)?;
+            let library = shared.contract_library(&id)?;
             let definition = shared.with_wire(|wire| {
                 let mut definition = std::ptr::null();
                 // SAFETY: the entry is the MIRROR record's own.
-                let outcome = unsafe { (wire.api().stand_in)(wire.engine, capability.entry, &mut definition) };
+                let outcome = unsafe {
+                    (wire.api().stand_in)(wire.engine, capability.entry, &mut definition)
+                };
                 (outcome == wire::ENGINE_DONE).then_some(definition)
             })??;
-            // SAFETY: the stand-in is callable until the driver is destroyed, after every mirror plugin is released,
-            // and the description is a checked contract of a library loaded for the whole run.
-            let bound = unsafe { BoundDefinition::bind(definition, description as *const c_void) }.ok()?;
+            let bound = shared
+                .host
+                .bind_by_contract(&library, &id, definition as usize)
+                .ok()?;
             Some((id, bound))
         })
         .collect()
@@ -82,20 +89,31 @@ fn settles(shared: &Arc<Shared>, id: u64, active: bool) {
     }
 }
 
-fn registers(shared: &Shared, import_name: &str, identity: &str, provided: Vec<(String, BoundDefinition)>) -> Option<Handle> {
+fn registers(
+    shared: &Shared,
+    import_name: &str,
+    identity: &str,
+    provided: Vec<(String, BoundDefinition)>,
+) -> Option<Handle> {
     let manifest = Manifest {
         import_name: import_name.to_owned(),
         api: 1,
         identity: Some(identity.to_owned()),
-        capabilities_provided: provided.iter().map(|(capability, _)| capability.clone()).collect(),
+        capabilities_provided: provided
+            .iter()
+            .map(|(capability, _)| capability.clone())
+            .collect(),
         ..Manifest::default()
     };
-    match shared.host.register(manifest, Arc::new(MirrorEntry { provided })) {
+    match shared
+        .host
+        .register(manifest, Arc::new(MirrorEntry { provided }))
+    {
         Ok(plugin) => Some(plugin),
         Err(answer) => {
-            shared
-                .log
-                .error(format!("The mirror of {import_name} could not be registered: {answer}"));
+            shared.log.error(format!(
+                "The mirror of {import_name} could not be registered: {answer}"
+            ));
             None
         }
     }
@@ -112,7 +130,9 @@ fn activates(shared: &Arc<Shared>, id: u64, plugin: Handle) {
         return;
     };
     let settling = shared.clone();
-    outcome.on_settled(move |outcome| settles(&settling, id, outcome.state == ActivationState::Active));
+    outcome.on_settled(move |outcome| {
+        settles(&settling, id, outcome.state == ActivationState::Active)
+    });
 }
 
 /// The `Arc` of the shared state the context points at, one more count of it.

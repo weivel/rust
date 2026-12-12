@@ -18,7 +18,8 @@ use super::stop::StopRequest;
 use crate::core::Handle;
 use crate::host::{Host, LoadedLibrary, Methods, NativeContract};
 use crate::standard::wire::{
-    self, Driver, DriverCallbacks, DriverOptions, Engine, EngineFunctions, HostExport, WireFunctions,
+    self, Driver, DriverCallbacks, DriverOptions, Engine, EngineFunctions, HostExport,
+    WireFunctions,
 };
 use crate::standard::{HostPlan, Standard};
 
@@ -95,8 +96,9 @@ struct Shared {
     host: Host,
     log: ProgramLog,
     wire: Mutex<Option<Wire>>,
-    /// Each capability whose contract the engine took, and the address of that contract's description.
-    contracts: Mutex<BTreeMap<String, usize>>,
+    /// Each capability whose contract the engine took, the address of that contract's description and the library
+    /// publishing it.
+    contracts: Mutex<BTreeMap<String, (usize, LoadedLibrary)>>,
     state: Mutex<State>,
     changed: Condvar,
 }
@@ -110,7 +112,9 @@ pub(super) struct Crossing {
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// The text at `pointer`, empty for NULL.
@@ -124,7 +128,10 @@ fn text_at(pointer: *const c_char) -> String {
         .into_owned()
 }
 
-fn refusal_text(functions: &WireFunctions, refusal: &mut crate::standard::StandardRefusal) -> String {
+fn refusal_text(
+    functions: &WireFunctions,
+    refusal: &mut crate::standard::StandardRefusal,
+) -> String {
     let detail = if refusal.detail.is_null() {
         "no detail".to_owned()
     } else {
@@ -152,36 +159,65 @@ impl Shared {
     }
 
     fn contract(&self, capability: &str) -> Option<usize> {
-        locked(&self.contracts).get(capability).copied()
+        locked(&self.contracts)
+            .get(capability)
+            .map(|(description, _)| *description)
+    }
+
+    fn contract_library(&self, capability: &str) -> Option<LoadedLibrary> {
+        locked(&self.contracts)
+            .get(capability)
+            .map(|(_, library)| library.clone())
     }
 }
 
-unsafe extern "C" fn on_ended(context: *mut c_void, connection: u64, why: u32, detail: *const c_char) {
+unsafe extern "C" fn on_ended(
+    context: *mut c_void,
+    connection: u64,
+    why: u32,
+    detail: *const c_char,
+) {
     let shared = Shared::shared_of(context);
     let mut endpoint = None;
     shared.changed(|state| {
-        if let Some(import) = state.imports.iter_mut().find(|import| import.connection == connection) {
+        if let Some(import) = state
+            .imports
+            .iter_mut()
+            .find(|import| import.connection == connection)
+        {
             import.ended = true;
             endpoint = Some(import.endpoint.clone());
         }
         state.accepted.retain(|accepted| *accepted != connection);
     });
-    let said = Some(text_at(detail)).filter(|said| !said.is_empty()).unwrap_or_else(|| "no detail".to_owned());
+    let said = Some(text_at(detail))
+        .filter(|said| !said.is_empty())
+        .unwrap_or_else(|| "no detail".to_owned());
     match endpoint {
         Some(endpoint) if why == wire::WHY_HANDSHAKE => {
-            shared.log.error(format!("The import from {endpoint} was refused: {said}"));
+            shared
+                .log
+                .error(format!("The import from {endpoint} was refused: {said}"));
         }
         Some(endpoint) if why != wire::WHY_HOST => {
-            shared.log.warn(format!("The import from {endpoint} ended: {said}"));
+            shared
+                .log
+                .warn(format!("The import from {endpoint} ended: {said}"));
         }
-        None if why != wire::WHY_HOST => shared.log.warn(format!("A connection to an export ended: {said}")),
+        None if why != wire::WHY_HOST => shared
+            .log
+            .warn(format!("A connection to an export ended: {said}")),
         _ => {}
     }
 }
 
 unsafe extern "C" fn on_listed(context: *mut c_void, connection: u64, _providers: u32) {
     Shared::shared_of(context).changed(|state| {
-        if let Some(import) = state.imports.iter_mut().find(|import| import.connection == connection) {
+        if let Some(import) = state
+            .imports
+            .iter_mut()
+            .find(|import| import.connection == connection)
+        {
             import.listed = true;
         }
     });
@@ -320,12 +356,12 @@ impl Crossing {
                     ));
                     continue;
                 };
-                self.hands_in(&contract.capability, description);
+                self.hands_in(&contract.capability, description, library);
             }
         }
     }
 
-    fn hands_in(&self, capability: &str, description: usize) {
+    fn hands_in(&self, capability: &str, description: usize, library: &LoadedLibrary) {
         let Ok(id) = CString::new(capability) else {
             return;
         };
@@ -334,40 +370,56 @@ impl Crossing {
             // SAFETY: the description is a checked contract of a library loaded for the run, and the engine copies
             // what it keeps of it.
             let outcome = unsafe {
-                (wire.api().contract)(wire.engine, id.as_ptr(), description as *const c_void, &mut refusal)
+                (wire.api().contract)(
+                    wire.engine,
+                    id.as_ptr(),
+                    description as *const c_void,
+                    &mut refusal,
+                )
             };
             (outcome != wire::ENGINE_DONE).then(|| refusal_text(&wire.functions, &mut refusal))
         });
         match refused {
             Some(None) => {
-                locked(&self.shared.contracts).insert(capability.to_owned(), description);
+                locked(&self.shared.contracts)
+                    .insert(capability.to_owned(), (description, library.clone()));
             }
-            Some(Some(detail)) => self
-                .shared
-                .log
-                .warn(format!("{capability} cannot cross: the wire refuses its contract: {detail}")),
+            Some(Some(detail)) => self.shared.log.warn(format!(
+                "{capability} cannot cross: the wire refuses its contract: {detail}"
+            )),
             None => {}
         }
     }
 
     fn opens_exports(&mut self) {
         let exports = self.plan.exports.clone();
-        self.export_ids = exports.iter().map(|planned| self.listens(planned)).collect();
+        self.export_ids = exports
+            .iter()
+            .map(|planned| self.listens(planned))
+            .collect();
     }
 
     fn listens(&self, planned: &crate::standard::PlannedExport) -> u64 {
-        let endpoint_text = planned.endpoint.clone().unwrap_or_else(|| "(no endpoint)".to_owned());
+        let endpoint_text = planned
+            .endpoint
+            .clone()
+            .unwrap_or_else(|| "(no endpoint)".to_owned());
         let capabilities: Vec<CString> = planned
             .capabilities
             .iter()
             .filter_map(|capability| CString::new(capability.as_str()).ok())
             .collect();
         let pointers: Vec<*const c_char> = capabilities.iter().map(|text| text.as_ptr()).collect();
-        let endpoint = planned.endpoint.as_deref().and_then(|text| CString::new(text).ok());
+        let endpoint = planned
+            .endpoint
+            .as_deref()
+            .and_then(|text| CString::new(text).ok());
         let export = HostExport {
             capabilities: pointers.as_ptr(),
             capability_count: pointers.len(),
-            endpoint: endpoint.as_ref().map_or(std::ptr::null(), |text| text.as_ptr()),
+            endpoint: endpoint
+                .as_ref()
+                .map_or(std::ptr::null(), |text| text.as_ptr()),
             secret: planned.secret.as_ptr(),
             secret_length: planned.secret.len(),
         };
@@ -375,9 +427,12 @@ impl Crossing {
             let mut id = 0;
             // SAFETY: the export is read for the call.
             let registered = endpoint.is_some()
-                && unsafe { (wire.api().export_capabilities)(wire.engine, &export, &mut id) } == wire::ENGINE_DONE;
+                && unsafe { (wire.api().export_capabilities)(wire.engine, &export, &mut id) }
+                    == wire::ENGINE_DONE;
             if !registered {
-                return Err(format!("The export at {endpoint_text} could not be registered"));
+                return Err(format!(
+                    "The export at {endpoint_text} could not be registered"
+                ));
             }
             let mut refusal = wire::empty_refusal();
             // SAFETY: the endpoint and the secret are read for the call.
@@ -425,8 +480,14 @@ impl Crossing {
 
     fn opens_imports(&self) {
         for planned in &self.plan.imports {
-            let endpoint_text = planned.endpoint.clone().unwrap_or_else(|| "(no endpoint)".to_owned());
-            let endpoint = planned.endpoint.as_deref().and_then(|text| CString::new(text).ok());
+            let endpoint_text = planned
+                .endpoint
+                .clone()
+                .unwrap_or_else(|| "(no endpoint)".to_owned());
+            let endpoint = planned
+                .endpoint
+                .as_deref()
+                .and_then(|text| CString::new(text).ok());
             let mut state = locked(&self.shared.state);
             let connected = endpoint.as_ref().and_then(|endpoint| {
                 self.shared.with_wire(|wire| {
@@ -453,9 +514,9 @@ impl Crossing {
             let connection = match connected {
                 Some(Ok(connection)) => connection,
                 Some(Err(detail)) => {
-                    self.shared
-                        .log
-                        .error(format!("The import from {endpoint_text} could not connect: {detail}"));
+                    self.shared.log.error(format!(
+                        "The import from {endpoint_text} could not connect: {detail}"
+                    ));
                     0
                 }
                 None => 0,
@@ -536,7 +597,9 @@ fn mirrors_settled(state: &State, connection: u64) -> bool {
 
 fn imports_settled(state: &State) -> bool {
     state.imports.iter().all(|import| {
-        import.connection == 0 || import.ended || (import.listed && mirrors_settled(state, import.connection))
+        import.connection == 0
+            || import.ended
+            || (import.listed && mirrors_settled(state, import.connection))
     })
 }
 

@@ -390,6 +390,9 @@ impl Entry for HostVectorPlugin {
     }
 
     fn deactivate(&self) -> Option<Pending<Finished>> {
+        if let Some(run) = self.run.lock().unwrap().clone() {
+            run.stop_relay();
+        }
         self.release_subscriptions();
         Some(finished(Ok(())))
     }
@@ -509,3 +512,4 @@ weivel_rust::export_entry!(host_vector_entry, HostVectorPlugin::default());
 
 mod host_vector;
 mod payload_json;
+mod relay;

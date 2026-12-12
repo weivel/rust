@@ -12,13 +12,14 @@ use weivel_rust::conformance::{HOST_VECTOR_BOUND, PLUGIN_WORDS_DIRECTORY, run_po
 use weivel_rust::context::Context;
 use weivel_rust::core::Answer;
 use weivel_rust::host::{
-    BoundDefinition, DescribedAnswer, Inputs, MethodResult, Methods, Tree, Value,
+    BoundDefinition, DescribedAnswer, DescribedHandle, Inputs, MethodResult, Methods, Tree, Value,
 };
 use weivel_rust::standard::{
     Config, Events, HeardEvent, Json, Log, LogLevel, Setting, StandardJson, Subscription,
 };
 
 use crate::payload_json::payload_json;
+use crate::relay::{RELAY_ID, Relay, relay_step};
 
 const POLL: Duration = Duration::from_millis(5);
 
@@ -39,6 +40,8 @@ pub struct Run {
     words: Words,
     words_in_order: Tree,
     listenings: Mutex<Vec<Listening>>,
+    relay: Mutex<Option<Arc<Relay>>>,
+    kept: Mutex<Vec<DescribedHandle>>,
 }
 
 fn json_of(tree: &Tree) -> Json {
@@ -118,15 +121,21 @@ impl Run {
         let pointer = std::fs::read_to_string(run_pointer_file())
             .map_err(|error| format!("the run pointer file could not be read: {error}"))?;
         let mut lines = pointer.lines();
-        let (Some(standard), Some(directory)) = (lines.next(), lines.next()) else {
+        let Some(standard) = lines.next() else {
             return Err("the run pointer file names no standard and no run".to_owned());
         };
         let json = StandardJson::load(standard)
             .map_err(|failure| format!("the standard did not load: {failure}"))?;
         let name = &context.manifest().import_name;
-        let path = PathBuf::from(directory)
-            .join(PLUGIN_WORDS_DIRECTORY)
-            .join(format!("{name}.json"));
+        let words_of = |directory: &str| {
+            PathBuf::from(directory)
+                .join(PLUGIN_WORDS_DIRECTORY)
+                .join(format!("{name}.json"))
+        };
+        let directory = lines
+            .find(|directory| words_of(directory).is_file())
+            .ok_or_else(|| format!("no run the pointer file names holds the words of {name}"))?;
+        let path = words_of(directory);
         let bytes = std::fs::read(&path)
             .map_err(|error| format!("{} could not be read: {error}", path.display()))?;
         let words_in_order = json
@@ -142,14 +151,52 @@ impl Run {
             words,
             words_in_order,
             listenings: Mutex::new(Vec::new()),
+            relay: Mutex::new(None),
+            kept: Mutex::new(Vec::new()),
         })
     }
 
     /// Runs the activation's steps in order.
     pub fn activate(self: &Arc<Run>) -> Result<(), String> {
+        if self.words.get("relay").and_then(Json::as_text) == Some("provides") {
+            self.provide_relay()?;
+        }
         tree_items(tree_member(&self.words_in_order, "activate"))
             .iter()
             .try_for_each(|step| self.step(step))
+    }
+
+    fn provide_relay(&self) -> Result<(), String> {
+        let context = self.context.clone();
+        let relay = Relay::new(self.plugin_name(), move |line| {
+            if let Some(log) = context
+                .get("weivel.log")
+                .ok()
+                .and_then(|object| Log::of(&object))
+            {
+                let _ = log.write(LogLevel::Info, line, None);
+            }
+        });
+        self.context
+            .provide(RELAY_ID, Arc::new(relay.methods()))
+            .map_err(|answer| format!("the relay was not provided: {answer}"))?;
+        *self
+            .relay
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(relay);
+        Ok(())
+    }
+
+    /// Ends every wait in flight in the relay it provides, as its deactivation does.
+    pub fn stop_relay(&self) {
+        if let Some(relay) = self
+            .relay
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+        {
+            relay.stop();
+        }
     }
 
     /// Releases every subscription its steps made and still hold, as its deactivation does.
@@ -249,6 +296,9 @@ impl Run {
     }
 
     fn plain_step(&self, step: &Words) -> Result<(), String> {
+        if let Some(lines) = relay_step(&self.context, step, &self.kept) {
+            return lines.iter().try_for_each(|line| self.info(line));
+        }
         let text = |key: &str| {
             step.get(key)
                 .and_then(Json::as_text)

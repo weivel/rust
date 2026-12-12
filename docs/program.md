@@ -72,6 +72,36 @@ host's side of the seam released, each whatever became of the one before; then i
 destroys the host, which unloads every library. A text the program
 tells the provider that holds a NUL is written with each NUL as `\0`, so a C text carries it whole.
 
+## Calls between programs
+
+A plan with `exports` or `imports` is carried through the standard's driver (`weivel/wire_driver.h`), which runs every
+thread and whose engine (`weivel/wire_engine.h`) owns every byte that crosses, so the program writes no wire code; the
+code is in [src/program/crossing/](source/src/program/crossing/README.md). Once the bus is made the program makes the driver,
+refusing an engine table older than version 4, hands the engine the contract of each capability a loaded library
+publishes, the first library winning, registers and listens at each export, and connects to each import; what fails
+is logged and left out. Before the first plugin is activated it waits until each import's list was read and every
+mirror of it settled, or its connection ended, or a stop was requested.
+
+For each provider another program lists, the program registers one mirror plugin under the provider's import name and
+identity providing each listed capability by the engine's stand-in, bound by the contract of the library that published
+it as that library's described services are bound, so a Rust consumer holds a `BoundDefinition` that crosses the plugin
+seam with its description, and starts its activation without waiting; its outcome is reported to the engine. A mirror
+the export withdraws, or whose connection ended, has its plugin released and is forgotten.
+
+Once every plugin was activated, each activated plugin providing an exported capability whose contract crossed is
+provided to that export under its import name and identity: a `BoundDefinition`, a C provider, is served by the engine,
+and any other implementation offering methods by name is served HOST_NATIVE. Each call reaches it on a pool thread of
+the driver as the method of the operation's name, handed a record of the inputs by name (a number, a text or null, a
+handle as the number its provider answered) and answering a record of the answers by name, or failing with the
+refusal's detail; a struct answer is a record of its members, and a text it answers is kept until the engine's release
+of that answer. A release of a handle the method answered calls the method of the release's name with the handle
+under its parameter's name. A Rust plugin providing two capabilities of one export is not served, since a SERVE record
+names its provider and not the capability; an input or answer of a kind other than a scalar, a text, a handle or a
+struct of scalars and texts is refused. Before `stop` the program withdraws every provider, ends every connection
+its exports accepted and waits until each provider is idle; each plugin's providers are withdrawn, and waited out,
+before that plugin is released; and once the plan's plugins are released it ends every import, waits until each ended
+and every mirror was forgotten, releases every mirror plugin still held and destroys the driver.
+
 ## Stop requests and signals
 
 A run's stop request is a `StopRequest`, shared by the run and whoever started it, and once requested it stays

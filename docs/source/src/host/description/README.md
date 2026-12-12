@@ -12,6 +12,7 @@ The described definitions of the `host` module: a C library's definition bound f
 - [layouts.rs](../../../../../src/host/description/layouts.rs) - every described struct laid out by this platform's C rules and held against the description
 - [members.rs](../../../../../src/host/description/members.rs) - `Members`: a struct's members by name in one allocation, each name shared with the description
 - [memory.rs](../../../../../src/host/description/memory.rs) - the blocks a call's inputs and answers live in, and the reads and writes every walk is built from
+- [native.rs](../../../../../src/host/description/native.rs) - a `Methods` object served a contract's calls laid out in C memory, as the wire engine hands a HOST_NATIVE provider each call
 - [mod.rs](../../../../../src/host/description/mod.rs) - the module's surface
 - [operations.rs](../../../../../src/host/description/operations.rs) - one operation planned at the bind, and each call made from its plan: inputs written, the call, answers read and released
 - [read.rs](../../../../../src/host/description/read.rs) - every answer read back from what its provider filled, on a stack of its own rather than by recursing

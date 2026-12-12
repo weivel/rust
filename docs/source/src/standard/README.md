@@ -8,4 +8,5 @@ The `standard` module: the standard's binary reached by path, its manifest loade
 - [json.rs](../../../../src/standard/json.rs) - the standard's JSON reader, declared by hand, and the `Json` values it reads
 - [mod.rs](../../../../src/standard/mod.rs) - the module's public surface
 - [services.rs](../../../../src/standard/services.rs) - typed access to config, secrets, paths, log, events, scopes and the host provider, each over the definition its description bound
+- [wire.rs](../../../../src/standard/wire.rs) - the standard's wire driver and engine table, declared by hand
 <!-- end generated -->

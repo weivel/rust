@@ -50,24 +50,40 @@ pub(super) unsafe extern "C" fn on_serve(
     });
 }
 
-pub(super) unsafe extern "C" fn on_release(context: *mut c_void, token: u64, operation: u32, released: u64) {
+pub(super) unsafe extern "C" fn on_release(
+    context: *mut c_void,
+    token: u64,
+    operation: u32,
+    released: u64,
+) {
     let shared = Shared::shared_of(context);
     let served = locked(&shared.state).served.get(&token).cloned();
     if let Some(served) = served {
-        served.contract.release(&served.methods, operation, released);
+        served
+            .contract
+            .release(&served.methods, operation, released);
     }
 }
 
 pub(super) unsafe extern "C" fn on_provider_idle(context: *mut c_void, provider: u64) {
     Shared::shared_of(context).changed(|state| {
-        for idle in state.providers.iter_mut().filter(|kept| kept.id == provider) {
+        for idle in state
+            .providers
+            .iter_mut()
+            .filter(|kept| kept.id == provider)
+        {
             idle.idle = true;
         }
     });
 }
 
 fn identity_of(shared: &Shared, plugin: Handle) -> Option<String> {
-    let row = shared.host.ledger().ok()?.into_iter().find(|row| row.plugin == plugin)?;
+    let row = shared
+        .host
+        .ledger()
+        .ok()?
+        .into_iter()
+        .find(|row| row.plugin == plugin)?;
     Some(if row.identity.is_empty() {
         row.import_name
     } else {
@@ -90,7 +106,12 @@ impl Crossing {
     }
 
     /// The capabilities of `planned` the plugin provides whose contract crossed, and how they are served.
-    fn collects(&self, planned: &PlannedExport, plugin: Handle, import_name: &str) -> Option<(Vec<String>, Serving)> {
+    fn collects(
+        &self,
+        planned: &PlannedExport,
+        plugin: Handle,
+        import_name: &str,
+    ) -> Option<(Vec<String>, Serving)> {
         let shared = &self.shared;
         let provided: Vec<(String, crate::context::Object)> = planned
             .capabilities
@@ -108,9 +129,16 @@ impl Crossing {
         }
         let definitions: Option<Vec<usize>> = provided
             .iter()
-            .map(|(_, object)| object.downcast_ref::<BoundDefinition>().map(BoundDefinition::address))
+            .map(|(_, object)| {
+                object
+                    .downcast_ref::<BoundDefinition>()
+                    .map(BoundDefinition::address)
+            })
             .collect();
-        let capabilities: Vec<String> = provided.iter().map(|(capability, _)| capability.clone()).collect();
+        let capabilities: Vec<String> = provided
+            .iter()
+            .map(|(capability, _)| capability.clone())
+            .collect();
         if let Some(definitions) = definitions {
             return Some((capabilities, Serving::Engine(definitions)));
         }
@@ -139,9 +167,9 @@ impl Crossing {
                 }),
             )),
             Err(detail) => {
-                shared
-                    .log
-                    .error(format!("{import_name} cannot be served: {capability}'s contract: {detail}"));
+                shared.log.error(format!(
+                    "{import_name} cannot be served: {capability}'s contract: {detail}"
+                ));
                 None
             }
         }
@@ -152,7 +180,8 @@ impl Crossing {
         let Some((capabilities, serving)) = self.collects(planned, plugin, import_name) else {
             return;
         };
-        let (Some(identity), Ok(name)) = (identity_of(shared, plugin), CString::new(import_name)) else {
+        let (Some(identity), Ok(name)) = (identity_of(shared, plugin), CString::new(import_name))
+        else {
             return;
         };
         let Ok(identity) = CString::new(identity) else {
@@ -169,9 +198,15 @@ impl Crossing {
         let (serving_kind, definitions) = match &serving {
             Serving::Engine(definitions) => (
                 SERVED_BY_ENGINE,
-                definitions.iter().map(|address| *address as *const c_void).collect(),
+                definitions
+                    .iter()
+                    .map(|address| *address as *const c_void)
+                    .collect(),
             ),
-            Serving::Native(_) => (wire::SERVED_BY_HOST_NATIVE, vec![std::ptr::null(); pointers.len()]),
+            Serving::Native(_) => (
+                wire::SERVED_BY_HOST_NATIVE,
+                vec![std::ptr::null(); pointers.len()],
+            ),
         };
         if let Serving::Native(served) = serving {
             state.served.insert(token, served);
@@ -191,7 +226,8 @@ impl Crossing {
         let provided = shared.with_wire(|wire| {
             let mut id = 0;
             // SAFETY: the provider is read for the call; each C definition lives while its library is loaded.
-            let outcome = unsafe { (wire.api().provide)(wire.engine, export_id, &provider, &mut id) };
+            let outcome =
+                unsafe { (wire.api().provide)(wire.engine, export_id, &provider, &mut id) };
             (outcome == wire::ENGINE_DONE).then_some(id)
         });
         match provided.flatten() {
@@ -205,7 +241,9 @@ impl Crossing {
             None => {
                 state.served.remove(&token);
                 drop(state);
-                shared.log.error(format!("{import_name} cannot be served: the engine refused it"));
+                shared.log.error(format!(
+                    "{import_name} cannot be served: the engine refused it"
+                ));
             }
         }
     }
@@ -214,11 +252,9 @@ impl Crossing {
     fn withdraws(&self, plugin: Option<Handle>) {
         let shared = &self.shared;
         let mut state = locked(&shared.state);
-        for provider in state
-            .providers
-            .iter_mut()
-            .filter(|provider| !provider.withdrawn && plugin.is_none_or(|plugin| provider.plugin == plugin))
-        {
+        for provider in state.providers.iter_mut().filter(|provider| {
+            !provider.withdrawn && plugin.is_none_or(|plugin| provider.plugin == plugin)
+        }) {
             provider.withdrawn = true;
             let id = provider.id;
             shared.with_wire(|wire| {
@@ -238,7 +274,9 @@ impl Crossing {
                 .providers
                 .iter()
                 .find(|provider| {
-                    provider.withdrawn && !provider.idle && plugin.is_none_or(|plugin| provider.plugin == plugin)
+                    provider.withdrawn
+                        && !provider.idle
+                        && plugin.is_none_or(|plugin| provider.plugin == plugin)
                 })
                 .map(|provider| provider.import_name.clone());
             let Some(waiting) = waiting else {

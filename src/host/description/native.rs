@@ -45,7 +45,9 @@ fn answers_of(answer: Option<Tree>) -> Result<Vec<(String, Tree)>, String> {
     match answer {
         None | Some(Tree::Null) => Ok(Vec::new()),
         Some(Tree::Record(members)) => Ok(members),
-        Some(_) => Err("the method answered no record of the operation's answers by name".to_owned()),
+        Some(_) => {
+            Err("the method answered no record of the operation's answers by name".to_owned())
+        }
     }
 }
 
@@ -81,10 +83,7 @@ impl NativeContract {
     }
 
     fn operation(&self, index: u32) -> Option<&Operation> {
-        self.binding
-            .description()
-            .operations
-            .get(index as usize)
+        self.binding.description().operations.get(index as usize)
     }
 
     /// Calls the method of `methods` the operation at `operation` names with the inputs `native` holds, and writes what
@@ -104,8 +103,9 @@ impl NativeContract {
         };
         let parameters = &operation.parameters[1.min(operation.parameters.len())..];
         // SAFETY: as the caller promised, one pointer per parameter after the context.
-        let places: Vec<*mut c_void> =
-            (0..parameters.len()).map(|at| unsafe { *native.add(at) }).collect();
+        let places: Vec<*mut c_void> = (0..parameters.len())
+            .map(|at| unsafe { *native.add(at) })
+            .collect();
         // SAFETY: each place holds its parameter's value.
         let inputs = match unsafe { inputs_of(parameters, &places) } {
             Ok(inputs) => inputs,
@@ -128,9 +128,15 @@ impl NativeContract {
     /// method of the release's name handed the handle under its parameter's name.
     pub(crate) fn release(&self, methods: &Methods, operation: u32, released: u64) {
         let kept = {
-            let mut written = self.written.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut written = self
+                .written
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             let place = released as usize;
-            let kept = written.by_place.get_mut(&place).and_then(VecDeque::pop_front);
+            let kept = written
+                .by_place
+                .get_mut(&place)
+                .and_then(VecDeque::pop_front);
             if written.by_place.get(&place).is_some_and(VecDeque::is_empty) {
                 written.by_place.remove(&place);
             }
@@ -145,11 +151,19 @@ impl NativeContract {
         let Some(parameter) = release.parameters.get(1) else {
             return;
         };
-        let handed = Tree::Record(vec![(parameter.name.to_string(), Tree::Number(released as f64))]);
+        let handed = Tree::Record(vec![(
+            parameter.name.to_string(),
+            Tree::Number(released as f64),
+        )]);
         let _ = methods.call(&release.name, Some(&handed));
     }
 
-    fn refuse(&self, parameters: &[Parameter], places: &[*mut c_void], detail: &str) -> ServedStatus {
+    fn refuse(
+        &self,
+        parameters: &[Parameter],
+        places: &[*mut c_void],
+        detail: &str,
+    ) -> ServedStatus {
         let refusal = parameters
             .iter()
             .zip(places)
@@ -202,7 +216,9 @@ impl NativeContract {
                 kind => {
                     // SAFETY: as the caller promised, a scalar's or a handle's place.
                     unsafe { write_scalar(block, kind, number(tree, &parameter.name)?) }
-                        .ok_or_else(|| format!("the answer {} is of a kind not served", parameter.name))?;
+                        .ok_or_else(|| {
+                            format!("the answer {} is of a kind not served", parameter.name)
+                        })?;
                 }
             }
         }
@@ -309,7 +325,9 @@ unsafe fn inputs_of(
         let value = unsafe {
             match parameter.kind {
                 KIND_U32 => Tree::Number(f64::from((place as *const u32).read_unaligned())),
-                KIND_U64 | KIND_HANDLE => Tree::Number((place as *const u64).read_unaligned() as f64),
+                KIND_U64 | KIND_HANDLE => {
+                    Tree::Number((place as *const u64).read_unaligned() as f64)
+                }
                 KIND_I64 => Tree::Number((place as *const i64).read_unaligned() as f64),
                 KIND_SIZE => Tree::Number((place as *const usize).read_unaligned() as f64),
                 KIND_F64 => Tree::Number((place as *const f64).read_unaligned()),
