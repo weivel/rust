@@ -312,18 +312,18 @@ impl Crossing {
         }
     }
 
-    /// Withdraws every provider of `plugin` and waits until each is idle, so its plugin is deactivated only after
-    /// nothing of it is held or in flight across.
-    pub(in crate::program) fn withdraw_providers(&self, plugin: Handle) {
-        self.withdraws(Some(plugin));
-        self.awaits_idle(Some(plugin));
-    }
-
-    /// At the run's end: withdraws every provider, ends every connection the run's exports accepted, so a call
-    /// waiting on one fails at once rather than at the withdrawal's deadline, and waits until each provider is idle.
+    /// At the run's end, before its plugins are released: withdraws every provider, so the engine refuses every later
+    /// call into one, and ends every connection the run's exports accepted, which fails each call waiting on one at
+    /// once.
     pub(in crate::program) fn stop_serving(&self) {
         self.withdraws(None);
         self.ends_accepted();
+    }
+
+    /// Waits until every provider is idle, once the run's plugins were released. It follows the release rather than
+    /// preceding it because a call served in flight ends only when its provider does, which a deactivation tells it;
+    /// waiting first held the run's end until the call's own bound ran out.
+    pub(in crate::program) fn await_providers_idle(&self) {
         self.awaits_idle(None);
     }
 }

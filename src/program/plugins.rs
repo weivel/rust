@@ -341,11 +341,10 @@ impl PluginRun {
             .collect()
     }
 
-    /// Releases every plugin of the plan in reverse order, calling `before_release` with each first.
-    pub(super) fn release_every(&self, before_release: impl Fn(Handle)) {
+    /// Releases every plugin of the plan in reverse order.
+    pub(super) fn release_every(&self) {
         let mut taken = std::mem::take(&mut *self.registered());
         for plugin in taken.iter_mut().rev() {
-            before_release(plugin.handle);
             if let Err(answer) = self.host.release(plugin.handle).wait() {
                 self.log.error(format!(
                     "{} could not be released: {answer}",

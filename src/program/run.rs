@@ -122,14 +122,10 @@ impl Run<'_> {
             crossing.stop_serving();
         }
         if let Some(plugins) = &self.plugins {
-            let crossing = self.crossing.as_ref();
-            plugins.release_every(|plugin| {
-                if let Some(crossing) = crossing {
-                    crossing.withdraw_providers(plugin);
-                }
-            });
+            plugins.release_every();
         }
         if let Some(crossing) = &self.crossing {
+            crossing.await_providers_idle();
             crossing.end();
         }
         match self.provider.stop() {
