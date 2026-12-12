@@ -13,7 +13,7 @@
 mod activation;
 #[forbid(unsafe_code)]
 mod declaration;
-mod description;
+pub(crate) mod description;
 #[forbid(unsafe_code)]
 mod disk;
 #[forbid(unsafe_code)]

@@ -5,6 +5,7 @@
 #[forbid(unsafe_code)]
 pub(crate) mod abi;
 mod beside;
+pub(crate) mod closures;
 mod definition;
 #[forbid(unsafe_code)]
 mod described;

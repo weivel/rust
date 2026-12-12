@@ -18,7 +18,7 @@ use super::abi::{
     SeamTexts, SeamWantLimits, carries, copy_table, failure_kind_code, lend_answered, lend_numbers,
     lend_texts, read_answered, read_manifest, read_numbers, read_refusal, size_of_table,
 };
-use super::abi::{CONTEXT_CAPABILITY_ENUMS_END, enums_of_texts};
+use super::abi::{CONTEXT_CAPABILITY_ENUMS_END, CONTEXT_CLOSURES_END, enums_of_texts};
 use super::host_side::bound_crossing;
 use super::locked;
 use super::threads::PluginThreads;
@@ -673,6 +673,7 @@ impl PluginSide {
         }
         // SAFETY: the table reaches its first shape, and every field past it is an optional function.
         let table = unsafe { copy_table(table) };
+        installs_closures(&table);
         let mut contexts = locked(&self.contexts);
         if let Some((_, context)) = contexts.get(&table.data) {
             return Ok(context.clone());
@@ -684,6 +685,26 @@ impl PluginSide {
         let context = Context::across_the_seam(host.clone(), Handle(table.plugin), manifest);
         contexts.insert(table.data, (host, context.clone()));
         Ok(context)
+    }
+}
+
+/// Makes the host's standard closures the ones this copy of the crate makes its definitions with, when the host hands
+/// them.
+fn installs_closures(table: &SeamContext) {
+    if !carries(table.size, CONTEXT_CLOSURES_END) {
+        return;
+    }
+    if let (Some(make), Some(release)) = (table.closures_make, table.closures_release) {
+        // SAFETY: the host hands the standard's two closure functions of the binary it keeps open while any plugin is
+        // loaded.
+        let functions = unsafe {
+            crate::host::description::closures::ClosureFunctions::new(
+                make as *mut c_void,
+                release as *mut c_void,
+                Arc::new(()),
+            )
+        };
+        crate::host::description::closures::install(functions);
     }
 }
 

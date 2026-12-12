@@ -1,26 +1,19 @@
-//! A definition laid out in C from [`Methods`]: its struct laid out by the description nested for it, its context the
-//! served state, and each operation a trampoline that hands the operation's arguments, laid out as the wire engine hands
-//! a HOST_NATIVE provider a call, to the contract's server, so a method answers the definition's operations, answers
-//! and refusals included, exactly as it answers a provider's served across.
+//! A definition made in C from [`Methods`] by the standard's closures, its context the served state, each operation's
+//! arguments handed over laid out as the wire engine hands a HOST_NATIVE provider a call, to the contract's server, so
+//! a method answers the definition's operations, answers and refusals included, exactly as it answers a provider's
+//! served across.
 
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-use super::abi::{KIND_CONTEXT, KIND_F64, RETURNS_STATUS};
+use super::abi::RETURNS_STATUS;
+use super::closures::MadeDefinition;
 use super::definition::Binding;
 use super::handed::HandedDefinition;
-use super::memory::{Block, put};
 use super::native::NativeContract;
 use crate::core::STATUS_REFUSED;
 use crate::host::Methods;
-
-/// The most operations a definition served from methods may have, releases among them, each reached through a
-/// trampoline of its own.
-const MOST_SERVED_OPERATIONS: usize = 16;
-
-/// The most parameters after the context a served operation may take, each passed in one 64-bit word.
-const MOST_SERVED_PARAMETERS: usize = 6;
 
 /// What a served definition's context points at.
 struct ServedState {
@@ -28,162 +21,71 @@ struct ServedState {
     methods: Methods,
 }
 
-/// Lays out the struct `binding`'s description describes, each operation answered by the method of its name in
-/// `methods`, refusing a description with more operations or parameters than a trampoline takes, or one passing a
-/// `double`, which no 64-bit word carries.
+/// Makes the definition `binding`'s description describes, each operation answered by the method of its name in
+/// `methods`.
 pub(super) fn served(binding: &Arc<Binding>, methods: Methods) -> Result<HandedDefinition, String> {
-    let description = binding.description();
-    let definition = &description.definition;
-    let laid_out = binding
-        .layouts()
-        .laid_out(Some(definition))
-        .ok_or_else(|| {
-            format!("the description of {definition} describes no struct {definition}")
-        })?;
-    if description.operations.len() > MOST_SERVED_OPERATIONS {
-        return Err(format!(
-            "{definition} has {} operations, beyond the {MOST_SERVED_OPERATIONS} a definition served from methods \
-             offers",
-            description.operations.len()
-        ));
-    }
-    for operation in &description.operations {
-        let parameters = &operation.parameters[1.min(operation.parameters.len())..];
-        if parameters.len() > MOST_SERVED_PARAMETERS
-            || parameters
-                .iter()
-                .any(|parameter| parameter.kind == KIND_F64)
-        {
-            return Err(format!(
-                "{definition}'s {} takes what a definition served from methods does not: at most \
-                 {MOST_SERVED_PARAMETERS} parameters after its context, none a double",
-                operation.name
-            ));
-        }
-    }
     let state = Arc::new(ServedState {
         contract: NativeContract::of_binding(binding.clone()),
         methods,
     });
-    let block = Block::zeroed(laid_out.described.size);
-    let address = block.address();
-    // SAFETY: the block holds the whole struct, and every offset the layout checked lies inside it.
-    unsafe {
-        if let Some(size) = laid_out.leading_size {
-            put(address, size);
-        }
-        if let Some(context) = laid_out
-            .described
-            .members
-            .iter()
-            .find(|member| member.kind == KIND_CONTEXT)
-        {
-            put(address + context.offset, Arc::as_ptr(&state) as usize);
-        }
-        for (index, operation) in description.operations.iter().enumerate() {
-            let parameters = operation.parameters.len().saturating_sub(1);
-            put(address + operation.offset, trampoline(index, parameters));
-        }
-    }
-    Ok(HandedDefinition::laid_out(binding.clone(), state, block))
+    // SAFETY: the description is the binding's checked one, which the handed definition keeps alive with the state.
+    let made = unsafe {
+        MadeDefinition::make(
+            binding.description().address,
+            serve,
+            Arc::as_ptr(&state).cast(),
+        )
+    }?;
+    Ok(HandedDefinition::made(binding.clone(), state, made))
 }
 
-/// Serves one call of the operation at `index` with the `words` its caller passed after the context: a status-answering
-/// one through the contract's server, which answers its status, a release through the contract's release.
+/// The value a release's one parameter after the context holds: the pointer it releases.
 ///
 /// # Safety
-/// `context` is the context [`served`] put in its struct, which its caller keeps alive across the call, and `words` are
-/// the arguments that operation takes.
-unsafe fn serve(context: *const c_void, index: usize, words: &[u64]) -> i32 {
-    let state = context.cast::<ServedState>();
+/// `arguments` are a release's, one pointer per parameter after the context.
+unsafe fn released_by(arguments: *mut *mut c_void, parameters: usize) -> u64 {
+    if parameters == 0 {
+        return 0;
+    }
+    // SAFETY: as the caller promised, the first argument points at the released pointer.
+    unsafe { (*arguments).cast::<usize>().read_unaligned() as u64 }
+}
+
+/// Serves one call of the operation at `operation`: a status-answering one through the contract's server, which
+/// answers its status, a release through the contract's release.
+///
+/// # Safety
+/// `context` is the state [`served`] made the definition with, which its holder keeps alive across the call, and
+/// `arguments` are the call's, as the standard's closures hand them.
+unsafe extern "C" fn serve(
+    context: *mut c_void,
+    operation: usize,
+    arguments: *mut *mut c_void,
+) -> i32 {
+    let state = context.cast_const().cast::<ServedState>();
     // SAFETY: the context lives across the call, as the caller promised; the count taken here keeps it alive past a
     // release the operation itself makes.
     let state = unsafe {
         Arc::increment_strong_count(state);
         Arc::from_raw(state)
     };
-    let places: Vec<*mut c_void> = words
-        .iter()
-        .map(|word| word as *const u64 as *mut c_void)
-        .collect();
     catch_unwind(AssertUnwindSafe(|| {
-        let returns = state
-            .contract
-            .returns(index as u32)
-            .unwrap_or(RETURNS_STATUS);
-        if returns == RETURNS_STATUS {
-            // SAFETY: each place holds one parameter's value as the caller passed it, as a SERVE record's native
-            // arguments point at each.
+        let index = operation as u32;
+        if state.contract.returns(index).unwrap_or(RETURNS_STATUS) == RETURNS_STATUS {
+            // SAFETY: the arguments are one pointer per parameter at its value, as a SERVE record's native arguments.
             unsafe {
                 state
                     .contract
-                    .serve(&state.methods, index as u32, places.as_ptr()) as i32
+                    .serve(&state.methods, index, arguments.cast_const())
+                    as i32
             }
         } else {
-            let released = words.first().copied().unwrap_or(0);
-            state
-                .contract
-                .release(&state.methods, index as u32, released);
+            let parameters = state.contract.parameters_after_context(index);
+            // SAFETY: as the caller promised.
+            let released = unsafe { released_by(arguments, parameters) };
+            state.contract.release(&state.methods, index, released);
             0
         }
     }))
     .unwrap_or(STATUS_REFUSED)
-}
-
-macro_rules! trampolines {
-    ($($name:ident ($($word:ident),*);)*) => {
-        $(
-            unsafe extern "C" fn $name<const INDEX: usize>(context: *const c_void $(, $word: u64)*) -> i32 {
-                // SAFETY: a caller calls this through the struct [`served`] laid out, with the context it put there
-                // and the arguments its operation takes.
-                unsafe { serve(context, INDEX, &[$($word),*]) }
-            }
-        )*
-    };
-}
-
-trampolines! {
-    serves_none();
-    serves_one(first);
-    serves_two(first, second);
-    serves_three(first, second, third);
-    serves_four(first, second, third, fourth);
-    serves_five(first, second, third, fourth, fifth);
-    serves_six(first, second, third, fourth, fifth, sixth);
-}
-
-macro_rules! by_index {
-    ($function:ident, $index:expr) => {
-        match $index {
-            0 => $function::<0> as *const () as usize,
-            1 => $function::<1> as *const () as usize,
-            2 => $function::<2> as *const () as usize,
-            3 => $function::<3> as *const () as usize,
-            4 => $function::<4> as *const () as usize,
-            5 => $function::<5> as *const () as usize,
-            6 => $function::<6> as *const () as usize,
-            7 => $function::<7> as *const () as usize,
-            8 => $function::<8> as *const () as usize,
-            9 => $function::<9> as *const () as usize,
-            10 => $function::<10> as *const () as usize,
-            11 => $function::<11> as *const () as usize,
-            12 => $function::<12> as *const () as usize,
-            13 => $function::<13> as *const () as usize,
-            14 => $function::<14> as *const () as usize,
-            _ => $function::<15> as *const () as usize,
-        }
-    };
-}
-
-/// The trampoline of the operation at `index` taking `parameters` words after its context.
-fn trampoline(index: usize, parameters: usize) -> usize {
-    match parameters {
-        0 => by_index!(serves_none, index),
-        1 => by_index!(serves_one, index),
-        2 => by_index!(serves_two, index),
-        3 => by_index!(serves_three, index),
-        4 => by_index!(serves_four, index),
-        5 => by_index!(serves_five, index),
-        _ => by_index!(serves_six, index),
-    }
 }

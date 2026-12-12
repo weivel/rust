@@ -88,21 +88,21 @@ answer carrying a definition; an answer naming no release, as a text the provide
 - **A definition handed in is made in Rust.** A DEFINITION input is a `HandedDefinition`, which
   `BoundDefinition::hand_in(operation, input, operations)` lays out by the description nested for the input's type: its
   `size`, its context the handed definition itself, and each operation of `HandedOperations` a closure over the
-  operation's inputs by name, reached through an `extern "C"` trampoline, one per operation and number of inputs, since
-  Rust makes no function at run time. An operation it leaves out is NULL. A handed operation reads inputs only, each a
-  scalar but a double, a text or a pointer to a struct read as an answer's struct is; one taking anything else, more
-  than six inputs, or a definition of more than eight operations is the caller's mistake at `hand_in`. It answers OK,
+  operation's inputs by name, reached through a closure the standard makes from the description
+  (`weivel/closures.h`), since Rust makes no function at run time, so no count of operations, inputs or doubles limits
+  it beyond libffi's own. An operation it leaves out is NULL. A handed operation reads inputs only, each as a served
+  call's input is read; one taking an answer or a refusal, or a definition the standard's closures cannot make (where
+  the system forbids executable memory), is the caller's mistake at `hand_in`. It answers OK,
   the status its closure gives instead, or REFUSED for one that panicked. The operation borrows the struct for the call
   and its provider copies what it keeps, so the caller keeps the handed definition, or a clone, until whatever the
   provider answered for it is released; a call already running holds the context alive past a release it makes itself.
   Handed where its input takes another struct, or anywhere but as an input, it is the caller's mistake.
 - **Methods may stand for a definition.** `BoundDefinition::serve_nested(type_name, methods)` lays out the definition
-  its description nests as `type_name` in C, each operation, releases among them, a trampoline handing the call, laid
-  out as the wire engine hands a HOST_NATIVE provider one, to the method of its name: a record of its inputs by name
-  in, a record of its answers by name, nothing or null for NONE, or a failure for REFUSED out, exactly as a `Methods`
-  provider across is served. One of more than sixteen operations, or one taking more than six parameters after its
-  context or a double, is the caller's mistake. `HandedDefinition::bound` binds a handed definition as a C caller sees
-  it.
+  its description nests as `type_name` in C by the standard's closures, each operation, releases among them, handing
+  the call, laid out as the wire engine hands a HOST_NATIVE provider one, to the method of its name: a record of its
+  inputs by name in, a record of its answers by name, nothing or null for NONE, or a failure for REFUSED out, exactly
+  as a `Methods` provider across is served. One the standard's closures cannot make is the caller's mistake.
+  `HandedDefinition::bound` binds a handed definition as a C caller sees it.
 - **A value tree holds definitions.** `Tree::Definition` is a `TreeDefinition`: `Bound`, a definition a method was
   handed, bound by the description its contract nests so it is called as any other; `Handed`, one made in Rust; or
   `Methods`, laid out by the description of whatever takes it. A `Methods` takes and answers the node in process as

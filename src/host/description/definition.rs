@@ -400,7 +400,7 @@ impl BoundDefinition {
     /// them, answered by the method of its name in `methods` as a [`Methods`] provider is served across: handed a
     /// record of its inputs by name, answering a record of its answers by name, nothing or null for NONE, and a failure
     /// for REFUSED, its text the refusal's detail. Answers the caller's mistake for a definition it nests no description
-    /// of, one of more than sixteen operations, or one taking more than six parameters after its context or a double.
+    /// of, and one the standard's closures cannot make.
     pub fn serve_nested(
         &self,
         type_name: &str,

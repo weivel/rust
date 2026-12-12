@@ -9,6 +9,7 @@ use std::ffi::c_void;
 use std::sync::{Arc, Mutex};
 
 use super::abi::{
+    ValueTree,
     KIND_ARRAY, KIND_BYTES, KIND_DEFINITION, KIND_F64, KIND_HANDLE, KIND_I64, KIND_POINTER,
     KIND_SIZE, KIND_STRUCT, KIND_TEXT, KIND_TEXTS, KIND_U32, KIND_U64, KIND_VALUE, RETURNS_STATUS,
     ROLE_ANSWER, ROLE_INPUT, ROLE_REFUSAL,
@@ -32,12 +33,26 @@ const STATUS_REFUSED: u32 = 3;
 /// What was written into answered memory: the arena each place's answer lies in, kept until the RELEASE record naming
 /// the place, and each handle answered with a release, under the handle, with no arena; each place's oldest first,
 /// since the engine may hand the same place again once it freed the first. An answer whose operation names no release
-/// for it is the provider's (`docs/descriptions.md`, "How long an answer lives"), so its arena is kept as long as the
-/// contract is.
+/// for it is the provider's (`docs/descriptions.md`, "How long an answer lives"), so it is kept as long as the contract
+/// is, once per equal answer (spec 9.3): an equal answer again is the same memory, so a definition in it is the same
+/// pointer.
 #[derive(Default)]
 struct Written {
     by_place: BTreeMap<usize, VecDeque<Option<Arena>>>,
-    unreleased: Vec<Arena>,
+    unreleased: BTreeMap<UnreleasedKey, Unreleased>,
+}
+
+/// An answer with no release: its operation's name, its parameter's name and the answer's [`tree_key`].
+type UnreleasedKey = (String, String, String);
+
+/// An answer with no release, written once: the bytes its place was filled with, which point into the arena, and how
+/// many it counts.
+struct Unreleased {
+    filled: Vec<u8>,
+    count: usize,
+    _arena: Arena,
+    /// Held so a definition the key names by address lives, and no other takes its address.
+    _answered: Tree,
 }
 
 /// A contract's description, bound to serve a `Methods` object's calls in C memory.
@@ -283,6 +298,42 @@ fn struct_of(
     Ok(Value::Struct(members))
 }
 
+/// A text equal for two trees exactly when they are equal answers, a definition by its identity.
+fn tree_key(tree: &Tree, key: &mut String) {
+    match tree {
+        Tree::Null => key.push('n'),
+        Tree::Boolean(flag) => key.push(if *flag { 'T' } else { 'F' }),
+        Tree::Number(number) => key.push_str(&format!("#{:x};", number.to_bits())),
+        Tree::Text(text) => key.push_str(&format!("t{}:{text}", text.len())),
+        Tree::List(items) => {
+            key.push('[');
+            items.iter().for_each(|item| tree_key(item, key));
+            key.push(']');
+        }
+        Tree::Record(members) => {
+            key.push('{');
+            for (name, member) in members {
+                key.push_str(&format!("{}:{name}", name.len()));
+                tree_key(member, key);
+            }
+            key.push('}');
+        }
+        Tree::Definition(definition) => key.push_str(&match definition {
+            TreeDefinition::Bound(bound) => format!("B{:x};", bound.address()),
+            TreeDefinition::Handed(handed) => format!("H{:x};", handed.address()),
+            TreeDefinition::Methods(methods) => format!("M{:x};", Arc::as_ptr(methods) as usize),
+        }),
+    }
+}
+
+/// Whether an answer of `kind` is one word of its own, which nothing outlives.
+fn is_word(kind: u32) -> bool {
+    matches!(
+        kind,
+        KIND_U32 | KIND_U64 | KIND_I64 | KIND_F64 | KIND_SIZE | KIND_HANDLE
+    )
+}
+
 /// The parameters counting another, which a record of inputs or answers leaves out.
 fn is_count(parameters: &[Parameter], parameter: &Parameter) -> bool {
     parameters
@@ -408,10 +459,15 @@ impl NativeContract {
         Ok(inputs)
     }
 
+    /// How many parameters the operation at `index` takes after its context.
+    pub(super) fn parameters_after_context(&self, index: u32) -> usize {
+        self.operation(index)
+            .map_or(0, |operation| operation.parameters.len().saturating_sub(1))
+    }
+
     /// Ends what a call of this contract answered at `released`: the memory written there, or, for a handle the method
-    /// answered, the method of the release's name handed the handle under its parameter's name. Answers whether this
-    /// contract answered there, since a provider of several capabilities is offered each release by every one.
-    pub(crate) fn release(&self, methods: &Methods, operation: u32, released: u64) -> bool {
+    /// answered, the method of the release's name handed the handle under its parameter's name.
+    pub(crate) fn release(&self, methods: &Methods, operation: u32, released: u64) {
         let kept = {
             let mut written = self
                 .written
@@ -427,24 +483,20 @@ impl NativeContract {
             }
             kept
         };
-        let Some(kept) = kept else {
-            return false;
+        let Some(None) = kept else {
+            return;
         };
-        if kept.is_some() {
-            return true;
-        }
         let Some(release) = self.operation(operation) else {
-            return true;
+            return;
         };
         let Some(parameter) = release.parameters.get(1) else {
-            return true;
+            return;
         };
         let handed = Tree::Record(vec![(
             parameter.name.to_string(),
             Tree::Number(released as f64),
         )]);
         let _ = methods.call(&release.name, Some(&handed));
-        true
     }
 
     fn refuse(
@@ -463,20 +515,8 @@ impl NativeContract {
             let block = unsafe { *(*place as *const usize) };
             if block != 0 {
                 let members = vec![(REFUSAL_DETAIL.to_owned(), Tree::Text(detail.to_owned()))];
-                let mut arena = Arena::default();
                 // SAFETY: as above.
-                let written = unsafe {
-                    self.write_answer(
-                        operation,
-                        parameter,
-                        &Tree::Record(members),
-                        block,
-                        &mut arena,
-                    )
-                };
-                if written.is_ok() {
-                    self.keep(parameter, block, arena);
-                }
+                let _ = unsafe { self.fill(operation, parameter, &Tree::Record(members), block) };
             }
         }
         STATUS_REFUSED
@@ -505,22 +545,23 @@ impl NativeContract {
             if block == 0 {
                 continue;
             }
-            let mut arena = Arena::default();
-            // SAFETY: as the caller promised.
-            let count =
-                unsafe { self.write_answer(operation, parameter, tree, block, &mut arena) }?;
+            let is_released_memory = parameter.release.is_some() && !is_word(parameter.kind);
+            let count = if is_released_memory {
+                let mut arena = Arena::default();
+                // SAFETY: as the caller promised.
+                let count =
+                    unsafe { self.write_answer(operation, parameter, tree, block, &mut arena) }?;
+                kept.push((block, Some(arena)));
+                count
+            } else {
+                // SAFETY: as the caller promised.
+                unsafe { self.fill(operation, parameter, tree, block) }?
+            };
             if let Some(counted) = &parameter.count {
                 counts.push((counted.clone(), count));
             }
-            if parameter.kind == KIND_HANDLE {
-                if parameter.release.is_some() {
-                    kept.push((parameter, number(tree, &parameter.name)? as usize, None));
-                }
-            } else if !matches!(
-                parameter.kind,
-                KIND_U32 | KIND_U64 | KIND_I64 | KIND_F64 | KIND_SIZE
-            ) {
-                kept.push((parameter, block, Some(arena)));
+            if parameter.kind == KIND_HANDLE && parameter.release.is_some() {
+                kept.push((number(tree, &parameter.name)? as usize, None));
             }
         }
         for (counted, count) in counts {
@@ -537,13 +578,75 @@ impl NativeContract {
                 }
             }
         }
-        for (parameter, place, arena) in kept {
-            match arena {
-                Some(arena) => self.keep(parameter, place, arena),
-                None => self.keep_place(place, None),
-            }
+        for (place, arena) in kept {
+            self.keep_place(place, arena);
         }
         Ok(())
+    }
+
+    /// Fills `block` with an answer its release never ends: a scalar or a handle as itself, anything else from the one
+    /// copy of an equal answer this contract keeps, written the first time it is answered. Answers its count.
+    ///
+    /// # Safety
+    /// `block` is an empty answer of the parameter's kind.
+    unsafe fn fill(
+        &self,
+        operation: &Operation,
+        parameter: &Parameter,
+        tree: &Tree,
+        block: usize,
+    ) -> Result<usize, String> {
+        if is_word(parameter.kind) {
+            // SAFETY: as the caller promised.
+            return unsafe {
+                self.write_answer(operation, parameter, tree, block, &mut Arena::default())
+            };
+        }
+        let mut answer = String::new();
+        tree_key(tree, &mut answer);
+        let key = (
+            operation.name.to_string(),
+            parameter.name.to_string(),
+            answer,
+        );
+        let size = self.filled_size(parameter);
+        let mut written = self
+            .written
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(kept) = written.unreleased.get(&key) {
+            // SAFETY: the block holds an answer of the parameter's kind, `size` bytes, as the kept copy does.
+            unsafe { std::ptr::copy_nonoverlapping(kept.filled.as_ptr(), block as *mut u8, size) };
+            return Ok(kept.count);
+        }
+        let mut arena = Arena::default();
+        // SAFETY: as the caller promised.
+        let count = unsafe { self.write_answer(operation, parameter, tree, block, &mut arena) }?;
+        // SAFETY: as above; the answer was just written there.
+        let filled = unsafe { std::slice::from_raw_parts(block as *const u8, size) }.to_vec();
+        written.unreleased.insert(
+            key,
+            Unreleased {
+                filled,
+                count,
+                _arena: arena,
+                _answered: tree.clone(),
+            },
+        );
+        Ok(count)
+    }
+
+    /// How many bytes an answer of `parameter` fills its place with: a struct's, a value tree's, or one word.
+    fn filled_size(&self, parameter: &Parameter) -> usize {
+        match parameter.kind {
+            KIND_VALUE => size_of::<ValueTree>(),
+            KIND_POINTER | KIND_STRUCT if parameter.element == KIND_STRUCT || parameter.kind == KIND_STRUCT => self
+                .binding
+                .layouts()
+                .laid_out(parameter.type_name.as_deref())
+                .map_or(size_of::<usize>(), |laid_out| laid_out.described.size),
+            _ => size_of::<usize>(),
+        }
     }
 
     /// # Safety
@@ -576,18 +679,6 @@ impl NativeContract {
         count
     }
 
-    fn keep(&self, parameter: &Parameter, place: usize, arena: Arena) {
-        if parameter.release.is_some() {
-            self.keep_place(place, Some(arena));
-        } else {
-            self.written
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .unreleased
-                .push(arena);
-        }
-    }
-
     fn keep_place(&self, place: usize, arena: Option<Arena>) {
         self.written
             .lock()
@@ -596,5 +687,86 @@ impl NativeContract {
             .entry(place)
             .or_default()
             .push_back(arena);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::{c_char, c_void};
+
+    use super::NativeContract;
+    use crate::host::Methods;
+    use crate::host::description::abi::{
+        KIND_CONTEXT, KIND_TEXT, RETURNS_STATUS, ROLE_ANSWER, ROLE_INPUT,
+    };
+    use crate::host::description::definition::Binding;
+    use crate::host::description::described::{Description, Operation, Parameter};
+    use crate::host::description::value::Tree;
+
+    fn parameter(name: &str, kind: u32, role: u32) -> Parameter {
+        Parameter {
+            name: name.into(),
+            kind,
+            role,
+            element: 0,
+            type_name: None,
+            count: None,
+            release: None,
+        }
+    }
+
+    /// A contract of one `find(context, key, found)` answering a text no release ends.
+    fn finder() -> NativeContract {
+        let description = Description {
+            address: 0,
+            definition: "finder".to_owned(),
+            types: Vec::new(),
+            enums: Vec::new(),
+            operations: vec![Operation {
+                name: "find".to_owned(),
+                offset: 0,
+                returns: RETURNS_STATUS,
+                parameters: vec![
+                    parameter("context", KIND_CONTEXT, ROLE_INPUT),
+                    parameter("key", KIND_TEXT, ROLE_INPUT),
+                    parameter("found", KIND_TEXT, ROLE_ANSWER),
+                ],
+            }],
+            blocking: Vec::new(),
+            definitions: Vec::new(),
+        };
+        NativeContract::of_binding(Binding::new(description).expect("the finder binds"))
+    }
+
+    /// Serves one `find` of `key`, answering where the text it found lies.
+    fn found(contract: &NativeContract, methods: &Methods) -> usize {
+        let key = c"key".as_ptr();
+        let mut text: *const c_char = std::ptr::null();
+        let found: *mut *const c_char = &mut text;
+        let native = [
+            (&raw const key).cast_mut().cast::<c_void>(),
+            (&raw const found).cast_mut().cast::<c_void>(),
+        ];
+        // SAFETY: one pointer per parameter after the context, each at its value, as a SERVE record's.
+        let status = unsafe { contract.serve(methods, 0, native.as_ptr()) };
+        assert_eq!(status, super::STATUS_OK);
+        text as usize
+    }
+
+    #[test]
+    fn an_equal_answer_no_release_ends_is_kept_once_and_answered_as_the_same_memory() {
+        let contract = finder();
+        let methods = Methods::new().with("find", |_| {
+            Ok(Some(Tree::Record(vec![(
+                "found".to_owned(),
+                Tree::Text("kept".to_owned()),
+            )])))
+        });
+        let first = found(&contract, &methods);
+        let second = found(&contract, &methods);
+        assert_ne!(first, 0);
+        assert_eq!(first, second);
+        let written = contract.written.lock().expect("unpoisoned");
+        assert_eq!(written.unreleased.len(), 1);
     }
 }

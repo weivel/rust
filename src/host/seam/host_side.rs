@@ -674,7 +674,22 @@ fn context_table(boxed: &ContextBox) -> SeamContext {
         unhold: Some(context_unhold),
         offer_methods: Some(context_offer_methods),
         capability_enums: Some(context_capability_enums),
+        closures_make: installed_closures().map(|(make, _)| make),
+        closures_release: installed_closures().map(|(_, release)| release),
     }
+}
+
+/// The standard's closure functions this crate's copy installed, as the seam hands them across.
+fn installed_closures() -> Option<(unsafe extern "C" fn(), unsafe extern "C" fn())> {
+    let (make, release) = crate::host::description::closures::installed()?;
+    // SAFETY: both are function pointers of the standard's binary, carried untyped across the seam and typed again by
+    // the plugin's copy of the crate.
+    Some(unsafe {
+        (
+            std::mem::transmute::<*mut c_void, unsafe extern "C" fn()>(make),
+            std::mem::transmute::<*mut c_void, unsafe extern "C" fn()>(release),
+        )
+    })
 }
 
 impl Entry for SeamEntryOf {

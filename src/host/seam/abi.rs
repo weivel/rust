@@ -171,6 +171,10 @@ pub struct SeamContext {
     /// Appended: answers the enums of the contract a loaded library publishes for a capability as texts, each enum its
     /// name, its entry count, then each entry's name and number; absent for no contract.
     pub(super) capability_enums: Option<unsafe extern "C" fn(u64, SeamText, *const SeamAnswer)>,
+    /// Appended: the standard's `weivel_standard_closures_make` and `weivel_standard_closures_release` the host loaded,
+    /// absent when it loaded none, so a plugin's own copy of the crate makes its definitions with them.
+    pub(super) closures_make: Option<unsafe extern "C" fn()>,
+    pub(super) closures_release: Option<unsafe extern "C" fn()>,
 }
 
 /// What the host hands an activate or a deactivate to finish it with: `data` the host's id for it, so a finish after
@@ -288,6 +292,7 @@ pub(super) const ENTRY_FIRST_SHAPE: usize = first_shape!(SeamEntry, free);
 pub(super) const ENTRY_CALL_END: usize = first_shape!(SeamEntry, call);
 pub(super) const CONTEXT_OFFER_METHODS_END: usize = first_shape!(SeamContext, offer_methods);
 pub(super) const CONTEXT_CAPABILITY_ENUMS_END: usize = first_shape!(SeamContext, capability_enums);
+pub(super) const CONTEXT_CLOSURES_END: usize = first_shape!(SeamContext, closures_release);
 
 /// Enums as the seam's texts carry them: each enum's name, its entry count, then each entry's name and number.
 pub(super) fn enum_texts(enums: &crate::context::DescribedEnums) -> Vec<String> {

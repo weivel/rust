@@ -246,6 +246,8 @@ fn host_context_table(size: u32) -> SeamContext {
         unhold: Some(unhold),
         offer_methods: None,
         capability_enums: None,
+        closures_make: None,
+        closures_release: None,
     }
 }
 
