@@ -118,6 +118,8 @@ pub(crate) struct Description {
     pub(crate) definitions: *const *const Description,
     pub(crate) definition_count: usize,
     pub(crate) answered_by: Option<unsafe extern "C" fn() -> *const c_void>,
+    pub(crate) borrowing: *const *const c_char,
+    pub(crate) borrowing_count: usize,
 }
 
 /// `weivel_standard_value`, one node of a value tree.

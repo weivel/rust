@@ -297,6 +297,8 @@ mod tests {
             definitions: std::ptr::null(),
             definition_count: 0,
             answered_by: None,
+            borrowing: std::ptr::null(),
+            borrowing_count: 0,
         }))
     }
 

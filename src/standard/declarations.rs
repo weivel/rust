@@ -90,6 +90,7 @@ fn description_layouts() -> Vec<StructLayout> {
             enums as "enums", enum_count as "enum_count", operations as "operations",
             operation_count as "operation_count", blocking as "blocking", blocking_count as "blocking_count",
             definitions as "definitions", definition_count as "definition_count", answered_by as "answered_by",
+            borrowing as "borrowing", borrowing_count as "borrowing_count",
         }),
     ]
 }
