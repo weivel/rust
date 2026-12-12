@@ -19,15 +19,20 @@ use super::abi::{
     lend_texts, read_answered, read_manifest, read_numbers, read_refusal, size_of_table,
 };
 use super::abi::{CONTEXT_CAPABILITY_ENUMS_END, enums_of_texts};
+use super::host_side::bound_crossing;
 use super::locked;
 use super::threads::PluginThreads;
-use super::trees::{answering_of, decode};
+use super::trees::{
+    CrossedDefinition, NoDefinitions, SeamDefinitions, answering_of, decode, struct_crossing,
+};
 use crate::context::{
     CapabilityWatcher, CapacityAnswerer, Context, ForeignObject, Object, PluginEvent, Revocation,
     SeamCalls, ServiceWatcher, WantLimits, WantRecord, address_of,
 };
 use crate::core::{Answer, FailureKind, Handle, LogLevel, ReachKind, panic_text};
-use crate::host::description::{BoundDefinition, Holdings, Mapping, RemoteMapping, Tree};
+use crate::host::description::{
+    BoundDefinition, Holdings, Mapping, RemoteMapping, Tree, TreeDefinition,
+};
 use crate::host::entry::{Entry, Finished};
 use crate::host::methods::{MethodResult, methods_of};
 
@@ -246,6 +251,57 @@ impl HostTable {
             holdings.release_all();
         }
     }
+}
+
+/// A definition this side answers the host crosses as itself, kept, once, for as long as the context lives, as a
+/// definition answered with no release lives as long as what answered it; methods are kept as an object of this side
+/// the host calls back by its address.
+impl SeamDefinitions for HostTable {
+    fn crossing(&self, definition: &TreeDefinition) -> Result<CrossedDefinition, String> {
+        let (object, crossed): (Object, CrossedDefinition) = match definition {
+            TreeDefinition::Methods(methods) => {
+                let object: Object = methods.clone();
+                let crossed = CrossedDefinition::Methods {
+                    address: address_of(&object),
+                    names: methods.names(),
+                };
+                (object, crossed)
+            }
+            TreeDefinition::Bound(bound) => (Arc::new(bound.clone()), cross_struct(definition)?),
+            TreeDefinition::Handed(handed) => (Arc::new(handed.clone()), cross_struct(definition)?),
+        };
+        let address = match &crossed {
+            CrossedDefinition::Methods { address, .. }
+            | CrossedDefinition::Struct { address, .. } => *address,
+        };
+        let mut kept = locked(&self.kept);
+        if !kept
+            .objects
+            .iter()
+            .any(|(_, _, held, _)| Arc::ptr_eq(held, &object) || address_of(held) == address)
+        {
+            let token = kept.token();
+            kept.objects.push((None, None, object, token));
+        }
+        Ok(crossed)
+    }
+
+    fn arrived(&self, crossed: CrossedDefinition) -> Result<TreeDefinition, String> {
+        match crossed {
+            // SAFETY: the host, in this process, crossed a definition it holds across the call.
+            CrossedDefinition::Struct {
+                address,
+                description,
+            } => unsafe { bound_crossing(address, description) },
+            CrossedDefinition::Methods { .. } => {
+                Err("the host's methods cross to a plugin only as a C definition".to_owned())
+            }
+        }
+    }
+}
+
+fn cross_struct(definition: &TreeDefinition) -> Result<CrossedDefinition, String> {
+    struct_crossing(definition).ok_or_else(|| "a definition crossed as no struct".to_owned())
 }
 
 /// An object as the host handed it across.
@@ -950,23 +1006,29 @@ unsafe extern "C" fn plugin_call(
     answer_the_host(answer, || {
         // SAFETY: the name and the bytes are lent for the call.
         let name = unsafe { name.read() };
+        let side = side_of(data);
+        let host = side.context_of(context).map(|(host, _)| host);
+        let definitions: &dyn SeamDefinitions = match &host {
+            Some(host) => &**host,
+            None => &NoDefinitions,
+        };
         let arguments = match has_arguments {
             0 => None,
             // SAFETY: as above.
             _ => Some(
-                decode(unsafe { super::abi::lent(bytes, byte_count) }).map_err(Answer::Mistake)?,
+                decode(unsafe { super::abi::lent(bytes, byte_count) }, definitions)
+                    .map_err(Answer::Mistake)?,
             ),
         };
-        let side = side_of(data);
         let result = side.threads.within(|| {
             if address == 0 {
                 side.entry.actions().call(&name, arguments.as_ref())
             } else {
-                side.context_of(context)
-                    .and_then(|(host, _)| host.call_method(address, &name, arguments.as_ref()))
+                host.as_ref()
+                    .and_then(|host| host.call_method(address, &name, arguments.as_ref()))
             }
         });
-        answering_of(result)
+        answering_of(result, definitions)
     });
 }
 

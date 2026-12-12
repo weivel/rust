@@ -1,8 +1,8 @@
 //! Builds the native siblings the tests load, with CMake in Release, and gathers what they built into `build/native`:
-//! the core's shared library and its `echo` test library, the standard's shared library and its `described` test
-//! library, the core's and the standard's `layouts` programs, and the kit's `stub-host` with its declarations beside
-//! it in `build/native/stub-host`; then builds the test plugins the suite loads across the plugin seam with Cargo, and
-//! gathers their library there too.
+//! the core's shared library and its `echo` test library, the standard's shared library, its `described` test library
+//! and its `wire_probe` library of the contracts the wire's tests describe, the core's and the standard's `layouts`
+//! programs, and the kit's `stub-host` with its declarations beside it in `build/native/stub-host`; then builds the test
+//! plugins the suite loads across the plugin seam with Cargo, and gathers their library there too.
 
 use std::env::consts::{DLL_PREFIX, DLL_SUFFIX, EXE_SUFFIX};
 use std::fs;
@@ -75,6 +75,7 @@ fn native_siblings() -> Vec<NativeSibling> {
             targets: vec![
                 shared_library("weivel_standard_shared", "weivel_standard"),
                 shared_library("weivel_standard_described", "weivel_standard_described"),
+                shared_library("weivel_standard_wire_probe", "weivel_standard_wire_probe"),
                 program("layouts", "standard-layouts"),
             ],
             source_siblings: &["core"],

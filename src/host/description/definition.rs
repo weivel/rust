@@ -19,6 +19,7 @@ use super::reader;
 use super::value::{DescribedAnswer, DescribedCallError, Inputs};
 use crate::context::DescribedEnums;
 use crate::core::{Answer, DescribedDefinition};
+use crate::host::Methods;
 
 /// One description, bound: its layouts, one plan per operation, its enums and the bindings of the definitions it
 /// nests, built once and shared by every definition it binds.
@@ -91,6 +92,11 @@ impl Binding {
         &self.layouts
     }
 
+    /// The binding of the definition `type_name` its description nests.
+    pub(super) fn nested(&self, type_name: &str) -> Option<&Arc<Binding>> {
+        self.nested.get(type_name)
+    }
+
     /// Binds the definition's struct at `address` in `environment`: its context, every operation's function and every
     /// release read once from it, within the `size` it answered.
     pub(super) fn bind(
@@ -141,6 +147,7 @@ impl Binding {
                 releases,
                 environment,
                 keeper: OnceLock::new(),
+                lies_in: None,
             }),
         })
     }
@@ -164,6 +171,8 @@ struct BoundInner {
     environment: Environment,
     /// The answer that carried it, kept alive while it lives.
     keeper: OnceLock<Arc<KeptAnswer>>,
+    /// What its struct lies in, kept alive while it lives: none for one a library or another side holds.
+    lies_in: Option<Arc<dyn std::any::Any + Send + Sync>>,
 }
 
 /// A C library's definition bound from its description at the load: one operation per function pointer of the
@@ -387,6 +396,26 @@ impl BoundDefinition {
         HandedDefinition::build(nested, operations).map_err(mistake)
     }
 
+    /// Lays out in C the definition `type_name` this one's description nests, each of its operations, releases among
+    /// them, answered by the method of its name in `methods` as a [`Methods`] provider is served across: handed a
+    /// record of its inputs by name, answering a record of its answers by name, nothing or null for NONE, and a failure
+    /// for REFUSED, its text the refusal's detail. Answers the caller's mistake for a definition it nests no description
+    /// of, one of more than sixteen operations, or one taking more than six parameters after its context or a double.
+    pub fn serve_nested(
+        &self,
+        type_name: &str,
+        methods: Methods,
+    ) -> Result<HandedDefinition, DescribedCallError> {
+        let mistake = |detail: String| DescribedCallError::mistake(type_name, detail);
+        let nested = self.inner.binding.nested.get(type_name).ok_or_else(|| {
+            mistake(format!(
+                "the description of {} nests no description of {type_name}",
+                self.name()
+            ))
+        })?;
+        super::served::served(nested, methods).map_err(mistake)
+    }
+
     /// The plan of `operation`, for the suite translating a vector's values by the kinds it takes.
     pub(crate) fn plan(&self, operation: &str) -> Option<&OperationPlan> {
         self.inner
@@ -405,6 +434,16 @@ impl BoundDefinition {
         if let Some(scope) = &self.inner.environment.scope {
             scope.end(Box::new(|| {}));
         }
+    }
+
+    /// The same definition, keeping alive `lies_in`, what its struct lies in, for as long as it lives; only a definition
+    /// just bound, of which no clone was made, is handed here.
+    pub(super) fn keeping(self, lies_in: Arc<dyn std::any::Any + Send + Sync>) -> BoundDefinition {
+        let mut inner = self.inner;
+        if let Some(inner) = Arc::get_mut(&mut inner) {
+            inner.lies_in = Some(lies_in);
+        }
+        BoundDefinition { inner }
     }
 
     /// Ties a carried definition to the answer that carried it, which then lives at least as long.

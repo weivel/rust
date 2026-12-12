@@ -3,17 +3,21 @@
 //! step one kind a contract carries, its line saying what came back.
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use weivel_rust::context::Context;
 use weivel_rust::host::{
-    BoundDefinition, DescribedAnswer, DescribedCallError, Inputs, MethodResult, Members, Methods,
-    Tree, Value,
+    BoundDefinition, DescribedAnswer, DescribedCallError, HandedOperations, Inputs, Members,
+    MethodResult, Methods, Tree, TreeDefinition, Value,
 };
 use weivel_rust::standard::Json;
 
 pub const MIRRORING_ID: &str = "described.mirroring";
 pub const WALKING_ID: &str = "described.walking";
+pub const SUBSCRIPTIONS_ID: &str = "wire.subscriptions";
+const COUNTER_START: f64 = 1000.0;
+const COUNTER_REFUSED_AMOUNT: f64 = 13.0;
+const HEARD_ON_SUBSCRIBING: u64 = 7;
 const SHADE_LIGHT: f64 = 1.0;
 const SHADE_DARK: f64 = 2.0;
 
@@ -63,9 +67,12 @@ fn outlined(node: &Tree, depth: f64) -> Tree {
         let value = match key.as_str() {
             "next" => outlined(value, depth + 1.0),
             "content" => match value {
-                Tree::List(items) => {
-                    Tree::List(items.iter().map(|item| outlined(item, depth + 1.0)).collect())
-                }
+                Tree::List(items) => Tree::List(
+                    items
+                        .iter()
+                        .map(|item| outlined(item, depth + 1.0))
+                        .collect(),
+                ),
                 other => other.clone(),
             },
             "depth" => continue,
@@ -81,10 +88,16 @@ fn outlined(node: &Tree, depth: f64) -> Tree {
 pub fn mirror_methods() -> Methods {
     Methods::new()
         .with("negate", |arguments| {
-            answer("negated", Tree::Number(-number_of(member(arguments, "number"))))
+            answer(
+                "negated",
+                Tree::Number(-number_of(member(arguments, "number"))),
+            )
         })
         .with("halve", |arguments| {
-            answer("half", Tree::Number(number_of(member(arguments, "number")) / 2.0))
+            answer(
+                "half",
+                Tree::Number(number_of(member(arguments, "number")) / 2.0),
+            )
         })
         .with("invert", |arguments| {
             let flags = number_of(member(arguments, "flags")) as u32;
@@ -92,11 +105,18 @@ pub fn mirror_methods() -> Methods {
         })
         .with("swap_shade", |arguments| {
             let shade = number_of(member(arguments, "shade"));
-            let other = if shade == SHADE_LIGHT { SHADE_DARK } else { SHADE_LIGHT };
+            let other = if shade == SHADE_LIGHT {
+                SHADE_DARK
+            } else {
+                SHADE_LIGHT
+            };
             answer("other", Tree::Number(other))
         })
         .with("grow", |arguments| {
-            answer("grown", Tree::Number(number_of(member(arguments, "amount")) + 1.0))
+            answer(
+                "grown",
+                Tree::Number(number_of(member(arguments, "amount")) + 1.0),
+            )
         })
         .with("find", |arguments| match member(arguments, "key") {
             Some(Tree::Text(key)) if key == "alpha" => {
@@ -122,13 +142,20 @@ pub fn mirror_methods() -> Methods {
                 return Err("the sample asked to be refused".to_owned());
             }
             let sample = sample.cloned().unwrap_or(Tree::Null);
-            answer("reflection", Tree::Record(vec![("sample".to_owned(), sample)]))
+            answer(
+                "reflection",
+                Tree::Record(vec![("sample".to_owned(), sample)]),
+            )
         })
         .with("tree", |arguments| {
             let sample = member(arguments, "sample");
             let label = label_of(sample).map_or(Tree::Null, |label| Tree::Text(label.to_owned()));
-            let tags = member(sample, "tags").cloned().unwrap_or(Tree::List(Vec::new()));
-            let ratio = member(sample, "ratio").cloned().unwrap_or(Tree::Number(0.0));
+            let tags = member(sample, "tags")
+                .cloned()
+                .unwrap_or(Tree::List(Vec::new()));
+            let ratio = member(sample, "ratio")
+                .cloned()
+                .unwrap_or(Tree::Number(0.0));
             let held = member(sample, "held").cloned().unwrap_or(Tree::Null);
             answer(
                 "tree",
@@ -142,9 +169,14 @@ pub fn mirror_methods() -> Methods {
         })
         .with("outline", |arguments| {
             let node = member(arguments, "node").cloned().unwrap_or(Tree::Null);
-            answer("copy", Tree::Record(vec![("root".to_owned(), outlined(&node, 0.0))]))
+            answer(
+                "copy",
+                Tree::Record(vec![("root".to_owned(), outlined(&node, 0.0))]),
+            )
         })
-        .with("count_releases", |_| answer("releases", Tree::Record(Vec::new())))
+        .with("count_releases", |_| {
+            answer("releases", Tree::Record(Vec::new()))
+        })
         .with("release_reflection", |_| Ok(None))
         .with("release_tree", |_| Ok(None))
         .with("release_refusal", |_| Ok(None))
@@ -158,9 +190,23 @@ struct Walks {
     next: u64,
 }
 
+/// The counter the walker lends, one for every loan, as the C library's is one static definition.
+fn counter_methods() -> Methods {
+    Methods::new()
+        .with("add", |arguments| {
+            let amount = number_of(member(arguments, "amount"));
+            if amount == COUNTER_REFUSED_AMOUNT {
+                return Err(format!("the counter refuses {amount}"));
+            }
+            answer("total", Tree::Number(COUNTER_START + amount))
+        })
+        .with("release_refusal", |_| Ok(None))
+}
+
 /// The walker's operations by name.
 pub fn walker_methods() -> Methods {
-    let walks = std::sync::Arc::new(Mutex::new(Walks {
+    let counter = Arc::new(counter_methods());
+    let walks = Arc::new(Mutex::new(Walks {
         next: 1,
         ..Walks::default()
     }));
@@ -178,7 +224,9 @@ pub fn walker_methods() -> Methods {
     };
     Methods::new()
         .with("open", move |arguments| {
-            let mut walks = opening.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut walks = opening
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             let cursor = walks.next;
             walks.next += 1;
             walks
@@ -187,7 +235,10 @@ pub fn walker_methods() -> Methods {
             answer("cursor", Tree::Number(cursor as f64))
         })
         .with("use", move |arguments| {
-            answer("start", Tree::Number(start_of(&using, member(arguments, "cursor"))?))
+            answer(
+                "start",
+                Tree::Number(start_of(&using, member(arguments, "cursor"))?),
+            )
         })
         .with("visit", move |arguments| {
             let visit = member(arguments, "visit");
@@ -211,9 +262,56 @@ pub fn walker_methods() -> Methods {
             Ok(None)
         })
         .with("release_refusal", |_| Ok(None))
-        .with("lend", |_| Err("the walker lends no counter yet".to_owned()))
+        .with("lend", move |_| {
+            let counter = TreeDefinition::Methods(counter.clone());
+            answer(
+                "loan",
+                Tree::Record(vec![("counter".to_owned(), Tree::Definition(counter))]),
+            )
+        })
         .with("wait", |arguments| {
-            answer("waited", member(arguments, "ticks").cloned().unwrap_or(Tree::Number(0.0)))
+            answer(
+                "waited",
+                member(arguments, "ticks")
+                    .cloned()
+                    .unwrap_or(Tree::Number(0.0)),
+            )
+        })
+}
+
+/// The subscriptions' operations by name: `subscribe` calls the listener it is handed at once and holds it until its
+/// subscription is released, telling `told` of each release.
+pub fn subscriptions_methods(told: impl Fn(&str) + Send + Sync + 'static) -> Methods {
+    let held: Arc<Mutex<(u64, BTreeMap<u64, BoundDefinition>)>> = Arc::default();
+    let releasing = held.clone();
+    Methods::new()
+        .with("subscribe", move |arguments| {
+            let Some(Tree::Definition(TreeDefinition::Bound(listener))) =
+                member(arguments, "heard")
+            else {
+                return Err("subscribe was handed no bound listener".to_owned());
+            };
+            let heard = listener.call("hear", &input("value", Value::U64(HEARD_ON_SUBSCRIBING)));
+            if let Err(refused) = heard {
+                return Err(format!("the listener did not hear: {refused}"));
+            }
+            let mut held = held.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            held.0 += 1;
+            let subscription = held.0;
+            held.1.insert(subscription, listener.clone());
+            answer("answered", Tree::Number(subscription as f64))
+        })
+        .with("release_subscription", move |arguments| {
+            let subscription = number_of(member(arguments, "answered")) as u64;
+            let released = releasing
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .1
+                .remove(&subscription);
+            if released.is_some() {
+                told(&format!("released subscription {subscription}"));
+            }
+            Ok(None)
         })
 }
 
@@ -233,10 +331,7 @@ fn one(answered: Result<DescribedAnswer, DescribedCallError>, name: &str) -> Res
             .cloned()
             .ok_or_else(|| format!("no {name} was answered")),
         Ok(DescribedAnswer::None) => Err("NONE".to_owned()),
-        Err(refused) => Err(format!(
-            "refused: {}",
-            refused.detail.unwrap_or_default()
-        )),
+        Err(refused) => Err(format!("refused: {}", refused.detail.unwrap_or_default())),
     }
 }
 
@@ -258,11 +353,26 @@ fn input(name: &str, value: Value) -> Inputs {
 }
 
 fn scalars(mirror: &BoundDefinition) -> String {
-    let negated = one(mirror.call("negate", &input("number", Value::I64(-7))), "negated");
-    let half = one(mirror.call("halve", &input("number", Value::F64(2.5))), "half");
-    let inverted = one(mirror.call("invert", &input("flags", Value::U32(5))), "inverted");
-    let other = one(mirror.call("swap_shade", &input("shade", Value::U32(1))), "other");
-    let grown = one(mirror.call("grow", &input("amount", Value::Size(41))), "grown");
+    let negated = one(
+        mirror.call("negate", &input("number", Value::I64(-7))),
+        "negated",
+    );
+    let half = one(
+        mirror.call("halve", &input("number", Value::F64(2.5))),
+        "half",
+    );
+    let inverted = one(
+        mirror.call("invert", &input("flags", Value::U32(5))),
+        "inverted",
+    );
+    let other = one(
+        mirror.call("swap_shade", &input("shade", Value::U32(1))),
+        "other",
+    );
+    let grown = one(
+        mirror.call("grow", &input("amount", Value::Size(41))),
+        "grown",
+    );
     format!(
         "mirrored scalars {} {} {} {} {}",
         shown(negated),
@@ -285,7 +395,10 @@ fn point(label: &str, x: i64, y: f64) -> Value {
 fn sample(label: &str) -> Members {
     let held = Tree::Record(vec![
         ("on".to_owned(), Tree::Boolean(true)),
-        ("items".to_owned(), Tree::List(vec![Tree::Null, Tree::Number(1.5)])),
+        (
+            "items".to_owned(),
+            Tree::List(vec![Tree::Null, Tree::Number(1.5)]),
+        ),
     ]);
     Members::from([
         ("shade", Value::U32(2)),
@@ -297,18 +410,31 @@ fn sample(label: &str) -> Members {
         ("label", Value::Text(Some(label.to_owned()))),
         (
             "tags",
-            Value::Texts(vec![Some("first".to_owned()), None, Some("third".to_owned())]),
+            Value::Texts(vec![
+                Some("first".to_owned()),
+                None,
+                Some("third".to_owned()),
+            ]),
         ),
         ("bytes", Value::Bytes(vec![0, 7, 255])),
         ("origin", point("origin", 1, 2.5)),
         ("best", point("best", -3, 0.5)),
-        ("points", Value::Array(vec![point("a", 4, 1.0), point("b", 5, 2.0)])),
-        ("numbers", Value::Array(vec![Value::U32(10), Value::U32(20)])),
+        (
+            "points",
+            Value::Array(vec![point("a", 4, 1.0), point("b", 5, 2.0)]),
+        ),
+        (
+            "numbers",
+            Value::Array(vec![Value::U32(10), Value::U32(20)]),
+        ),
         ("held", Value::Tree(held)),
         ("extra", Value::Tree(Tree::Text("extra".to_owned()))),
         (
             "values",
-            Value::Array(vec![Value::Tree(Tree::Number(3.0)), Value::Tree(Tree::Null)]),
+            Value::Array(vec![
+                Value::Tree(Tree::Number(3.0)),
+                Value::Tree(Tree::Null),
+            ]),
         ),
     ])
 }
@@ -349,7 +475,7 @@ fn tree(mirror: &BoundDefinition) -> String {
     match one(mirror.call("tree", &inputs), "tree") {
         Ok(Value::Tree(tree)) => format!(
             "treed {}",
-            tree.to_json().unwrap_or_else(|number| number.to_string())
+            tree.to_json().unwrap_or_else(|refused| refused.to_string())
         ),
         other => format!("treed {}", shown(other)),
     }
@@ -450,7 +576,10 @@ fn walk(walker: &BoundDefinition) -> String {
         ("steps", Value::Array(vec![Value::U64(1), Value::U64(2)])),
     ]));
     let position = one(walker.call("visit", &input("visit", visit)), "position");
-    let waited = one(walker.call("wait", &input("ticks", Value::U64(3))), "waited");
+    let waited = one(
+        walker.call("wait", &input("ticks", Value::U64(3))),
+        "waited",
+    );
     cursor.release();
     format!(
         "walked from {} to {}, waited {}",
@@ -460,14 +589,79 @@ fn walk(walker: &BoundDefinition) -> String {
     )
 }
 
-/// Makes the mirror step `step` through the first mirror or walker `context` reaches, answering the line it writes;
-/// `None` for a step that is no mirror step.
+/// Borrows the walker's counter and adds through it, as a C caller of the definition it answered.
+fn lend(walker: &BoundDefinition) -> String {
+    let loan = match one(walker.call("lend", &Inputs::new()), "loan") {
+        Ok(Value::Struct(loan)) => loan,
+        other => return format!("lent {}", shown(other)),
+    };
+    let Some(Value::Definition(counter)) = loan.get("counter").cloned() else {
+        return format!("lent no counter: {loan:?}");
+    };
+    let added = one(
+        counter.call("add", &input("amount", Value::U64(5))),
+        "total",
+    );
+    let refused = one(
+        counter.call("add", &input("amount", Value::U64(13))),
+        "total",
+    );
+    format!(
+        "lent a counter adding to {}, {}",
+        shown(added),
+        shown(refused)
+    )
+}
+
+/// Subscribes a listener made here, then releases the subscription, saying what the listener heard meanwhile.
+fn listen(subscriptions: &BoundDefinition) -> String {
+    let heard: Arc<Mutex<Vec<String>>> = Arc::default();
+    let hearing = heard.clone();
+    let listener = match subscriptions.hand_in(
+        "subscribe",
+        "heard",
+        HandedOperations::new().with("hear", move |inputs| {
+            hearing
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(shown(inputs.get("value").cloned().ok_or_else(String::new)));
+            Ok(())
+        }),
+    ) {
+        Ok(listener) => listener,
+        Err(refused) => return format!("no listener: {refused}"),
+    };
+    let subscribed = subscriptions.call(
+        "subscribe",
+        &input("heard", Value::Handed(listener.clone())),
+    );
+    let subscription = match one(subscribed, "answered") {
+        Ok(Value::Handle(subscription)) => subscription,
+        other => return format!("subscribed {}", shown(other)),
+    };
+    subscription.release();
+    drop(listener);
+    let heard = heard
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    format!("heard {} until released", heard.join(" "))
+}
+
+/// Makes the mirror step `step` through the first mirror, walker or subscriptions `context` reaches, answering the line
+/// it writes; `None` for a step that is no mirror step.
 pub fn mirror_step(context: &Context, step: &BTreeMap<String, Json>) -> Option<String> {
     let kind = step.get("mirror").and_then(Json::as_text)?;
-    if kind == "walk" {
+    if matches!(kind, "walk" | "lend") {
         return Some(match reached(context, WALKING_ID) {
-            Some(walker) => walk(&walker),
+            Some(walker) if kind == "walk" => walk(&walker),
+            Some(walker) => lend(&walker),
             None => "walker absent".to_owned(),
+        });
+    }
+    if kind == "listen" {
+        return Some(match reached(context, SUBSCRIPTIONS_ID) {
+            Some(subscriptions) => listen(&subscriptions),
+            None => "subscriptions absent".to_owned(),
         });
     }
     let Some(mirror) = reached(context, MIRRORING_ID) else {

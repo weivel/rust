@@ -23,6 +23,7 @@ mod native;
 mod operations;
 mod read;
 mod reader;
+mod served;
 #[forbid(unsafe_code)]
 mod stack;
 #[forbid(unsafe_code)]
@@ -39,5 +40,5 @@ pub(crate) use layouts::Layouts;
 pub(crate) use native::NativeContract;
 pub use value::{
     Answers, CallStatus, DescribedAnswer, DescribedCallError, Inputs, Members, MembersIter,
-    NonFiniteNumber, Tree, Value,
+    NoJsonForm, Tree, TreeDefinition, Value,
 };

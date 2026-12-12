@@ -2,6 +2,7 @@
 //! for it, its context the definition itself, and each of its operations a closure reached through an `extern "C"`
 //! trampoline, so a C provider calls back into Rust with no source of the caller's.
 
+use std::any::Any;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::fmt;
@@ -12,11 +13,12 @@ use super::abi::{
     KIND_CONTEXT, KIND_I64, KIND_POINTER, KIND_SIZE, KIND_STRUCT, KIND_TEXT, KIND_U32, KIND_U64,
     RETURNS_STATUS, ROLE_INPUT,
 };
-use super::definition::Binding;
+use super::definition::{Binding, BoundDefinition, Environment};
 use super::described::{Operation, Parameter};
+use super::holdings::{Holdings, Mapping};
 use super::memory::{Block, put, text_at};
 use super::read::{Answering, Reader};
-use super::value::{Members, Value};
+use super::value::{DescribedCallError, Members, Value};
 use crate::core::{STATUS_OK, STATUS_REFUSED};
 
 /// One operation of a handed definition: it is handed the operation's inputs by parameter name, the context left out,
@@ -71,7 +73,9 @@ struct HandedState {
 /// shares it.
 #[derive(Clone)]
 pub struct HandedDefinition {
-    state: Arc<HandedState>,
+    binding: Arc<Binding>,
+    /// What its context points into, held only so it outlives every call through the struct.
+    _context: Arc<dyn Any + Send + Sync>,
     block: Arc<Block>,
 }
 
@@ -83,7 +87,7 @@ impl fmt::Debug for HandedDefinition {
 
 impl PartialEq for HandedDefinition {
     fn eq(&self, other: &HandedDefinition) -> bool {
-        Arc::ptr_eq(&self.state, &other.state)
+        Arc::ptr_eq(&self.block, &other.block)
     }
 }
 
@@ -155,20 +159,49 @@ impl HandedDefinition {
                 }
             }
         }
-        Ok(HandedDefinition {
-            state,
+        Ok(HandedDefinition::laid_out(binding.clone(), state, block))
+    }
+
+    /// The definition laid out in `block` by `binding`'s description, whose context points into `context`.
+    pub(super) fn laid_out(
+        binding: Arc<Binding>,
+        context: Arc<dyn Any + Send + Sync>,
+        block: Block,
+    ) -> HandedDefinition {
+        HandedDefinition {
+            binding,
+            _context: context,
             block: Arc::new(block),
-        })
+        }
     }
 
     /// The struct it is, as its description names it.
     pub fn name(&self) -> &str {
-        &self.state.binding.description().definition
+        &self.binding.description().definition
+    }
+
+    /// Binds it as a C caller sees it, so Rust calls it through its struct as a provider handed it would; the bound
+    /// definition keeps it alive.
+    pub fn bound(&self) -> Result<BoundDefinition, DescribedCallError> {
+        let environment = Environment {
+            mapping: Mapping::Unowned,
+            holdings: Holdings::of_a_library(),
+            scope: None,
+        };
+        self.binding
+            .bind(self.address(), environment)
+            .map(|bound| bound.keeping(Arc::new(self.clone())))
+            .map_err(|detail| DescribedCallError::mistake(self.name(), detail))
     }
 
     /// The address of its struct, which an operation taking it is handed.
-    pub(super) fn address(&self) -> usize {
+    pub(crate) fn address(&self) -> usize {
         self.block.address()
+    }
+
+    /// The address of the description its struct is laid out by.
+    pub(crate) fn description_address(&self) -> usize {
+        self.binding.description().address
     }
 }
 

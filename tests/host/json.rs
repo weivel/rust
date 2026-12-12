@@ -1,7 +1,7 @@
 //! A value tree written as JSON: the escapes of a text, a record's member order, nesting, and the numbers JSON has no
 //! form for.
 
-use weivel_rust::host::{NonFiniteNumber, Tree};
+use weivel_rust::host::{NoJsonForm, Tree};
 
 fn text(value: &str) -> Tree {
     Tree::Text(value.to_owned())
@@ -56,11 +56,14 @@ fn a_number_json_has_no_form_for_is_refused_wherever_it_sits() {
         let error = tree
             .to_json()
             .expect_err("a non-finite number has no JSON form");
-        assert_eq!(error.0.to_bits(), refused.to_bits());
+        let NoJsonForm::NonFiniteNumber(number) = error else {
+            panic!("{error} is no number refused");
+        };
+        assert_eq!(number.to_bits(), refused.to_bits());
         assert!(error.to_string().contains("no JSON form"), "{error}");
     }
     assert_eq!(
         Tree::Number(f64::INFINITY).to_json(),
-        Err(NonFiniteNumber(f64::INFINITY))
+        Err(NoJsonForm::NonFiniteNumber(f64::INFINITY))
     );
 }

@@ -1,4 +1,4 @@
-The described definitions of the `host` module: a C library's definition bound from the description it answers, its layouts and plans built at the load, and each call made from them. The memory walk, the native call, the trampolines of a handed definition and the reading of a description are the module's `unsafe`; every other file here forbids it. What it guarantees is [the descriptions doc](../../../../descriptions.md)'s.
+The described definitions of the `host` module: a C library's definition bound from the description it answers, its layouts and plans built at the load, and each call made from them. The memory walk, the native call, the trampolines of a handed or served definition and the reading of a description are the module's `unsafe`; every other file here forbids it. What it guarantees is [the descriptions doc](../../../../descriptions.md)'s.
 
 <!-- generated: source-children -->
 - [abi.rs](../../../../../src/host/description/abi.rs) - `description.h` and `value.h`, declared by hand, and the kinds, roles and value kinds they number
@@ -17,6 +17,7 @@ The described definitions of the `host` module: a C library's definition bound f
 - [operations.rs](../../../../../src/host/description/operations.rs) - one operation planned at the bind, and each call made from its plan: inputs written, the call, answers read and released
 - [read.rs](../../../../../src/host/description/read.rs) - every answer read back from what its provider filled, on a stack of its own rather than by recursing
 - [reader.rs](../../../../../src/host/description/reader.rs) - reads a checked description into Rust values, a field past its answered `size` read as none
+- [served.rs](../../../../../src/host/description/served.rs) - a definition laid out in C from `Methods`, each operation a trampoline into the contract's server, so a method answers it as a provider across is answered
 - [stack.rs](../../../../../src/host/description/stack.rs) - the stack the walks keep their first items in place on, allocating only past them
 - [value.rs](../../../../../src/host/description/value.rs) - `Value`, `Tree` and its JSON text, what a call answers, and `DescribedCallError`
 - [write.rs](../../../../../src/host/description/write.rs) - a call's inputs written into memory of its own, on a stack of its own rather than by recursing

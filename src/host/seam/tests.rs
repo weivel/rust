@@ -157,14 +157,22 @@ fn a_contract_mismatch_crosses_whole() {
 
 #[test]
 fn a_methods_answer_its_nothing_and_its_failure_cross_as_they_ended() {
-    use super::trees::{answering_of, result_of};
+    use super::trees::{NoDefinitions, answering_of, result_of};
     use crate::host::Tree;
     let tree = Tree::Record(vec![("user".to_owned(), Tree::Text("someone".to_owned()))]);
     for ended in [Ok(Some(tree)), Ok(None), Err("it threw".to_owned())] {
-        let read = result_of(crossed(answering_of(Some(ended.clone()))), "login");
+        let read = result_of(
+            crossed(answering_of(Some(ended.clone()), &NoDefinitions)),
+            "login",
+            &NoDefinitions,
+        );
         assert_eq!(read, ended);
     }
-    let not_offered = result_of(crossed(answering_of(None)), "login");
+    let not_offered = result_of(
+        crossed(answering_of(None, &NoDefinitions)),
+        "login",
+        &NoDefinitions,
+    );
     assert!(not_offered.is_err_and(|failure| failure.contains("no method login")));
 }
 

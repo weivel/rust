@@ -96,6 +96,19 @@ answer carrying a definition; an answer naming no release, as a text the provide
   and its provider copies what it keeps, so the caller keeps the handed definition, or a clone, until whatever the
   provider answered for it is released; a call already running holds the context alive past a release it makes itself.
   Handed where its input takes another struct, or anywhere but as an input, it is the caller's mistake.
+- **Methods may stand for a definition.** `BoundDefinition::serve_nested(type_name, methods)` lays out the definition
+  its description nests as `type_name` in C, each operation, releases among them, a trampoline handing the call, laid
+  out as the wire engine hands a HOST_NATIVE provider one, to the method of its name: a record of its inputs by name
+  in, a record of its answers by name, nothing or null for NONE, or a failure for REFUSED out, exactly as a `Methods`
+  provider across is served. One of more than sixteen operations, or one taking more than six parameters after its
+  context or a double, is the caller's mistake. `HandedDefinition::bound` binds a handed definition as a C caller sees
+  it.
+- **A value tree holds definitions.** `Tree::Definition` is a `TreeDefinition`: `Bound`, a definition a method was
+  handed, bound by the description its contract nests so it is called as any other; `Handed`, one made in Rust; or
+  `Methods`, laid out by the description of whatever takes it. A `Methods` takes and answers the node in process as
+  across: a served call binds a definition handed in, and writes one answered as its own C struct, kept with the
+  answer it lies in. Two nodes are equal only when they are the same definition, and none has a JSON form or a place
+  in `value.h`'s tree.
 - **A counted pointer answered NULL beside a count is a fault.** An ARRAY, TEXTS or BYTES member of an answer that is
   NULL while the member counting it is above zero refuses the answer, released as any answer whose read failed; NULL
   beside a count of zero is empty.

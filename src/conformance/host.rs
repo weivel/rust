@@ -291,6 +291,7 @@ fn keys_in_order(plugin: &Tree, key: &str) -> Vec<Tree> {
 /// The capabilities of the standard's `described` test library a plugin whose `mirrors` is `provides` provides, and
 /// one whose `mirrors` is `consumes` consumes.
 const MIRROR_IDS: [&str; 2] = ["described.mirroring", "described.walking"];
+const SUBSCRIPTIONS_ID: &str = "wire.subscriptions";
 
 /// The manifest of the vector's plugin `name`: consuming the four standard ids, and `weivel.events` beside them when
 /// it carries `events`, unless it carries `consumes`, providing the services of its `provides` and the capabilities of
@@ -334,12 +335,20 @@ fn manifest_of(name: &str, plugin: &Members, in_order: &Tree, entry: &str) -> Tr
     if mirrors == Some("provides") {
         provided.extend(mirrored());
     }
+    let subscriptions = plugin.get("subscriptions").and_then(Json::as_text);
+    let subscribed = || Tree::Text(SUBSCRIPTIONS_ID.to_owned());
+    if subscriptions == Some("provides") {
+        provided.push(subscribed());
+    }
     let mut consumed = Vec::new();
     if relay == Some("consumes") {
         consumed.extend(relays);
     }
     if mirrors == Some("consumes") {
         consumed.extend(mirrored());
+    }
+    if subscriptions == Some("consumes") {
+        consumed.push(subscribed());
     }
     let mut capabilities = Vec::new();
     if !provided.is_empty() {
@@ -653,7 +662,9 @@ fn start_run(
         .spawn(move || {
             let run = start_host(options);
             let ended = run.ended();
-            *started.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(run);
+            *started
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(run);
             let _ = exited.send(ended.wait());
         })
         .map_err(|error| format!("the run's thread could not be started: {error}"))?;
@@ -793,8 +804,12 @@ impl Exporter {
                 let deadline = Instant::now() + HOST_VECTOR_BOUND * 2;
                 while !ended.load(Ordering::Acquire) && Instant::now() < deadline {
                     if let Some(release) = release_alone.take_if(|release| {
-                        record_lines(&release.witnessed).iter().any(|seen| *seen == release.after)
-                    }) && let Some(run) = &*running.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+                        record_lines(&release.witnessed)
+                            .iter()
+                            .any(|seen| *seen == release.after)
+                    }) && let Some(run) = &*running
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
                     {
                         run.testing_release_plugin_alone(&release.plugin);
                     }

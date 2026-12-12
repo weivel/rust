@@ -38,8 +38,8 @@ pub use declaration::{
 };
 pub use description::{
     Answers, BoundDefinition, CallStatus, DescribedAnswer, DescribedCallError, DescribedHandle,
-    HandedDefinition, HandedOperation, HandedOperations, Inputs, Members, MembersIter,
-    NonFiniteNumber, Tree, UnboundDefinition, UnboundRefusal, Value,
+    HandedDefinition, HandedOperation, HandedOperations, Inputs, Members, MembersIter, NoJsonForm,
+    Tree, TreeDefinition, UnboundDefinition, UnboundRefusal, Value,
 };
 pub(crate) use description::{
     CarriedScope, Holdings, Layouts, Mapping, NativeContract, abi as description_abi,

@@ -1,10 +1,12 @@
 //! A value tree as bytes, the form a method's arguments and its answer cross the seam in: one tag byte per node, a
 //! number as its eight little-endian bytes, and a text, a list or a record led by its length as eight little-endian
-//! bytes. No JSON crosses the seam, as no JSON crosses a C boundary of weivel's.
+//! bytes. A definition crosses as the address of its C struct and of its description, which the far side binds, or,
+//! for methods a plugin answers as one, as the address of the object its side keeps and the methods' names. No JSON
+//! crosses the seam, as no JSON crosses a C boundary of weivel's.
 
 use super::abi::Answering;
 use crate::core::Answer;
-use crate::host::description::Tree;
+use crate::host::description::{Tree, TreeDefinition};
 use crate::host::methods::MethodResult;
 
 const ANSWERED_NOTHING: u64 = 0;
@@ -18,6 +20,54 @@ const NUMBER: u8 = 3;
 const TEXT: u8 = 4;
 const LIST: u8 = 5;
 const RECORD: u8 = 6;
+const DEFINITION: u8 = 7;
+const METHODS: u8 = 8;
+
+/// A definition as it crosses the seam.
+pub(super) enum CrossedDefinition {
+    /// A C definition at `address`, described by the description at `description`.
+    Struct { address: usize, description: usize },
+    /// Methods the plugin's side keeps at `address`, offering `names`.
+    Methods { address: usize, names: Vec<String> },
+}
+
+/// What one side makes of the definitions a tree carries across the seam: how its own cross, kept alive as long as
+/// they must be, and what one crossing to it becomes.
+pub(super) trait SeamDefinitions {
+    fn crossing(&self, definition: &TreeDefinition) -> Result<CrossedDefinition, String>;
+    fn arrived(&self, crossed: CrossedDefinition) -> Result<TreeDefinition, String>;
+}
+
+/// A C definition as it crosses: a bound one or one made in Rust; none for methods, which only a plugin's side keeps.
+pub(super) fn struct_crossing(definition: &TreeDefinition) -> Option<CrossedDefinition> {
+    match definition {
+        TreeDefinition::Bound(bound) => Some(CrossedDefinition::Struct {
+            address: bound.address(),
+            description: bound.description_address(),
+        }),
+        TreeDefinition::Handed(handed) => Some(CrossedDefinition::Struct {
+            address: handed.address(),
+            description: handed.description_address(),
+        }),
+        TreeDefinition::Methods(_) => None,
+    }
+}
+
+/// A side that carries no definition across: every one is refused.
+pub(super) struct NoDefinitions;
+
+const NO_DEFINITIONS: &str =
+    "a definition crosses the seam only in a call between a plugin's object and its host";
+
+impl SeamDefinitions for NoDefinitions {
+    fn crossing(&self, _: &TreeDefinition) -> Result<CrossedDefinition, String> {
+        Err(NO_DEFINITIONS.to_owned())
+    }
+
+    fn arrived(&self, _: CrossedDefinition) -> Result<TreeDefinition, String> {
+        Err(NO_DEFINITIONS.to_owned())
+    }
+}
 
 /// The deepest a tree crossing the seam may nest, the root its first level: the standard's JSON reader's own limit, so
 /// every tree a document holds crosses, and so a hostile or broken one never overflows a thread's stack, its encoding,
@@ -29,9 +79,9 @@ fn too_deep() -> String {
 }
 
 /// `tree` in the seam's encoding, refusing one nested deeper than the limit.
-pub(super) fn encode(tree: &Tree) -> Result<Vec<u8>, String> {
+pub(super) fn encode(tree: &Tree, definitions: &dyn SeamDefinitions) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
-    encode_into(tree, &mut bytes, 1)?;
+    encode_into(tree, &mut bytes, 1, definitions)?;
     Ok(bytes)
 }
 
@@ -44,7 +94,36 @@ fn encode_text(text: &str, bytes: &mut Vec<u8>) {
     bytes.extend_from_slice(text.as_bytes());
 }
 
-fn encode_into(tree: &Tree, bytes: &mut Vec<u8>, depth: usize) -> Result<(), String> {
+fn encode_definition(
+    definition: &TreeDefinition,
+    bytes: &mut Vec<u8>,
+    definitions: &dyn SeamDefinitions,
+) -> Result<(), String> {
+    match definitions.crossing(definition)? {
+        CrossedDefinition::Struct {
+            address,
+            description,
+        } => {
+            bytes.push(DEFINITION);
+            encode_length(address, bytes);
+            encode_length(description, bytes);
+        }
+        CrossedDefinition::Methods { address, names } => {
+            bytes.push(METHODS);
+            encode_length(address, bytes);
+            encode_length(names.len(), bytes);
+            names.iter().for_each(|name| encode_text(name, bytes));
+        }
+    }
+    Ok(())
+}
+
+fn encode_into(
+    tree: &Tree,
+    bytes: &mut Vec<u8>,
+    depth: usize,
+    definitions: &dyn SeamDefinitions,
+) -> Result<(), String> {
     if depth > DEPTH_LIMIT {
         return Err(too_deep());
     }
@@ -64,7 +143,7 @@ fn encode_into(tree: &Tree, bytes: &mut Vec<u8>, depth: usize) -> Result<(), Str
             bytes.push(LIST);
             encode_length(items.len(), bytes);
             for item in items {
-                encode_into(item, bytes, depth + 1)?;
+                encode_into(item, bytes, depth + 1, definitions)?;
             }
         }
         Tree::Record(entries) => {
@@ -72,16 +151,21 @@ fn encode_into(tree: &Tree, bytes: &mut Vec<u8>, depth: usize) -> Result<(), Str
             encode_length(entries.len(), bytes);
             for (key, value) in entries {
                 encode_text(key, bytes);
-                encode_into(value, bytes, depth + 1)?;
+                encode_into(value, bytes, depth + 1, definitions)?;
             }
         }
+        Tree::Definition(definition) => encode_definition(definition, bytes, definitions)?,
     }
     Ok(())
 }
 
 /// Reads one tree in the seam's encoding, refusing bytes that do not hold exactly one.
-pub(super) fn decode(bytes: &[u8]) -> Result<Tree, String> {
-    let mut reading = Reading { bytes, at: 0 };
+pub(super) fn decode(bytes: &[u8], definitions: &dyn SeamDefinitions) -> Result<Tree, String> {
+    let mut reading = Reading {
+        bytes,
+        at: 0,
+        definitions,
+    };
     let tree = reading.tree(1)?;
     if reading.at != bytes.len() {
         return Err("a value tree crossed the seam with bytes after it".to_owned());
@@ -92,6 +176,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Tree, String> {
 struct Reading<'a> {
     bytes: &'a [u8],
     at: usize,
+    definitions: &'a dyn SeamDefinitions,
 }
 
 impl Reading<'_> {
@@ -110,6 +195,10 @@ impl Reading<'_> {
         let mut word = [0; 8];
         word.copy_from_slice(self.take(8)?);
         Ok(word)
+    }
+
+    fn word(&mut self) -> Result<usize, String> {
+        Ok(u64::from_le_bytes(self.eight()?) as usize)
     }
 
     fn length(&mut self) -> Result<usize, String> {
@@ -152,6 +241,24 @@ impl Reading<'_> {
                     .collect::<Result<_, String>>()
                     .map(Tree::Record)
             }
+            DEFINITION => {
+                let address = self.word()?;
+                let description = self.word()?;
+                self.definitions
+                    .arrived(CrossedDefinition::Struct {
+                        address,
+                        description,
+                    })
+                    .map(Tree::Definition)
+            }
+            METHODS => {
+                let address = self.word()?;
+                let count = self.length()?;
+                let names = (0..count).map(|_| self.text()).collect::<Result<_, _>>()?;
+                self.definitions
+                    .arrived(CrossedDefinition::Methods { address, names })
+                    .map(Tree::Definition)
+            }
             other => Err(format!(
                 "a value tree crossed the seam with the unknown tag {other}"
             )),
@@ -160,13 +267,16 @@ impl Reading<'_> {
 }
 
 /// How a method the other side called ended, as the seam answers it; a name it does not offer answers absent.
-pub(super) fn answering_of(result: Option<MethodResult>) -> Result<Answering, Answer> {
+pub(super) fn answering_of(
+    result: Option<MethodResult>,
+    definitions: &dyn SeamDefinitions,
+) -> Result<Answering, Answer> {
     match result.ok_or(Answer::Absent)? {
         Ok(None) => Ok(Answering {
             number: ANSWERED_NOTHING,
             ..Answering::default()
         }),
-        Ok(Some(tree)) => match encode(&tree) {
+        Ok(Some(tree)) => match encode(&tree, definitions) {
             Ok(bytes) => Ok(Answering {
                 number: ANSWERED_A_TREE,
                 bytes,
@@ -187,7 +297,11 @@ pub(super) fn answering_of(result: Option<MethodResult>) -> Result<Answering, An
 }
 
 /// How the method `name` called across the seam ended, read from what the other side answered.
-pub(super) fn result_of(answered: Result<Answering, Answer>, name: &str) -> MethodResult {
+pub(super) fn result_of(
+    answered: Result<Answering, Answer>,
+    name: &str,
+    definitions: &dyn SeamDefinitions,
+) -> MethodResult {
     let answered = match answered {
         Ok(answered) => answered,
         Err(Answer::Absent) => return Err(format!("the plugin offers no method {name}")),
@@ -195,7 +309,7 @@ pub(super) fn result_of(answered: Result<Answering, Answer>, name: &str) -> Meth
     };
     match answered.number {
         ANSWERED_NOTHING => Ok(None),
-        ANSWERED_A_TREE => decode(&answered.bytes).map(Some),
+        ANSWERED_A_TREE => decode(&answered.bytes, definitions).map(Some),
         _ => Err(answered.texts.into_iter().next().unwrap_or_default()),
     }
 }
@@ -214,16 +328,64 @@ mod tests {
                 Tree::List(vec![Tree::Null, Tree::Number(-2.5), Tree::Boolean(false)]),
             ),
         ]);
-        assert_eq!(decode(&encode(&tree).unwrap()), Ok(tree));
+        assert_eq!(
+            decode(&encode(&tree, &NoDefinitions).unwrap(), &NoDefinitions),
+            Ok(tree)
+        );
+    }
+
+    /// Crosses methods as the address 16 and its names, and tells what crossed back as the names it read.
+    struct Told(std::sync::Mutex<Vec<String>>);
+
+    impl SeamDefinitions for Told {
+        fn crossing(&self, definition: &TreeDefinition) -> Result<CrossedDefinition, String> {
+            match definition {
+                TreeDefinition::Methods(methods) => Ok(CrossedDefinition::Methods {
+                    address: 16,
+                    names: methods.names(),
+                }),
+                _ => Err("only methods cross here".to_owned()),
+            }
+        }
+
+        fn arrived(&self, crossed: CrossedDefinition) -> Result<TreeDefinition, String> {
+            let CrossedDefinition::Methods { address, names } = crossed else {
+                return Err("a struct crossed".to_owned());
+            };
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("{address} {}", names.join(" ")));
+            Ok(TreeDefinition::Methods(std::sync::Arc::default()))
+        }
+    }
+
+    #[test]
+    fn a_definition_crosses_as_what_its_side_makes_of_it_and_nothing_else_carries_one() {
+        let methods = crate::host::Methods::new()
+            .with("hear", |_| Ok(None))
+            .with("wake", |_| Ok(None));
+        let tree = Tree::Record(vec![(
+            "heard".to_owned(),
+            Tree::Definition(TreeDefinition::Methods(std::sync::Arc::new(methods))),
+        )]);
+        let told = Told(std::sync::Mutex::default());
+        let read = decode(&encode(&tree, &told).unwrap(), &told).unwrap();
+        assert!(
+            matches!(&read, Tree::Record(members) if matches!(members[0].1, Tree::Definition(_)))
+        );
+        assert_eq!(*told.0.lock().unwrap(), vec!["16 hear wake".to_owned()]);
+        assert!(encode(&tree, &NoDefinitions).is_err());
+        assert!(decode(&encode(&tree, &told).unwrap(), &NoDefinitions).is_err());
     }
 
     #[test]
     fn bytes_cut_short_or_past_one_tree_are_refused() {
-        let bytes = encode(&Tree::Text("long enough".to_owned())).unwrap();
-        assert!(decode(&bytes[..bytes.len() - 1]).is_err());
+        let bytes = encode(&Tree::Text("long enough".to_owned()), &NoDefinitions).unwrap();
+        assert!(decode(&bytes[..bytes.len() - 1], &NoDefinitions).is_err());
         let mut longer = bytes.clone();
         longer.push(NULL);
-        assert!(decode(&longer).is_err());
+        assert!(decode(&longer, &NoDefinitions).is_err());
     }
 
     fn nested(levels: usize) -> Tree {
@@ -247,13 +409,14 @@ mod tests {
             .stack_size(2 * 1024 * 1024)
             .spawn(|| {
                 let tree = nested(DEPTH_LIMIT);
-                let bytes = encode(&tree).expect("a tree at the limit encodes");
-                let read = decode(&bytes).expect("a tree at the limit decodes");
+                let bytes = encode(&tree, &NoDefinitions).expect("a tree at the limit encodes");
+                let read = decode(&bytes, &NoDefinitions).expect("a tree at the limit decodes");
                 let same = read == tree;
                 drop((tree, read));
-                let refused_encode = encode(&nested(DEPTH_LIMIT + 1)).is_err();
-                let refused_decode = decode(&nested_bytes(DEPTH_LIMIT + 1)).is_err();
-                let deep_refused = decode(&nested_bytes(100_000)).is_err();
+                let refused_encode = encode(&nested(DEPTH_LIMIT + 1), &NoDefinitions).is_err();
+                let refused_decode =
+                    decode(&nested_bytes(DEPTH_LIMIT + 1), &NoDefinitions).is_err();
+                let deep_refused = decode(&nested_bytes(100_000), &NoDefinitions).is_err();
                 (same, refused_encode, refused_decode, deep_refused)
             })
             .expect("the thread starts")

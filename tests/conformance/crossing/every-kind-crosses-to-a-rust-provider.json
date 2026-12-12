@@ -6,22 +6,28 @@
     "exporter": {
       "stubHost": {
         "mode": "serve",
-        "libraries": [{ "binary": "DESCRIBED", "declaration": "MIRRORS" }],
+        "libraries": [
+          { "binary": "DESCRIBED", "declaration": "MIRRORS" },
+          { "binary": "PROBE", "declaration": "SUBSCRIPTIONS" }
+        ],
         "plugins": [{ "name": "alpha", "directory": "alpha", "manifest": "alpha/manifest.json", "scope": true }],
         "exports": [
           {
-            "capabilities": ["described.mirroring", "described.walking"],
+            "capabilities": ["described.mirroring", "described.walking", "wire.subscriptions"],
             "endpoint": "mirrors",
             "secret": "the-kit-secret-of-at-least-thirty-two-bytes"
           }
         ]
       },
-      "plugins": [{ "name": "alpha", "mirrors": "provides" }],
+      "plugins": [{ "name": "alpha", "mirrors": "provides", "subscriptions": "provides" }],
       "readyAfter": "tick 1 first"
     },
     "stubHost": {
       "mode": "serve",
-      "libraries": [{ "binary": "DESCRIBED", "declaration": "MIRRORS" }],
+      "libraries": [
+        { "binary": "DESCRIBED", "declaration": "MIRRORS" },
+        { "binary": "PROBE", "declaration": "SUBSCRIPTIONS" }
+      ],
       "plugins": [{ "name": "beta", "directory": "beta", "manifest": "beta/manifest.json", "scope": true }],
       "imports": [{ "endpoint": "mirrors", "secret": "the-kit-secret-of-at-least-thirty-two-bytes" }]
     },
@@ -29,6 +35,7 @@
       {
         "name": "beta",
         "mirrors": "consumes",
+        "subscriptions": "consumes",
         "activate": [
           { "mirror": "scalars" },
           { "mirror": "texts" },
@@ -36,7 +43,9 @@
           { "mirror": "refuse" },
           { "mirror": "tree" },
           { "mirror": "outline" },
-          { "mirror": "walk" }
+          { "mirror": "walk" },
+          { "mirror": "lend" },
+          { "mirror": "listen" }
         ]
       }
     ],
@@ -54,6 +63,8 @@
         "log beta info \"treed {\\\"label\\\":\\\"treed\\\",\\\"tags\\\":[\\\"first\\\",null,\\\"third\\\"],\\\"ratio\\\":0.25,\\\"held\\\":{\\\"on\\\":true,\\\"items\\\":[null,1.5]}}\"",
         "log beta info \"outlined root@0 inner@1 after@1\"",
         "log beta info \"walked from 40 to 45, waited 3\"",
+        "log beta info \"lent a counter adding to 1005, refused: the counter refuses 13\"",
+        "log beta info \"heard 7 until released\"",
         "started 1",
         "outcome beta activated no-detail",
         "tick 1 first",
@@ -69,6 +80,7 @@
           "started 1",
           "outcome alpha activated no-detail",
           "tick 1 first",
+          "log alpha info \"released subscription 1\"",
           "stop"
         ]
       },

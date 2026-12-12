@@ -23,7 +23,7 @@ use super::abi::{
     size_of_table,
 };
 use super::locked;
-use super::trees::{encode, result_of};
+use super::trees::{CrossedDefinition, SeamDefinitions, encode, result_of, struct_crossing};
 use crate::context::{
     CapabilityWatcher, CapacityAnswerer, Context, ForeignObject, Listening, Object, Pending,
     PluginEvent, Revocation, ServiceRegistration, ServiceWatcher, Settle, Want, WantLimits,
@@ -33,7 +33,7 @@ use crate::core::binary::SharedLibrary;
 use crate::core::{
     Answer, DescribedDefinition, Handle, LibraryBinary, LogLevel, Number, Refusal, panic_text,
 };
-use crate::host::description::{BoundDefinition, Tree};
+use crate::host::description::{BoundDefinition, Tree, TreeDefinition};
 use crate::host::description::{CarriedScope, ScopeCall};
 use crate::host::entry::{Entry, Finished};
 use crate::host::methods::{MethodResult, Methods};
@@ -398,7 +398,7 @@ impl EntryHandle {
     /// Calls the method `name` of the plugin's object at `address`, through the context `context`, or of the entry's
     /// actions for address 0.
     fn call(
-        &self,
+        self: &Arc<Self>,
         context: u64,
         address: usize,
         name: &str,
@@ -409,7 +409,14 @@ impl EntryHandle {
                 "the plugin's entry table carries no calls of methods, so {name} cannot be called"
             ));
         };
-        let bytes = arguments.map(encode).transpose()?.unwrap_or_default();
+        let definitions = DefinitionsOfPlugin {
+            entry: self,
+            context,
+        };
+        let bytes = arguments
+            .map(|tree| encode(tree, &definitions))
+            .transpose()?
+            .unwrap_or_default();
         // SAFETY: the name, the bytes and the answer live for the call; the plugin's side catches every panic.
         let answered = answered_by(|answer| unsafe {
             call(
@@ -423,7 +430,51 @@ impl EntryHandle {
                 answer,
             )
         });
-        result_of(answered, name)
+        result_of(answered, name, &definitions)
+    }
+}
+
+/// The C definition that crossed at `address`, bound by the description at `description` with no library behind it.
+///
+/// # Safety
+/// The other side of the seam, in this process, crossed both from a definition it holds alive across the call that
+/// carries it, bound or laid out from a description the standard's check passed.
+pub(super) unsafe fn bound_crossing(
+    address: usize,
+    description: usize,
+) -> Result<TreeDefinition, String> {
+    // SAFETY: as the caller promised.
+    unsafe { BoundDefinition::bind(address as *const c_void, description as *const c_void) }
+        .map(TreeDefinition::Bound)
+        .map_err(|refused| format!("a definition crossed the seam unbound: {refused:?}"))
+}
+
+/// The definitions a call of a plugin's method carries: the host's C definitions cross as themselves, held by the host
+/// across the call, and a plugin's answered methods become methods calling back across to the object it keeps.
+struct DefinitionsOfPlugin<'a> {
+    entry: &'a Arc<EntryHandle>,
+    context: u64,
+}
+
+impl SeamDefinitions for DefinitionsOfPlugin<'_> {
+    fn crossing(&self, definition: &TreeDefinition) -> Result<CrossedDefinition, String> {
+        struct_crossing(definition).ok_or_else(|| {
+            "methods the host holds cross to a plugin only as a C definition laid out for them"
+                .to_owned()
+        })
+    }
+
+    fn arrived(&self, crossed: CrossedDefinition) -> Result<TreeDefinition, String> {
+        match crossed {
+            // SAFETY: the plugin's side, in this process, crossed a definition it keeps alive.
+            CrossedDefinition::Struct {
+                address,
+                description,
+            } => unsafe { bound_crossing(address, description) },
+            CrossedDefinition::Methods { address, names } => Ok(TreeDefinition::Methods(Arc::new(
+                methods_across(self.entry, self.context, address, names),
+            ))),
+        }
     }
 }
 

@@ -18,7 +18,10 @@ use weivel_rust::standard::{
     Config, Events, HeardEvent, Json, Log, LogLevel, Setting, StandardJson, Subscription,
 };
 
-use crate::mirror::{MIRRORING_ID, WALKING_ID, mirror_methods, mirror_step, walker_methods};
+use crate::mirror::{
+    MIRRORING_ID, SUBSCRIPTIONS_ID, WALKING_ID, mirror_methods, mirror_step, subscriptions_methods,
+    walker_methods,
+};
 use crate::payload_json::payload_json;
 use crate::relay::{RELAY_ID, Relay, relay_step};
 
@@ -47,7 +50,7 @@ pub struct Run {
 
 fn json_of(tree: &Tree) -> Json {
     match tree {
-        Tree::Null => Json::Null,
+        Tree::Null | Tree::Definition(_) => Json::Null,
         Tree::Boolean(flag) => Json::Bool(*flag),
         Tree::Number(number) => Json::Number(*number),
         Tree::Text(text) => Json::Text(text.clone()),
@@ -162,8 +165,22 @@ impl Run {
         if self.words.get("relay").and_then(Json::as_text) == Some("provides") {
             self.provide_relay(RELAY_ID, self.plugin_name())?;
             if let Some(capability) = self.words.get("relayAlsoAs").and_then(Json::as_text) {
-                self.provide_relay(capability, format!("{} as {capability}", self.plugin_name()))?;
+                self.provide_relay(
+                    capability,
+                    format!("{} as {capability}", self.plugin_name()),
+                )?;
             }
+        }
+        if self.words.get("subscriptions").and_then(Json::as_text) == Some("provides") {
+            let run = Arc::downgrade(self);
+            let told = move |line: &str| {
+                if let Some(run) = run.upgrade() {
+                    let _ = run.info(line);
+                }
+            };
+            self.context
+                .provide(SUBSCRIPTIONS_ID, Arc::new(subscriptions_methods(told)))
+                .map_err(|answer| format!("{SUBSCRIPTIONS_ID} was not provided: {answer}"))?;
         }
         if self.words.get("mirrors").and_then(Json::as_text) == Some("provides") {
             self.provide_mirrors()?;
@@ -197,7 +214,10 @@ impl Run {
 
     /// Provides the `described` library's mirror and walker.
     fn provide_mirrors(&self) -> Result<(), String> {
-        for (capability, methods) in [(MIRRORING_ID, mirror_methods()), (WALKING_ID, walker_methods())] {
+        for (capability, methods) in [
+            (MIRRORING_ID, mirror_methods()),
+            (WALKING_ID, walker_methods()),
+        ] {
             self.context
                 .provide(capability, Arc::new(methods))
                 .map_err(|answer| format!("{capability} was not provided: {answer}"))?;

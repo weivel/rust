@@ -11,12 +11,14 @@ fn crossing_directory() -> PathBuf {
 }
 
 /// Writes the vector `name` of `crossing/` under a directory of its own, each declaration and the standard's
-/// `described` library named by absolute path, and sits it.
+/// `described` and `wire_probe` libraries named by absolute path, and sits it.
 fn sat(name: &str) {
     let path = |path: PathBuf| path.to_string_lossy().replace('\\', "/");
-    let described = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("build/native")
-        .join(format!("{DLL_PREFIX}weivel_standard_described{DLL_SUFFIX}"));
+    let native = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("build/native")
+            .join(format!("{DLL_PREFIX}{name}{DLL_SUFFIX}"))
+    };
     let text = std::fs::read_to_string(crossing_directory().join(format!("{name}.json")))
         .expect("the vector is read")
         .replace(
@@ -27,9 +29,16 @@ fn sat(name: &str) {
             "MIRRORS",
             &path(crossing_directory().join("library-publishes-the-mirror.json")),
         )
-        .replace("DESCRIBED", &path(described));
-    let directory =
-        std::env::temp_dir().join(format!("weivel-rust-crossing-{name}-{}", std::process::id()));
+        .replace(
+            "SUBSCRIPTIONS",
+            &path(crossing_directory().join("library-publishes-subscriptions.json")),
+        )
+        .replace("DESCRIBED", &path(native("weivel_standard_described")))
+        .replace("PROBE", &path(native("weivel_standard_wire_probe")));
+    let directory = std::env::temp_dir().join(format!(
+        "weivel-rust-crossing-{name}-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&directory);
     let placed = directory.join("host").join("wire");
     std::fs::create_dir_all(&placed).expect("the vector's directory is made");

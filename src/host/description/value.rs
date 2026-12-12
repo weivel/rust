@@ -10,6 +10,7 @@ use super::handed::HandedDefinition;
 use super::holdings::{DescribedHandle, KeptAnswer};
 
 pub use super::members::{Members, MembersIter};
+use crate::host::Methods;
 
 /// An operation's inputs by parameter name.
 pub type Inputs = BTreeMap<String, Value>;
@@ -71,36 +72,75 @@ pub enum Tree {
     List(Vec<Tree>),
     /// A record, each key once.
     Record(Vec<(String, Tree)>),
+    /// A definition: one a method was handed, bound so it is called as any other, or one a method answers.
+    Definition(TreeDefinition),
+}
+
+/// A definition a value tree holds. Two are equal when they are the same definition, never by what they do.
+#[derive(Debug, Clone)]
+pub enum TreeDefinition {
+    /// A C definition, bound: one a method was handed, or one it answers that it got as such.
+    Bound(BoundDefinition),
+    /// A definition made in Rust from closures, answered as the C struct it lays out.
+    Handed(HandedDefinition),
+    /// Methods a method answers as a definition, laid out as a C definition by the description of whatever takes it,
+    /// each operation answered by the method of its name as a [`crate::host::Methods`] provider is served.
+    Methods(Arc<Methods>),
+}
+
+impl PartialEq for TreeDefinition {
+    fn eq(&self, other: &TreeDefinition) -> bool {
+        match (self, other) {
+            (TreeDefinition::Bound(one), TreeDefinition::Bound(another)) => one == another,
+            (TreeDefinition::Handed(one), TreeDefinition::Handed(another)) => one == another,
+            (TreeDefinition::Methods(one), TreeDefinition::Methods(another)) => {
+                Arc::ptr_eq(one, another)
+            }
+            _ => false,
+        }
+    }
 }
 
 impl Tree {
     /// The tree as compact JSON, each record's members in the order it holds them and a number in the shortest form
-    /// that reads back as itself. A number that is not finite has no JSON form and is refused, as the first one met.
-    pub fn to_json(&self) -> Result<String, NonFiniteNumber> {
+    /// that reads back as itself. A number that is not finite and a definition have no JSON form and are refused, as
+    /// the first one met.
+    pub fn to_json(&self) -> Result<String, NoJsonForm> {
         let mut written = String::new();
         write_json(self, &mut written)?;
         Ok(written)
     }
 }
 
-/// A number a [`Tree`] held that JSON cannot write: NaN or an infinity.
+/// What a [`Tree`] held that JSON cannot write.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct NonFiniteNumber(pub f64);
+pub enum NoJsonForm {
+    /// NaN or an infinity.
+    NonFiniteNumber(f64),
+    /// A definition.
+    Definition,
+}
 
-impl fmt::Display for NonFiniteNumber {
+impl fmt::Display for NoJsonForm {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "the number {} has no JSON form", self.0)
+        match self {
+            NoJsonForm::NonFiniteNumber(number) => {
+                write!(formatter, "the number {number} has no JSON form")
+            }
+            NoJsonForm::Definition => write!(formatter, "a definition has no JSON form"),
+        }
     }
 }
 
-impl std::error::Error for NonFiniteNumber {}
+impl std::error::Error for NoJsonForm {}
 
-fn write_json(tree: &Tree, written: &mut String) -> Result<(), NonFiniteNumber> {
+fn write_json(tree: &Tree, written: &mut String) -> Result<(), NoJsonForm> {
     match tree {
         Tree::Null => written.push_str("null"),
         Tree::Boolean(flag) => written.push_str(if *flag { "true" } else { "false" }),
         Tree::Number(number) if number.is_finite() => written.push_str(&number.to_string()),
-        Tree::Number(number) => return Err(NonFiniteNumber(*number)),
+        Tree::Number(number) => return Err(NoJsonForm::NonFiniteNumber(*number)),
+        Tree::Definition(_) => return Err(NoJsonForm::Definition),
         Tree::Text(text) => write_json_text(text, written),
         Tree::List(items) => {
             written.push('[');

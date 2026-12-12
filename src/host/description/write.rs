@@ -71,6 +71,8 @@ pub(crate) struct Writer<'a> {
     pub(crate) layouts: &'a Layouts,
     pub(crate) library: u64,
     pub(crate) arena: Arena,
+    /// Whether it writes a served call's answers, where a definition may lie at any depth and is kept with the arena.
+    answers: bool,
     places: Stack<Place<'a>>,
     fills: Stack<Fill<'a>>,
 }
@@ -83,8 +85,17 @@ impl<'a> Writer<'a> {
             layouts,
             library,
             arena,
+            answers: false,
             places: Stack::new(),
             fills: Stack::new(),
+        }
+    }
+
+    /// A writer of a served call's answers into `arena`, which keeps every definition it writes alive.
+    pub(crate) fn answering(layouts: &'a Layouts, arena: Arena) -> Writer<'a> {
+        Writer {
+            answers: true,
+            ..Writer::new(layouts, 0, arena)
         }
     }
 
@@ -196,7 +207,8 @@ impl<'a> Writer<'a> {
                 unsafe { put(block, *handle as usize) };
             }
             (kind, value) => {
-                let reached = self.reached(kind, parameter.element, type_name, Some(value), root, 0)?;
+                let reached =
+                    self.reached(kind, parameter.element, type_name, Some(value), root, 0)?;
                 // SAFETY: as the caller promised, a pointer's place.
                 unsafe { put(block, reached.address) };
                 count = reached.count;
@@ -261,6 +273,33 @@ impl<'a> Writer<'a> {
                     .map_err(|why| format!("{}: {why}", self.spelled(place)))?;
                 self.arena.handles.push(using);
                 Ok(Reached { address, count: 0 })
+            }
+            (KIND_DEFINITION, Value::Handed(handed))
+                if self.answers && Some(handed.name()) == type_name =>
+            {
+                self.arena.definitions.push(Value::Handed(handed.clone()));
+                Ok(Reached {
+                    address: handed.address(),
+                    count: 0,
+                })
+            }
+            (KIND_DEFINITION, Value::Definition(bound))
+                if self.answers && Some(bound.name()) == type_name =>
+            {
+                self.arena
+                    .definitions
+                    .push(Value::Definition(bound.clone()));
+                Ok(Reached {
+                    address: bound.address(),
+                    count: 0,
+                })
+            }
+            (KIND_DEFINITION, Value::Handed(_) | Value::Definition(_)) if self.answers => {
+                Err(format!(
+                    "{} answers a {}, and was answered another definition",
+                    self.spelled(place),
+                    type_name.unwrap_or_default()
+                ))
             }
             (KIND_DEFINITION, Value::Handed(handed))
                 if Some(handed.name()) == type_name && depth == 0 =>
@@ -541,6 +580,12 @@ impl<'a> Writer<'a> {
                 node.kind = abi::VALUE_RECORD;
                 node.entries = self.entries(entries, place, depth)? as *const ValueEntry;
                 node.count = entries.len();
+            }
+            Tree::Definition(_) => {
+                return Err(format!(
+                    "{} holds a definition, which a value of value.h does not hold",
+                    self.spelled(place)
+                ));
             }
         }
         // SAFETY: a value node's place lies inside a block sized for it.

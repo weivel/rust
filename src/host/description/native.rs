@@ -9,16 +9,17 @@ use std::ffi::c_void;
 use std::sync::{Arc, Mutex};
 
 use super::abi::{
-    KIND_ARRAY, KIND_BYTES, KIND_F64, KIND_HANDLE, KIND_I64, KIND_POINTER, KIND_SIZE, KIND_STRUCT,
-    KIND_TEXT, KIND_TEXTS, KIND_U32, KIND_U64, KIND_VALUE, RETURNS_STATUS, ROLE_ANSWER, ROLE_INPUT,
-    ROLE_REFUSAL,
+    KIND_ARRAY, KIND_BYTES, KIND_DEFINITION, KIND_F64, KIND_HANDLE, KIND_I64, KIND_POINTER,
+    KIND_SIZE, KIND_STRUCT, KIND_TEXT, KIND_TEXTS, KIND_U32, KIND_U64, KIND_VALUE, RETURNS_STATUS,
+    ROLE_ANSWER, ROLE_INPUT, ROLE_REFUSAL,
 };
-use super::definition::Binding;
+use super::definition::{Binding, Environment};
 use super::described::{Operation, Parameter};
-use super::layouts::Layouts;
+use super::holdings::{Holdings, Mapping};
 use super::memory::Arena;
 use super::read::{Answering, Reader};
-use super::value::{Members, Tree, Value};
+use super::served::served;
+use super::value::{Members, Tree, TreeDefinition, Value};
 use super::write::Writer;
 use crate::host::Methods;
 
@@ -48,18 +49,28 @@ pub(crate) struct NativeContract {
 /// What became of one served call: the `weivel_status` to answer it with.
 pub(crate) type ServedStatus = u32;
 
-/// What reading a served call's inputs makes of a handle: the number its provider answered for it.
-struct ServedInputs;
+/// What reading a served call's inputs makes of a handle, the number its provider answered for it, and of a
+/// definition, which is bound by the description the contract nests for it. A definition handed in is held by whoever
+/// handed it, as the contract's rules for one say, so it is bound with no library behind it.
+struct ServedInputs<'a> {
+    binding: &'a Binding,
+}
 
-impl Answering for ServedInputs {
+impl Answering for ServedInputs<'_> {
     fn handle(&mut self, pointer: usize, _type_name: &str, _release: Option<&str>) -> Value {
         Value::U64(pointer as u64)
     }
 
-    fn definition(&mut self, _pointer: usize, type_name: &str) -> Result<Value, String> {
-        Err(format!(
-            "a {type_name} handed in is not yet served to a Rust provider across"
-        ))
+    fn definition(&mut self, pointer: usize, type_name: &str) -> Result<Value, String> {
+        let nested = self.binding.nested(type_name).ok_or_else(|| {
+            format!("the contract nests no description of the {type_name} it was handed")
+        })?;
+        let environment = Environment {
+            mapping: Mapping::Unowned,
+            holdings: Holdings::of_a_library(),
+            scope: None,
+        };
+        nested.bind(pointer, environment).map(Value::Definition)
     }
 
     fn described_beside(&mut self, _definition: usize, _description: usize) -> Value {
@@ -115,6 +126,7 @@ fn tree_of(value: Value) -> Tree {
                 .collect(),
         ),
         Value::Tree(tree) => tree,
+        Value::Definition(bound) => Tree::Definition(TreeDefinition::Bound(bound)),
         _ => Tree::Null,
     }
 }
@@ -138,7 +150,7 @@ fn items<'a>(tree: &'a Tree, place: &str) -> Result<&'a [Tree], String> {
 /// The value of `kind` a method's answer `tree` stands for, read by the contract's layouts; `None` for null where the
 /// kind holds none.
 fn value_of(
-    layouts: &Layouts,
+    binding: &Binding,
     tree: &Tree,
     kind: u32,
     element: u32,
@@ -178,8 +190,9 @@ fn value_of(
                 .collect::<Result<_, _>>()?,
         ),
         KIND_VALUE => Value::Tree(tree.clone()),
-        KIND_STRUCT => struct_of(layouts, tree, type_name, place)?,
-        KIND_POINTER => match value_of(layouts, tree, element, 0, type_name, place)? {
+        KIND_DEFINITION => definition_of(binding, tree, type_name, place)?,
+        KIND_STRUCT => struct_of(binding, tree, type_name, place)?,
+        KIND_POINTER => match value_of(binding, tree, element, 0, type_name, place)? {
             Some(value) => value,
             None => return Ok(None),
         },
@@ -188,18 +201,55 @@ fn value_of(
                 .iter()
                 .enumerate()
                 .map(|(index, item)| {
-                    value_of(layouts, item, element, 0, type_name, &format!("{place}[{index}]"))?
-                        .ok_or_else(|| format!("{place}[{index}] is null"))
+                    value_of(
+                        binding,
+                        item,
+                        element,
+                        0,
+                        type_name,
+                        &format!("{place}[{index}]"),
+                    )?
+                    .ok_or_else(|| format!("{place}[{index}] is null"))
                 })
                 .collect::<Result<_, _>>()?,
         ),
-        _ => return Err(format!("{place} is of a kind a Rust provider does not answer")),
+        _ => {
+            return Err(format!(
+                "{place} is of a kind a Rust provider does not answer"
+            ));
+        }
     };
     Ok(Some(value))
 }
 
+/// The definition a method answered: one it got, crossing as itself, or methods, laid out as the definition the contract
+/// nests for `type_name`.
+fn definition_of(
+    binding: &Binding,
+    tree: &Tree,
+    type_name: Option<&str>,
+    place: &str,
+) -> Result<Value, String> {
+    let Tree::Definition(definition) = tree else {
+        return Err(format!("{place} is no definition"));
+    };
+    Ok(match definition {
+        TreeDefinition::Bound(bound) => Value::Definition(bound.clone()),
+        TreeDefinition::Handed(handed) => Value::Handed(handed.clone()),
+        TreeDefinition::Methods(methods) => {
+            let type_name = type_name.unwrap_or_default();
+            let nested = binding.nested(type_name).ok_or_else(|| {
+                format!("{place} is a {type_name}, which the contract nests no description of")
+            })?;
+            Value::Handed(
+                served(nested, (**methods).clone()).map_err(|why| format!("{place}: {why}"))?,
+            )
+        }
+    })
+}
+
 fn struct_of(
-    layouts: &Layouts,
+    binding: &Binding,
     tree: &Tree,
     type_name: Option<&str>,
     place: &str,
@@ -207,7 +257,8 @@ fn struct_of(
     let Tree::Record(entries) = tree else {
         return Err(format!("{place} is no record"));
     };
-    let laid_out = layouts
+    let laid_out = binding
+        .layouts()
         .laid_out(type_name)
         .ok_or_else(|| format!("{place} is of no struct"))?;
     let mut members = Members::with_capacity(entries.len());
@@ -218,7 +269,7 @@ fn struct_of(
             .ok_or_else(|| format!("{place} has no member {key} a provider answers"))?;
         let at = format!("{place}.{key}");
         let value = value_of(
-            layouts,
+            binding,
             tree,
             member.kind,
             member.element,
@@ -249,14 +300,24 @@ impl NativeContract {
         // SAFETY: as the caller promised.
         let read = unsafe { super::reader::read(description) }
             .map_err(|unreadable| format!("the contract cannot be read: {unreadable:?}"))?;
-        Ok(NativeContract {
-            binding: Binding::new(read)?,
+        Ok(NativeContract::of_binding(Binding::new(read)?))
+    }
+
+    /// The contract `binding` binds.
+    pub(super) fn of_binding(binding: Arc<Binding>) -> NativeContract {
+        NativeContract {
+            binding,
             written: Mutex::new(Written::default()),
-        })
+        }
     }
 
     fn operation(&self, index: u32) -> Option<&Operation> {
         self.binding.description().operations.get(index as usize)
+    }
+
+    /// What the operation at `index` returns, as its description says.
+    pub(super) fn returns(&self, index: u32) -> Option<u32> {
+        self.operation(index).map(|operation| operation.returns)
     }
 
     /// Calls the method of `methods` the operation at `operation` names with the inputs `native` holds, and writes what
@@ -288,15 +349,19 @@ impl NativeContract {
         let answered = methods
             .call(&operation.name, Some(&Tree::Record(inputs)))
             .unwrap_or_else(|| Err(format!("the provider offers no {}", operation.name)));
-        if matches!(answered, Ok(None) | Ok(Some(Tree::Null))) && operation.returns == RETURNS_STATUS {
+        if matches!(answered, Ok(None) | Ok(Some(Tree::Null)))
+            && operation.returns == RETURNS_STATUS
+        {
             return STATUS_NONE;
         }
         match answered.and_then(answers_of) {
             // SAFETY: each answer's place is an empty place of its kind.
-            Ok(answers) => match unsafe { self.write_answers(operation, parameters, &places, &answers) } {
-                Ok(()) => STATUS_OK,
-                Err(detail) => self.refuse(operation, parameters, &places, &detail),
-            },
+            Ok(answers) => {
+                match unsafe { self.write_answers(operation, parameters, &places, &answers) } {
+                    Ok(()) => STATUS_OK,
+                    Err(detail) => self.refuse(operation, parameters, &places, &detail),
+                }
+            }
             Err(detail) => self.refuse(operation, parameters, &places, &detail),
         }
     }
@@ -310,7 +375,9 @@ impl NativeContract {
         parameters: &[Parameter],
         places: &[usize],
     ) -> Result<Vec<(String, Tree)>, String> {
-        let mut answering = ServedInputs;
+        let mut answering = ServedInputs {
+            binding: &self.binding,
+        };
         let mut reader = Reader {
             layouts: self.binding.layouts(),
             answering: &mut answering,
@@ -326,7 +393,9 @@ impl NativeContract {
                     .zip(places)
                     .find(|(counting, _)| *counting.name == **count)
                     // SAFETY: a count is a SIZE input, which its place holds.
-                    .map_or(0, |(_, place)| unsafe { (*place as *const usize).read_unaligned() }),
+                    .map_or(0, |(_, place)| unsafe {
+                        (*place as *const usize).read_unaligned()
+                    }),
                 None => 0,
             };
             // SAFETY: as the caller promised.
@@ -397,7 +466,13 @@ impl NativeContract {
                 let mut arena = Arena::default();
                 // SAFETY: as above.
                 let written = unsafe {
-                    self.write_answer(operation, parameter, &Tree::Record(members), block, &mut arena)
+                    self.write_answer(
+                        operation,
+                        parameter,
+                        &Tree::Record(members),
+                        block,
+                        &mut arena,
+                    )
                 };
                 if written.is_ok() {
                     self.keep(parameter, block, arena);
@@ -432,7 +507,8 @@ impl NativeContract {
             }
             let mut arena = Arena::default();
             // SAFETY: as the caller promised.
-            let count = unsafe { self.write_answer(operation, parameter, tree, block, &mut arena) }?;
+            let count =
+                unsafe { self.write_answer(operation, parameter, tree, block, &mut arena) }?;
             if let Some(counted) = &parameter.count {
                 counts.push((counted.clone(), count));
             }
@@ -440,7 +516,10 @@ impl NativeContract {
                 if parameter.release.is_some() {
                     kept.push((parameter, number(tree, &parameter.name)? as usize, None));
                 }
-            } else if !matches!(parameter.kind, KIND_U32 | KIND_U64 | KIND_I64 | KIND_F64 | KIND_SIZE) {
+            } else if !matches!(
+                parameter.kind,
+                KIND_U32 | KIND_U64 | KIND_I64 | KIND_F64 | KIND_SIZE
+            ) {
                 kept.push((parameter, block, Some(arena)));
             }
         }
@@ -480,7 +559,7 @@ impl NativeContract {
         let layouts = self.binding.layouts();
         let place = format!("the answer {}", parameter.name);
         let Some(value) = value_of(
-            layouts,
+            &self.binding,
             tree,
             parameter.kind,
             parameter.element,
@@ -490,7 +569,7 @@ impl NativeContract {
         else {
             return Ok(0);
         };
-        let mut writer = Writer::new(layouts, 0, std::mem::take(arena));
+        let mut writer = Writer::answering(layouts, std::mem::take(arena));
         // SAFETY: as the caller promised.
         let count = unsafe { writer.answer(&operation.name, parameter, &value, block) };
         *arena = writer.arena;

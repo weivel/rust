@@ -100,8 +100,11 @@ the engine's release of that answer, or for an answer its operation names no rel
 long as the provider is served. A release of a handle the method answered calls the method of the release's name with the handle
 under its parameter's name. A plugin providing several capabilities of one export is served each by its own contract, the
 SERVE record naming the capability's index in the provider's list; it is served one way for all of them, so one that
-provides one as a `BoundDefinition` and another by methods is not served. A definition handed in or answered is not yet
-served to a Rust provider across, and is refused. The host watches each capability an export serves from its own context
+provides one as a `BoundDefinition` and another by methods is not served. A definition handed in reaches the method as a
+`Tree::Definition`, bound by the description the contract nests for it, which the method calls as any bound definition
+and may keep for as long as the contract's rules let it; a method answers one the same way, a definition it got or one
+made in Rust crossing as itself, and `Methods` laid out by that nested description, each operation served as the
+provider's own are. An answered definition lives with the answer it lies in, as any answer does. The host watches each capability an export serves from its own context
 (`Host::host_context`), so a provider whose plugin leaves ACTIVE mid-run, quarantined or released, is withdrawn on the
 core's word that its implementation left. Before `stop` the program stops those watches, withdraws every
 provider and ends every connection its exports accepted, which fails each call waiting on one at once; it then
