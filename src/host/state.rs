@@ -212,6 +212,15 @@ impl Host {
             .and_then(|record| record.context.clone())
     }
 
+    /// The host's own context, under `WEIVEL_HOST`: what the host itself watches a capability or a service through,
+    /// as a plugin watches through its own. [`Answer::Destroyed`] once the host's destroy was called.
+    pub fn host_context(&self) -> Result<Context, Answer> {
+        if self.shared.is_destroy_called() {
+            return Err(Answer::Destroyed);
+        }
+        Ok(self.shared.contexts.host_context())
+    }
+
     /// Every plugin's row of the core's ledger.
     pub fn ledger(&self) -> Result<Vec<LedgerRow>, Answer> {
         if self.shared.is_destroy_called() {

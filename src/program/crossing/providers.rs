@@ -1,12 +1,13 @@
 //! The run's providers across: each export's capabilities provided once their plugins are active, a C provider
-//! served by the engine and a Rust `Methods` served HOST_NATIVE on the driver's pool, and each withdrawn before its
-//! plugin is deactivated, which waits until the engine says nothing of it is held or in flight.
+//! served by the engine and a Rust `Methods` served HOST_NATIVE on the driver's pool, each withdrawn once the core says
+//! its implementation left, its plugin no longer ACTIVE, and every one at the run's end.
 
 use std::ffi::{CString, c_char, c_void};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 use super::{Crossing, IDLE_WARNING, Provider, Served, Shared, locked};
+use crate::context::{CapabilityWatcher, Object};
 use crate::core::Handle;
 use crate::host::{BoundDefinition, NativeContract, methods_of};
 use crate::standard::PlannedExport;
@@ -88,6 +89,38 @@ pub(super) unsafe extern "C" fn on_provider_idle(context: *mut c_void, provider:
     });
 }
 
+/// Hears from the host's own context each implementation of a served capability that leaves, and withdraws whatever
+/// provider serves it.
+struct ImplementationWatch {
+    shared: Weak<Shared>,
+}
+
+impl CapabilityWatcher for ImplementationWatch {
+    fn provided(&self, _implementation: &Object) {}
+
+    /// @implNote Runs on the host's dispatch, outside every lock of the host's, so it takes the crossing's itself.
+    fn withdrawn(&self, implementation: &Object) {
+        let Some(shared) = self.shared.upgrade() else {
+            return;
+        };
+        let mut state = locked(&shared.state);
+        for provider in state.providers.iter_mut().filter(|provider| {
+            !provider.withdrawn
+                && provider
+                    .implementations
+                    .iter()
+                    .any(|served| Arc::ptr_eq(served, implementation))
+        }) {
+            provider.withdrawn = true;
+            let id = provider.id;
+            shared.with_wire(|wire| {
+                // SAFETY: the engine lives until the driver is destroyed.
+                unsafe { (wire.api().withdraw)(wire.engine, id) };
+            });
+        }
+    }
+}
+
 fn identity_of(shared: &Shared, plugin: Handle) -> Option<String> {
     let row = shared
         .host
@@ -106,6 +139,7 @@ impl Crossing {
     /// Provides each export's capabilities from `plugins`, each the handle and import name of a plugin the run
     /// activated.
     pub(in crate::program) fn provide_exports(&self, plugins: &[(Handle, String)]) {
+        self.watches_exports();
         for (planned, export_id) in self.plan.exports.iter().zip(self.export_ids.clone()) {
             if export_id == 0 {
                 continue;
@@ -116,13 +150,57 @@ impl Crossing {
         }
     }
 
+    /// Watches, from the host's own context, each capability an export of the run names whose contract crossed, once
+    /// each, so a provider whose plugin leaves ACTIVE mid-run, quarantined or released, is withdrawn on the core's word.
+    fn watches_exports(&self) {
+        let shared = &self.shared;
+        let context = match shared.host.host_context() {
+            Ok(context) => context,
+            Err(answer) => {
+                shared.log.error(format!(
+                    "The run's exports cannot be watched, so a provider is withdrawn only at the run's end: {answer}"
+                ));
+                return;
+            }
+        };
+        let mut watched: Vec<&str> = Vec::new();
+        for (planned, export_id) in self.plan.exports.iter().zip(&self.export_ids) {
+            for capability in &planned.capabilities {
+                if *export_id == 0
+                    || watched.contains(&capability.as_str())
+                    || shared.contract(capability).is_none()
+                {
+                    continue;
+                }
+                watched.push(capability);
+                let watcher = Arc::new(ImplementationWatch {
+                    shared: Arc::downgrade(shared),
+                });
+                match context.watch_capability(capability, watcher) {
+                    Ok(watching) => locked(&self.watches).push(watching),
+                    Err(answer) => shared.log.error(format!(
+                        "{capability} cannot be watched, so a provider of it is withdrawn only at the run's end: \
+                         {answer}"
+                    )),
+                }
+            }
+        }
+    }
+
+    /// Stops every watch, so no provider is withdrawn on the core's word once the run withdraws them all itself.
+    fn stops_watching(&self) {
+        for watching in std::mem::take(&mut *locked(&self.watches)) {
+            let _ = watching.stop();
+        }
+    }
+
     /// The capabilities of `planned` the plugin provides whose contract crossed, and how they are served.
     fn collects(
         &self,
         planned: &PlannedExport,
         plugin: Handle,
         import_name: &str,
-    ) -> Option<(Vec<String>, Serving)> {
+    ) -> Option<(Vec<String>, Vec<Object>, Serving)> {
         let shared = &self.shared;
         let provided: Vec<(String, crate::context::Object)> = planned
             .capabilities
@@ -150,14 +228,15 @@ impl Crossing {
             .iter()
             .map(|(capability, _)| capability.clone())
             .collect();
+        let implementations: Vec<Object> = provided.iter().map(|(_, object)| object.clone()).collect();
         if let Some(definitions) = definitions {
-            return Some((capabilities, Serving::Engine(definitions)));
+            return Some((capabilities, implementations, Serving::Engine(definitions)));
         }
         let mut served = Vec::with_capacity(provided.len());
         for (capability, object) in &provided {
             served.push(Self::served(shared, import_name, capability, object)?);
         }
-        Some((capabilities, Serving::Native(served)))
+        Some((capabilities, implementations, Serving::Native(served)))
     }
 
     /// The methods `object` offers, bound to answer `capability`'s contract.
@@ -192,7 +271,9 @@ impl Crossing {
 
     fn provides(&self, export_id: u64, planned: &PlannedExport, plugin: Handle, import_name: &str) {
         let shared = &self.shared;
-        let Some((capabilities, serving)) = self.collects(planned, plugin, import_name) else {
+        let Some((capabilities, implementations, serving)) =
+            self.collects(planned, plugin, import_name)
+        else {
             return;
         };
         let (Some(identity), Ok(name)) = (identity_of(shared, plugin), CString::new(import_name))
@@ -249,6 +330,7 @@ impl Crossing {
             Some(id) => state.providers.push(Provider {
                 id,
                 plugin,
+                implementations,
                 import_name: import_name.to_owned(),
                 withdrawn: false,
                 idle: false,
@@ -316,6 +398,7 @@ impl Crossing {
     /// call into one, and ends every connection the run's exports accepted, which fails each call waiting on one at
     /// once.
     pub(in crate::program) fn stop_serving(&self) {
+        self.stops_watching();
         self.withdraws(None);
         self.ends_accepted();
     }

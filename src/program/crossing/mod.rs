@@ -39,6 +39,8 @@ struct Import {
 struct Provider {
     id: u64,
     plugin: Handle,
+    /// The implementations it serves, in its capabilities' order.
+    implementations: Vec<crate::context::Object>,
     import_name: String,
     withdrawn: bool,
     idle: bool,
@@ -107,6 +109,8 @@ struct Shared {
 /// The run's crossing, from the driver's making until the run ends.
 pub(super) struct Crossing {
     shared: Arc<Shared>,
+    /// The host's watch of each capability an export serves, until the run withdraws every provider itself.
+    watches: Mutex<Vec<crate::context::Watching>>,
     /// The engine's id of each export of the plan, in the plan's order; 0 for one it refused.
     export_ids: Vec<u64>,
     plan: HostPlan,
@@ -287,6 +291,7 @@ impl Crossing {
         });
         let mut crossing = Crossing {
             shared,
+            watches: Mutex::new(Vec::new()),
             export_ids: Vec::new(),
             plan: plan.clone(),
         };

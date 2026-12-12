@@ -51,3 +51,8 @@ fn two_capabilities_of_one_export_are_each_served() {
 fn every_kind_crosses_to_a_rust_provider() {
     sat("every-kind-crosses-to-a-rust-provider");
 }
+
+#[test]
+fn a_provider_whose_plugin_leaves_is_withdrawn() {
+    sat("a-provider-whose-plugin-leaves-is-withdrawn");
+}

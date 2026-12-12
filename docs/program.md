@@ -101,7 +101,9 @@ long as the provider is served. A release of a handle the method answered calls 
 under its parameter's name. A plugin providing several capabilities of one export is served each by its own contract, the
 SERVE record naming the capability's index in the provider's list; it is served one way for all of them, so one that
 provides one as a `BoundDefinition` and another by methods is not served. A definition handed in or answered is not yet
-served to a Rust provider across, and is refused. Before `stop` the program withdraws every
+served to a Rust provider across, and is refused. The host watches each capability an export serves from its own context
+(`Host::host_context`), so a provider whose plugin leaves ACTIVE mid-run, quarantined or released, is withdrawn on the
+core's word that its implementation left. Before `stop` the program stops those watches, withdraws every
 provider and ends every connection its exports accepted, which fails each call waiting on one at once; it then
 releases the plan's plugins, whose deactivation ends what each still serves, and only then waits until each provider
 is idle, since a call served in flight ends only when its provider does. It then ends every import, waits until each

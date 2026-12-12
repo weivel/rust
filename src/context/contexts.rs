@@ -76,6 +76,12 @@ impl Contexts {
         })
     }
 
+    /// The host's own context, under `WEIVEL_HOST`, through which the host gets, lists and watches what plugins
+    /// provide as a plugin does, as `weivel_c_host_context` answers C's.
+    pub fn host_context(&self) -> Context {
+        self.host.clone()
+    }
+
     /// Registers a service the host itself supplies under `WEIVEL_HOST`, whose object is answered to a consumer as any
     /// provider's is; no release or quarantine ends it, only its unregistration or the core's destroy. `guard` runs
     /// under the layer lock before the core is asked, and an answer it gives is the registration's, the core not

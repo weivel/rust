@@ -321,6 +321,17 @@ impl PluginRun {
     }
 
     /// The object the plugin whose manifest's import name is `import_name` itself registered under `id`.
+    /// Releases the plan's plugin `import_name` alone, the run withdrawing none of its providers first; `false` when the
+    /// plan has none of that name or the host refused the release.
+    pub(super) fn release_alone(&self, import_name: &str) -> bool {
+        let handle = self
+            .registered()
+            .iter()
+            .find(|plugin| plugin.import_name == import_name)
+            .map(|plugin| plugin.handle);
+        handle.is_some_and(|handle| self.host.release(handle).wait().is_ok())
+    }
+
     pub(super) fn service_of(&self, import_name: &str, id: &str) -> Option<Object> {
         let handle = self
             .registered()

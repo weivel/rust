@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use super::shapes::{self, DriverFailure, Members};
 use crate::context::{HostLog, LogRecord};
 use crate::host::Tree;
-use crate::program::{RunHostOptions, StopRequest, run_host};
+use crate::program::{RunHostOptions, RunningHost, StopRequest, start_host};
 use crate::standard::Json;
 
 /// The one bound the kit sets on every wait of a `host` vector.
@@ -628,6 +628,8 @@ fn with_endpoint(crossing: &Tree, endpoints: &Endpoints) -> Tree {
 struct Started {
     stop: StopRequest,
     exits: mpsc::Receiver<u32>,
+    /// The run once it started.
+    running: std::sync::Arc<Mutex<Option<RunningHost>>>,
 }
 
 fn start_run(
@@ -644,13 +646,22 @@ fn start_run(
     options.entry_symbol = Some(HOST_VECTOR_ENTRY_SYMBOL.to_owned());
     let stop = options.stop.clone();
     let (exited, exits) = mpsc::channel();
+    let running = std::sync::Arc::new(Mutex::new(None));
+    let started = running.clone();
     std::thread::Builder::new()
         .name("weivel-host-vector".to_owned())
         .spawn(move || {
-            let _ = exited.send(run_host(options));
+            let run = start_host(options);
+            let ended = run.ended();
+            *started.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(run);
+            let _ = exited.send(ended.wait());
         })
         .map_err(|error| format!("the run's thread could not be started: {error}"))?;
-    Ok(Started { stop, exits })
+    Ok(Started {
+        stop,
+        exits,
+        running,
+    })
 }
 
 /// One run of a vector as its words give it.
@@ -747,6 +758,14 @@ struct Exporter {
     stopper: std::thread::JoinHandle<()>,
 }
 
+/// An exporter's `releaseAlone`: its plugin released alone once the witnessed run's record holds `after`.
+#[derive(Clone)]
+struct ReleaseAlone {
+    plugin: String,
+    after: String,
+    witnessed: PathBuf,
+}
+
 impl Exporter {
     fn start(
         words: &RunWords<'_>,
@@ -754,6 +773,7 @@ impl Exporter {
         directory: PathBuf,
         fixtures: &HostProgramFixtures,
         endpoints: &Endpoints,
+        release_alone: Option<ReleaseAlone>,
     ) -> Result<Exporter, DriverFailure> {
         let stub_host = copy_of_stub_host(&fixtures.stub_host, &directory.join("stub"))?;
         let run = RunPlace {
@@ -767,9 +787,17 @@ impl Exporter {
         let stopper = {
             let (directory, stop, ended) = (directory.clone(), started.stop.clone(), ended.clone());
             let stop_after = words.stop_after.clone();
+            let running = started.running.clone();
+            let mut release_alone = release_alone;
             std::thread::spawn(move || {
                 let deadline = Instant::now() + HOST_VECTOR_BOUND * 2;
                 while !ended.load(Ordering::Acquire) && Instant::now() < deadline {
+                    if let Some(release) = release_alone.take_if(|release| {
+                        record_lines(&release.witnessed).iter().any(|seen| *seen == release.after)
+                    }) && let Some(run) = &*running.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+                    {
+                        run.testing_release_plugin_alone(&release.plugin);
+                    }
                     let recorded = stop_after.as_ref().is_some_and(|line| {
                         record_lines(&directory).iter().any(|seen| seen == line)
                     });
@@ -837,6 +865,22 @@ fn observed_of(
         .map(Json::Object)
 }
 
+/// The exporter's `releaseAlone`, `{plugin, after}`, watching the witnessed run's record in `witnessed`.
+fn release_alone_of(
+    exporter: &Members,
+    witnessed: &Path,
+) -> Result<Option<ReleaseAlone>, DriverFailure> {
+    let Some(Json::Object(release)) = exporter.get("releaseAlone") else {
+        return Ok(None);
+    };
+    let place = "the exporter's releaseAlone";
+    Ok(Some(ReleaseAlone {
+        plugin: shapes::text(place, release, "plugin")?,
+        after: shapes::text(place, release, "after")?,
+        witnessed: witnessed.to_owned(),
+    }))
+}
+
 /// Runs one `host` vector and answers each field of its `then` from the run: `record` as `{equals: lines}`, `exit`
 /// as the exit code, `exitsNonZero` as whether it was not 0, and `exporter` as the exporting program's own.
 pub(super) fn witness(
@@ -855,6 +899,7 @@ pub(super) fn witness(
         (Some(Json::Object(exporter)), Some(in_order)) => Some((
             run_words(exporter, in_order, "the vector's exporter")?,
             shapes::text("the vector's exporter", exporter, "readyAfter")?,
+            release_alone_of(exporter, &directory)?,
         )),
         _ => None,
     };
@@ -867,13 +912,16 @@ pub(super) fn witness(
     let ran = point_runs_at_every(&fixtures.standard, &pointed).and_then(|_pointer| {
         endpoints.make()?;
         let exporter = match (&exporter_words, &exporter_directory) {
-            (Some((words, ready_after)), Some(exporter_directory)) => Some(Exporter::start(
-                words,
-                ready_after,
-                exporter_directory.clone(),
-                fixtures,
-                &endpoints,
-            )?),
+            (Some((words, ready_after, release_alone)), Some(exporter_directory)) => {
+                Some(Exporter::start(
+                    words,
+                    ready_after,
+                    exporter_directory.clone(),
+                    fixtures,
+                    &endpoints,
+                    release_alone.clone(),
+                )?)
+            }
             _ => None,
         };
         let run = RunPlace {

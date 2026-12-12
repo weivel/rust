@@ -385,6 +385,16 @@ impl RunningHost {
         self.starting.plugins()?.service_of(plugin, id)
     }
 
+    /// Releases the plan's plugin whose manifest's `importName` is `plugin` while the run serves, as a release the run
+    /// did not make would, so a provider of it across is withdrawn only on the core's word that its implementation
+    /// left; `false` when the run holds no such plugin or its release was refused. For tests.
+    #[doc(hidden)]
+    pub fn testing_release_plugin_alone(&self, plugin: &str) -> bool {
+        self.starting
+            .plugins()
+            .is_some_and(|plugins| plugins.release_alone(plugin))
+    }
+
     /// Requests the run's stop and answers [`RunningHost::ended`].
     pub fn stop(&self) -> Pending<u32> {
         self.stop.request();
