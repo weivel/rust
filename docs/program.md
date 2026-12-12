@@ -77,7 +77,7 @@ tells the provider that holds a NUL is written with each NUL as `\0`, so a C tex
 A plan with `exports` or `imports` is carried through the standard's driver (`weivel/wire_driver.h`), which runs every
 thread and whose engine (`weivel/wire_engine.h`) owns every byte that crosses, so the program writes no wire code; the
 code is in [src/program/crossing/](source/src/program/crossing/README.md). Once the bus is made the program makes the driver,
-refusing an engine table older than version 4, hands the engine the contract of each capability a loaded library
+refusing an engine table older than version 5, hands the engine the contract of each capability a loaded library
 publishes, the first library winning, registers and listens at each export, and connects to each import; what fails
 is logged and left out. Before the first plugin is activated it waits until each import's list was read and every
 mirror of it settled, or its connection ended, or a stop was requested.
@@ -95,12 +95,14 @@ the driver as the method of the operation's name, handed a record of the inputs 
 handle as the number its provider answered) and answering a record of the answers by name, or failing with the
 refusal's detail; a struct answer is a record of its members, and a text it answers is kept until the engine's release
 of that answer. A release of a handle the method answered calls the method of the release's name with the handle
-under its parameter's name. A Rust plugin providing two capabilities of one export is not served, since a SERVE record
-names its provider and not the capability; an input or answer of a kind other than a scalar, a text, a handle or a
-struct of scalars and texts is refused. Before `stop` the program withdraws every provider, ends every connection
-its exports accepted and waits until each provider is idle; each plugin's providers are withdrawn, and waited out,
-before that plugin is released; and once the plan's plugins are released it ends every import, waits until each ended
-and every mirror was forgotten, releases every mirror plugin still held and destroys the driver.
+under its parameter's name. A plugin providing several capabilities of one export is served each by its own contract, the
+SERVE record naming the capability's index in the provider's list; it is served one way for all of them, so one that
+provides one as a `BoundDefinition` and another by methods is not served. An input or answer of a kind other than a
+scalar, a text, a handle or a struct of scalars and texts is refused. Before `stop` the program withdraws every
+provider and ends every connection its exports accepted, which fails each call waiting on one at once; it then
+releases the plan's plugins, whose deactivation ends what each still serves, and only then waits until each provider
+is idle, since a call served in flight ends only when its provider does. It then ends every import, waits until each
+ended and every mirror was forgotten, releases every mirror plugin still held and destroys the driver.
 
 ## Stop requests and signals
 
