@@ -42,7 +42,7 @@
       "at": [
         "github:1456093642"
       ],
-      "commit": "8815ecb06cbc8cf276e3ac4a99d92acb343d3565",
+      "commit": "8397e5fdc6b2cae7e1672fa5729621385bcbf415",
       "path": "siblings/standard"
     },
     {
@@ -50,7 +50,7 @@
       "at": [
         "github:1426141679"
       ],
-      "commit": "c0208f4b10e109976039ff1b1bbeba4d40068b54",
+      "commit": "3630d6ff46de3605251fdbb31575b99cdc6ea79e",
       "path": "siblings/conformance"
     }
   ]

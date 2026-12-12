@@ -50,30 +50,37 @@ pub(super) unsafe extern "C" fn on_serve(
         },
         None => STATUS_REFUSED,
     };
-    shared.with_wire(|wire| {
+    let answered = shared.with_wire(|wire| {
         // SAFETY: the call is the SERVE record's, answered once; a native answer stages nothing in an area.
-        unsafe { (wire.api().answer)(wire.engine, std::ptr::null_mut(), call, status) };
+        unsafe { (wire.api().answer)(wire.engine, std::ptr::null_mut(), call, status) }
     });
+    if let Some(outcome) = answered.filter(|outcome| *outcome != wire::ENGINE_DONE) {
+        shared.log.warn(format!(
+            "A call another program made into a provider of this one was answered {status} and the wire refused the \
+             answer: outcome {outcome}"
+        ));
+    }
 }
 
-/// Runs a release of what a served call answered. A RELEASE record names the provider but not the capability, so
-/// each capability's contract is offered the place, and the one that wrote there, or whose operation is the release,
-/// ends it.
+/// Runs a release of what a served call answered, by the contract of the capability the RELEASE record names.
 pub(super) unsafe extern "C" fn on_release(
     context: *mut c_void,
     token: u64,
+    _connection: u64,
+    capability: u32,
     operation: u32,
     released: u64,
 ) {
     let shared = Shared::shared_of(context);
-    let served = locked(&shared.state).served.get(&token).cloned();
-    for served in served.into_iter().flatten() {
-        if served
+    let served = locked(&shared.state)
+        .served
+        .get(&token)
+        .and_then(|served| served.get(capability as usize))
+        .cloned();
+    if let Some(served) = served {
+        served
             .contract
-            .release(&served.methods, operation, released)
-        {
-            return;
-        }
+            .release(&served.methods, operation, released);
     }
 }
 
