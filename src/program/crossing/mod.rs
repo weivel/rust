@@ -10,7 +10,9 @@ mod providers;
 
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char, c_void};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use super::options::ProgramLog;
@@ -104,6 +106,8 @@ struct Shared {
     contracts: Mutex<BTreeMap<String, (usize, LoadedLibrary)>>,
     state: Mutex<State>,
     changed: Condvar,
+    /// Where the drain thread hands the mirror worker its jobs, until the run's end stops it.
+    mirror_jobs: Mutex<Option<Sender<mirrors::MirrorJob>>>,
 }
 
 /// The run's crossing, from the driver's making until the run ends.
@@ -114,6 +118,7 @@ pub(super) struct Crossing {
     /// The engine's id of each export of the plan, in the plan's order; 0 for one it refused.
     export_ids: Vec<u64>,
     plan: HostPlan,
+    mirror_worker: Mutex<Option<JoinHandle<()>>>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -288,13 +293,22 @@ impl Crossing {
                 ..State::default()
             }),
             changed: Condvar::new(),
+            mirror_jobs: Mutex::new(None),
         });
         let mut crossing = Crossing {
+            mirror_worker: Mutex::new(starts_mirror_worker(&shared)),
             shared,
             watches: Mutex::new(Vec::new()),
             export_ids: Vec::new(),
             plan: plan.clone(),
         };
+        if locked(&crossing.mirror_worker).is_none() {
+            crossing.shared.log.error(
+                "Calls between programs cannot be carried: no thread could be started for the mirror plugins"
+                    .to_owned(),
+            );
+            return Some(crossing);
+        }
         if !crossing.makes_driver(standard) {
             return Some(crossing);
         }
@@ -587,11 +601,35 @@ impl Crossing {
         }
         drop(state);
         mirrors::release_every(&self.shared);
-        if let Some(wire) = locked(&self.shared.wire).take() {
-            // SAFETY: nothing calls the driver past this, and destroy joins every thread that runs a callback.
+        let destroying = locked(&self.shared.wire).take();
+        if let Some(wire) = destroying {
+            // SAFETY: nothing calls the driver past this, and destroy joins every thread that runs a callback; no lock
+            // is held across it, since a callback of its last drain takes the wire's.
             unsafe { (wire.functions.destroy)(wire.driver) };
         }
+        self.stops_mirror_worker();
     }
+
+    /// Stops handing the mirror worker jobs and waits until it ran the last one.
+    fn stops_mirror_worker(&self) {
+        drop(locked(&self.shared.mirror_jobs).take());
+        let worker = locked(&self.mirror_worker).take();
+        if let Some(worker) = worker {
+            let _ = worker.join();
+        }
+    }
+}
+
+/// Starts the thread every mirror plugin is registered, activated and released on; `None` when none starts.
+fn starts_mirror_worker(shared: &Arc<Shared>) -> Option<JoinHandle<()>> {
+    let (jobs, received) = channel();
+    let working = shared.clone();
+    let worker = std::thread::Builder::new()
+        .name("weivel-crossing-mirrors".to_owned())
+        .spawn(move || mirrors::works(&working, received))
+        .ok()?;
+    *locked(&shared.mirror_jobs) = Some(jobs);
+    Some(worker)
 }
 
 fn mirrors_settled(state: &State, connection: u64) -> bool {

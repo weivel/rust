@@ -1,8 +1,12 @@
 //! A mirror plugin per provider another program lists, providing each of its capabilities by the engine's stand-in
-//! bound as a `BoundDefinition`, as a C provider's capability reaches a Rust consumer in process.
+//! bound as a `BoundDefinition`, as a C provider's capability reaches a Rust consumer in process. Registering,
+//! activating and releasing a mirror plugin is the host's work, so the drain thread hands it to the crossing's mirror
+//! worker, in the order the records came, and never runs it itself (`wire_driver.h`: a drain-thread callback never
+//! blocks).
 
 use std::ffi::{c_char, c_void};
 use std::sync::Arc;
+use std::sync::mpsc::Receiver;
 
 use super::{Mirror, Shared, locked, text_at};
 use crate::context::{Context, Pending};
@@ -168,10 +172,29 @@ pub(super) unsafe extern "C" fn on_mirror(
             },
         );
     });
-    let registered = stand_ins(&shared, count, capabilities)
-        .and_then(|provided| registers(&shared, &import_name, &identity, provided));
-    let Some(plugin) = registered else {
+    let Some(provided) = stand_ins(&shared, count, capabilities) else {
         settles(&shared, id, false);
+        return;
+    };
+    let job = MirrorJob::Mirror {
+        id,
+        import_name,
+        identity,
+        provided,
+    };
+    hands_to_worker(&shared, job);
+}
+
+/// Registers and starts activating the mirror plugin of `id`, on the mirror worker.
+fn registers_and_activates(
+    shared: &Arc<Shared>,
+    id: u64,
+    import_name: &str,
+    identity: &str,
+    provided: Vec<(String, BoundDefinition)>,
+) {
+    let Some(plugin) = registers(shared, import_name, identity, provided) else {
+        settles(shared, id, false);
         return;
     };
     shared.changed(|state| {
@@ -179,11 +202,16 @@ pub(super) unsafe extern "C" fn on_mirror(
             mirror.plugin = Some(plugin);
         }
     });
-    activates(&shared, id, plugin);
+    activates(shared, id, plugin);
 }
 
 pub(super) unsafe extern "C" fn on_withdrawn(context: *mut c_void, id: u64) {
-    let shared = Shared::shared_of(context);
+    let shared = shared_arc(context);
+    hands_to_worker(&shared, MirrorJob::Withdrawn(id));
+}
+
+/// Releases the mirror plugin of `id` and forgets the mirror once that release returned, on the mirror worker.
+fn releases_and_forgets(shared: &Shared, id: u64) {
     let mut releasing = None;
     shared.changed(|state| {
         if let Some(mirror) = state.mirrors.get_mut(&id)
@@ -194,7 +222,7 @@ pub(super) unsafe extern "C" fn on_withdrawn(context: *mut c_void, id: u64) {
         }
     });
     if let Some(plugin) = releasing {
-        let _ = shared.host.release(plugin);
+        let _ = shared.host.release(plugin).wait();
     }
     shared.changed(|state| {
         shared.with_wire(|wire| {
@@ -205,6 +233,48 @@ pub(super) unsafe extern "C" fn on_withdrawn(context: *mut c_void, id: u64) {
             mirror.forgotten = true;
         }
     });
+}
+
+/// What the drain thread hands the mirror worker.
+pub(super) enum MirrorJob {
+    Mirror {
+        id: u64,
+        import_name: String,
+        identity: String,
+        provided: Vec<(String, BoundDefinition)>,
+    },
+    Withdrawn(u64),
+}
+
+/// Queues `job` for the mirror worker, or runs it here once the worker stopped at the run's end, when the driver's
+/// destroy is the only caller left.
+fn hands_to_worker(shared: &Arc<Shared>, job: MirrorJob) {
+    let refused = match &*locked(&shared.mirror_jobs) {
+        Some(jobs) => jobs.send(job).err().map(|refused| refused.0),
+        None => Some(job),
+    };
+    if let Some(job) = refused {
+        runs(shared, job);
+    }
+}
+
+fn runs(shared: &Arc<Shared>, job: MirrorJob) {
+    match job {
+        MirrorJob::Mirror {
+            id,
+            import_name,
+            identity,
+            provided,
+        } => registers_and_activates(shared, id, &import_name, &identity, provided),
+        MirrorJob::Withdrawn(id) => releases_and_forgets(shared, id),
+    }
+}
+
+/// The mirror worker: runs each job in the order the drain thread handed it until the crossing stops handing any.
+pub(super) fn works(shared: &Arc<Shared>, jobs: Receiver<MirrorJob>) {
+    for job in jobs {
+        runs(shared, job);
+    }
 }
 
 /// Releases every mirror plugin still registered and not released, a refused one among them, at the run's end.
