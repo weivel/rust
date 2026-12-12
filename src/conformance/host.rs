@@ -52,6 +52,7 @@ const STEP_KINDS: &[&str] = &[
     "waitForTheEnd",
     "waitAndCancel",
     "awaitWithdrawn",
+    "mirror",
 ];
 const RELAY_ID: &str = "stub-host.relay";
 const ACTION_KINDS: &[&str] = &["echo", "answer", "throw"];
@@ -287,6 +288,10 @@ fn keys_in_order(plugin: &Tree, key: &str) -> Vec<Tree> {
     }
 }
 
+/// The capabilities of the standard's `described` test library a plugin whose `mirrors` is `provides` provides, and
+/// one whose `mirrors` is `consumes` consumes.
+const MIRROR_IDS: [&str; 2] = ["described.mirroring", "described.walking"];
+
 /// The manifest of the vector's plugin `name`: consuming the four standard ids, and `weivel.events` beside them when
 /// it carries `events`, unless it carries `consumes`, providing the services of its `provides` and the capabilities of
 /// its `implements`, and declaring its `events` as written.
@@ -324,12 +329,24 @@ fn manifest_of(name: &str, plugin: &Members, in_order: &Tree, entry: &str) -> Tr
     if relay == Some("provides") {
         provided.extend(relays.iter().cloned());
     }
+    let mirrors = plugin.get("mirrors").and_then(Json::as_text);
+    let mirrored = || MIRROR_IDS.iter().map(|id| Tree::Text((*id).to_owned()));
+    if mirrors == Some("provides") {
+        provided.extend(mirrored());
+    }
+    let mut consumed = Vec::new();
+    if relay == Some("consumes") {
+        consumed.extend(relays);
+    }
+    if mirrors == Some("consumes") {
+        consumed.extend(mirrored());
+    }
     let mut capabilities = Vec::new();
     if !provided.is_empty() {
         capabilities.push(("provides".to_owned(), Tree::List(provided)));
     }
-    if relay == Some("consumes") {
-        capabilities.push(("consumes".to_owned(), Tree::List(relays)));
+    if !consumed.is_empty() {
+        capabilities.push(("consumes".to_owned(), Tree::List(consumed)));
     }
     if !capabilities.is_empty() {
         manifest.push(("capabilities".to_owned(), Tree::Record(capabilities)));

@@ -91,14 +91,17 @@ the export withdraws, or whose connection ended, has its plugin released and is 
 Once every plugin was activated, each activated plugin providing an exported capability whose contract crossed is
 provided to that export under its import name and identity: a `BoundDefinition`, a C provider, is served by the engine,
 and any other implementation offering methods by name is served HOST_NATIVE. Each call reaches it on a pool thread of
-the driver as the method of the operation's name, handed a record of the inputs by name (a number, a text or null, a
-handle as the number its provider answered) and answering a record of the answers by name, or failing with the
-refusal's detail; a struct answer is a record of its members, and a text it answers is kept until the engine's release
-of that answer. A release of a handle the method answered calls the method of the release's name with the handle
+the driver as the method of the operation's name, handed a record of the inputs by name, each read by the contract's
+description: a number for every scalar and handle (a handle as the number its provider answered), a text or null, a
+list for texts, bytes and arrays, a record for a struct, and a value tree as itself, a parameter counting another left
+out. It answers a record of the answers by name, each written by the description into memory the program keeps for it,
+OK; nothing or null, NONE; or it fails, REFUSED with the failure as the refusal's detail. What it answered is kept until
+the engine's release of that answer, or for an answer its operation names no release for, which is the provider's, as
+long as the provider is served. A release of a handle the method answered calls the method of the release's name with the handle
 under its parameter's name. A plugin providing several capabilities of one export is served each by its own contract, the
 SERVE record naming the capability's index in the provider's list; it is served one way for all of them, so one that
-provides one as a `BoundDefinition` and another by methods is not served. An input or answer of a kind other than a
-scalar, a text, a handle or a struct of scalars and texts is refused. Before `stop` the program withdraws every
+provides one as a `BoundDefinition` and another by methods is not served. A definition handed in or answered is not yet
+served to a Rust provider across, and is refused. Before `stop` the program withdraws every
 provider and ends every connection its exports accepted, which fails each call waiting on one at once; it then
 releases the plan's plugins, whose deactivation ends what each still serves, and only then waits until each provider
 is idle, since a call served in flight ends only when its provider does. It then ends every import, waits until each

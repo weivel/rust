@@ -1,6 +1,7 @@
 //! Calls between programs past what the kit's `host/wire` vectors state, sat as vectors of the crate's own, each laid
 //! out under `crossing/` and driven by the same driver as the kit's.
 
+use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
 use std::path::{Path, PathBuf};
 
 use crate::vectors::{driver, witnessed_vector};
@@ -9,13 +10,24 @@ fn crossing_directory() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/conformance/crossing")
 }
 
-/// Writes the vector `name` of `crossing/` under a directory of its own, its declaration named by absolute path, and
-/// sits it.
+/// Writes the vector `name` of `crossing/` under a directory of its own, each declaration and the standard's
+/// `described` library named by absolute path, and sits it.
 fn sat(name: &str) {
-    let declaration = crossing_directory().join("library-publishes-two-relays.json");
+    let path = |path: PathBuf| path.to_string_lossy().replace('\\', "/");
+    let described = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("build/native")
+        .join(format!("{DLL_PREFIX}weivel_standard_described{DLL_SUFFIX}"));
     let text = std::fs::read_to_string(crossing_directory().join(format!("{name}.json")))
         .expect("the vector is read")
-        .replace("DECLARATION", &declaration.to_string_lossy().replace('\\', "/"));
+        .replace(
+            "DECLARATION",
+            &path(crossing_directory().join("library-publishes-two-relays.json")),
+        )
+        .replace(
+            "MIRRORS",
+            &path(crossing_directory().join("library-publishes-the-mirror.json")),
+        )
+        .replace("DESCRIBED", &path(described));
     let directory =
         std::env::temp_dir().join(format!("weivel-rust-crossing-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory);
@@ -33,4 +45,9 @@ fn sat(name: &str) {
 #[test]
 fn two_capabilities_of_one_export_are_each_served() {
     sat("two-capabilities-of-one-export-are-each-served");
+}
+
+#[test]
+fn every_kind_crosses_to_a_rust_provider() {
+    sat("every-kind-crosses-to-a-rust-provider");
 }

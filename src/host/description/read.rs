@@ -133,7 +133,65 @@ impl<'a> Reader<'a> {
             parent: None,
         });
         walk.visits.push(visit(0));
-        while let Some(visit) = walk.visits.pop() {
+        walk.visit_all()?;
+        Ok(walk.assemble())
+    }
+
+    /// Reads the input a served call's parameter holds at `place`, as a struct holding that parameter alone would hold
+    /// it as a member, `count` the parameter counting it; none for a NULL pointer, handle or definition.
+    ///
+    /// # Safety
+    /// `place` holds the parameter's value as its caller wrote it, and what it reaches lives for the call.
+    pub(crate) unsafe fn input(
+        &mut self,
+        parameter: &Parameter,
+        place: usize,
+        count: usize,
+    ) -> Result<Option<Value>, String> {
+        let member = Member {
+            name: parameter.name.clone(),
+            offset: 0,
+            size: 0,
+            kind: parameter.kind,
+            element: parameter.element,
+            type_name: parameter.type_name.clone(),
+            count: parameter.count.clone(),
+            release: parameter.release.clone(),
+        };
+        if count > 0 && is_counted_pointer(member.kind) {
+            // SAFETY: a counted parameter is a pointer.
+            if unsafe { get::<usize>(place) } == 0 {
+                return Err(format!(
+                    "the input {} is NULL beside a count of {count}",
+                    parameter.name
+                ));
+            }
+        }
+        let mut walk = Walk {
+            layouts: self.layouts,
+            answering: &mut *self.answering,
+            parts: Stack::new(),
+            visits: Stack::new(),
+        };
+        walk.parts.push(Part {
+            value: PLACEHOLDER,
+            parent: None,
+        });
+        let mut members = Members::named_from(std::sync::Arc::from(vec![parameter.name.clone()]), 1);
+        // SAFETY: as the caller promised.
+        unsafe { walk.member(place, &member, 0, count, 0, 0, &mut members)? };
+        walk.parts[0].value = Value::Struct(members);
+        walk.visit_all()?;
+        let Value::Struct(mut members) = walk.assemble() else {
+            unreachable!("the input is read into the struct made for it")
+        };
+        Ok(members.remove(&parameter.name))
+    }
+}
+
+impl Walk<'_, '_> {
+    fn visit_all(&mut self) -> Result<(), String> {
+        while let Some(visit) = self.visits.pop() {
             // SAFETY: every visit is of memory the provider filled, reached through the answer's own layouts.
             unsafe {
                 match visit {
@@ -142,14 +200,16 @@ impl<'a> Reader<'a> {
                         laid_out,
                         depth,
                         at,
-                    } => walk.read_struct(address, laid_out, depth, at)?,
-                    Visit::Node { address, depth, at } => walk.read_node(address, depth, at)?,
+                    } => self.read_struct(address, laid_out, depth, at)?,
+                    Visit::Node { address, depth, at } => self.read_node(address, depth, at)?,
                 }
             }
         }
-        Ok(walk.assemble())
+        Ok(())
     }
+}
 
+impl Reader<'_> {
     /// The `detail` and `fix` texts of the refusal struct `laid_out` at `address`.
     pub(crate) fn refusal_texts(
         laid_out: &LaidOut,

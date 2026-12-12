@@ -511,5 +511,6 @@ weivel_rust::export_entry!(methods_entry, MethodsProviding::default());
 weivel_rust::export_entry!(host_vector_entry, HostVectorPlugin::default());
 
 mod host_vector;
+mod mirror;
 mod payload_json;
 mod relay;

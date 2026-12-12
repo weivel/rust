@@ -18,6 +18,7 @@ use weivel_rust::standard::{
     Config, Events, HeardEvent, Json, Log, LogLevel, Setting, StandardJson, Subscription,
 };
 
+use crate::mirror::{MIRRORING_ID, WALKING_ID, mirror_methods, mirror_step, walker_methods};
 use crate::payload_json::payload_json;
 use crate::relay::{RELAY_ID, Relay, relay_step};
 
@@ -164,6 +165,9 @@ impl Run {
                 self.provide_relay(capability, format!("{} as {capability}", self.plugin_name()))?;
             }
         }
+        if self.words.get("mirrors").and_then(Json::as_text) == Some("provides") {
+            self.provide_mirrors()?;
+        }
         tree_items(tree_member(&self.words_in_order, "activate"))
             .iter()
             .try_for_each(|step| self.step(step))
@@ -188,6 +192,16 @@ impl Run {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .push(relay);
+        Ok(())
+    }
+
+    /// Provides the `described` library's mirror and walker.
+    fn provide_mirrors(&self) -> Result<(), String> {
+        for (capability, methods) in [(MIRRORING_ID, mirror_methods()), (WALKING_ID, walker_methods())] {
+            self.context
+                .provide(capability, Arc::new(methods))
+                .map_err(|answer| format!("{capability} was not provided: {answer}"))?;
+        }
         Ok(())
     }
 
@@ -302,6 +316,9 @@ impl Run {
     fn plain_step(&self, step: &Words) -> Result<(), String> {
         if let Some(lines) = relay_step(&self.context, step, &self.kept) {
             return lines.iter().try_for_each(|line| self.info(line));
+        }
+        if let Some(line) = mirror_step(&self.context, step) {
+            return self.info(&line);
         }
         let text = |key: &str| {
             step.get(key)
