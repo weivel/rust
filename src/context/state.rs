@@ -133,7 +133,7 @@ impl ContextState {
 
     pub(crate) fn object_of_implementation(&self, implementation: Handle) -> Option<super::Object> {
         match self.record_of(implementation, HandleKind::CapabilityImplementation) {
-            Some(Record::Implementation { object }) => Some(object),
+            Some(Record::Implementation { object, .. }) => Some(object),
             _ => None,
         }
     }

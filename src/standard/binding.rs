@@ -9,6 +9,7 @@ use std::sync::Arc;
 use super::description::{StandardDescriptions, StandardRefusal};
 use super::events::StandardEvents;
 use super::json::StandardJson;
+use super::wire::StandardWire;
 use crate::core::binary::SharedLibrary;
 use crate::core::{LoadFailure, Manifest, manifest_at};
 use crate::host::{
@@ -167,6 +168,7 @@ pub struct Standard {
     json: StandardJson,
     descriptions: StandardDescriptions,
     events: StandardEvents,
+    wire: StandardWire,
 }
 
 impl fmt::Debug for Standard {
@@ -294,6 +296,7 @@ impl Standard {
             service_ids,
             json: StandardJson::load(path)?,
             events: StandardEvents::load(path, &descriptions)?,
+            wire: StandardWire::load(path)?,
             descriptions,
         })
     }
@@ -311,6 +314,11 @@ impl Standard {
     /// The standard's event bus, from which a host program makes each plugin its `weivel.events`.
     pub fn events(&self) -> &StandardEvents {
         &self.events
+    }
+
+    /// The standard's wire driver, which carries calls between host programs.
+    pub fn wire(&self) -> &StandardWire {
+        &self.wire
     }
 
     /// The standard's description checks, the description check a host takes.

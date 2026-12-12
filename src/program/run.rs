@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use super::crossing::Crossing;
 use super::events::RunEvents;
 use super::options::{FAILED_RUN_EXIT, ProgramLog, RunHostOptions, text_for_c};
 use super::plugins::PluginRun;
@@ -108,6 +109,7 @@ struct Run<'a> {
     log: ProgramLog,
     libraries: Vec<LoadedLibrary>,
     plugins: Option<Arc<PluginRun>>,
+    crossing: Option<Crossing>,
 }
 
 impl Run<'_> {
@@ -116,8 +118,19 @@ impl Run<'_> {
         if let Err(ending) = self.carry_out_the_plan(starting) {
             log_ending(&self.log, "carrying out the plan", ending);
         }
+        if let Some(crossing) = &self.crossing {
+            crossing.stop_serving();
+        }
         if let Some(plugins) = &self.plugins {
-            plugins.release_every();
+            let crossing = self.crossing.as_ref();
+            plugins.release_every(|plugin| {
+                if let Some(crossing) = crossing {
+                    crossing.withdraw_providers(plugin);
+                }
+            });
+        }
+        if let Some(crossing) = &self.crossing {
+            crossing.end();
         }
         match self.provider.stop() {
             Ok(code) => code,
@@ -161,6 +174,16 @@ impl Run<'_> {
             events,
         ));
         self.plugins = Some(plugins.clone());
+        self.crossing = Crossing::open(
+            self.host,
+            self.standard,
+            &self.log,
+            &self.plan,
+            &self.libraries,
+        );
+        if let Some(crossing) = &self.crossing {
+            crossing.await_imports(&self.options.stop);
+        }
         let outcomes: Vec<_> = self
             .plan
             .plugins
@@ -171,6 +194,9 @@ impl Run<'_> {
                 outcome
             })
             .collect();
+        if let Some(crossing) = &self.crossing {
+            crossing.provide_exports(&plugins.activated_plugins());
+        }
         self.provider.started(&outcomes)?;
         starting.reach(Some(plugins.clone()));
         if self.options.stop.is_requested() {
@@ -295,6 +321,7 @@ fn run_on(host: &Host, standard: &Standard, options: &RunHostOptions, starting: 
         log,
         libraries: vec![host_library],
         plugins: None,
+        crossing: None,
     }
     .carry_out(starting)
 }

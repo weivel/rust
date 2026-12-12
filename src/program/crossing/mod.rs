@@ -1,0 +1,549 @@
+//! What carries calls between host programs: the standard's driver (`weivel/wire_driver.h`) runs every thread and its
+//! engine (`weivel/wire_engine.h`) owns every byte, so this is glue around it, as `weivel/c`'s is. It hands in the
+//! contracts the loaded libraries publish, registers the plan's exports and connects its imports, provides each
+//! export's capabilities once their plugins are active, serves a Rust provider's calls HOST_NATIVE, registers a mirror
+//! plugin for each provider another program lists, and deactivates a provider's plugin only once the engine said
+//! nothing of it is held or in flight any more.
+
+mod mirrors;
+mod providers;
+
+use std::collections::BTreeMap;
+use std::ffi::{CStr, CString, c_char, c_void};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::Duration;
+
+use super::options::ProgramLog;
+use super::stop::StopRequest;
+use crate::core::Handle;
+use crate::host::{Host, LoadedLibrary, Methods, NativeContract};
+use crate::standard::wire::{
+    self, Driver, DriverCallbacks, DriverOptions, Engine, EngineFunctions, HostExport, WireFunctions,
+};
+use crate::standard::{HostPlan, Standard};
+
+const LIST_POLL: Duration = Duration::from_millis(50);
+const IDLE_WARNING: Duration = Duration::from_secs(5);
+
+/// One import of the plan, from its connect until the run ends.
+struct Import {
+    endpoint: String,
+    /// The driver's connection; 0 when the connect was refused.
+    connection: u64,
+    listed: bool,
+    ended: bool,
+}
+
+/// One provider the run serves to an export.
+struct Provider {
+    id: u64,
+    plugin: Handle,
+    import_name: String,
+    withdrawn: bool,
+    idle: bool,
+}
+
+/// A Rust provider served HOST_NATIVE: its methods and the contract they answer.
+#[derive(Clone)]
+struct Served {
+    methods: Methods,
+    contract: Arc<NativeContract>,
+}
+
+/// A mirror plugin standing for one provider of another program's list.
+struct Mirror {
+    connection: u64,
+    plugin: Option<Handle>,
+    settled: bool,
+    forgotten: bool,
+    released: bool,
+}
+
+#[derive(Default)]
+struct State {
+    imports: Vec<Import>,
+    providers: Vec<Provider>,
+    served: BTreeMap<u64, Served>,
+    mirrors: BTreeMap<u64, Mirror>,
+    accepted: Vec<u64>,
+    next_token: u64,
+}
+
+/// The driver and its engine, made once, which every thread the driver runs calls through.
+struct Wire {
+    functions: Arc<WireFunctions>,
+    driver: *mut Driver,
+    engine: *mut Engine,
+    api: *const EngineFunctions,
+}
+
+// SAFETY: the driver and its engine take calls from any thread (`wire_driver.h`, `wire_engine.h`), and the pointers
+// live until `Crossing::end` destroys the driver, after which no callback runs.
+unsafe impl Send for Wire {}
+// SAFETY: as above.
+unsafe impl Sync for Wire {}
+
+impl Wire {
+    fn api(&self) -> &EngineFunctions {
+        // SAFETY: the table the standard answered lives as long as its binary, which `functions` keeps open.
+        unsafe { &*self.api }
+    }
+}
+
+/// What the driver's callbacks reach, through the context pointer they are handed.
+struct Shared {
+    host: Host,
+    log: ProgramLog,
+    wire: Mutex<Option<Wire>>,
+    /// Each capability whose contract the engine took, and the address of that contract's description.
+    contracts: Mutex<BTreeMap<String, usize>>,
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
+/// The run's crossing, from the driver's making until the run ends.
+pub(super) struct Crossing {
+    shared: Arc<Shared>,
+    /// The engine's id of each export of the plan, in the plan's order; 0 for one it refused.
+    export_ids: Vec<u64>,
+    plan: HostPlan,
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// The text at `pointer`, empty for NULL.
+fn text_at(pointer: *const c_char) -> String {
+    if pointer.is_null() {
+        return String::new();
+    }
+    // SAFETY: every text the driver hands a callback is NUL-terminated and lives for the call.
+    unsafe { CStr::from_ptr(pointer) }
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn refusal_text(functions: &WireFunctions, refusal: &mut crate::standard::StandardRefusal) -> String {
+    let detail = if refusal.detail.is_null() {
+        "no detail".to_owned()
+    } else {
+        text_at(refusal.detail)
+    };
+    // SAFETY: the refusal is the crate's own, released once.
+    unsafe { (functions.refusal_release)(refusal) };
+    detail
+}
+
+impl Shared {
+    fn shared_of<'a>(context: *mut c_void) -> &'a Shared {
+        // SAFETY: the context is the `Shared` the crossing keeps alive until the driver is destroyed.
+        unsafe { &*context.cast::<Shared>() }
+    }
+
+    /// Runs `call` with the wire, while it is not destroyed.
+    fn with_wire<T>(&self, call: impl FnOnce(&Wire) -> T) -> Option<T> {
+        locked(&self.wire).as_ref().map(call)
+    }
+
+    fn changed(&self, change: impl FnOnce(&mut State)) {
+        change(&mut locked(&self.state));
+        self.changed.notify_all();
+    }
+
+    fn contract(&self, capability: &str) -> Option<usize> {
+        locked(&self.contracts).get(capability).copied()
+    }
+}
+
+unsafe extern "C" fn on_ended(context: *mut c_void, connection: u64, why: u32, detail: *const c_char) {
+    let shared = Shared::shared_of(context);
+    let mut endpoint = None;
+    shared.changed(|state| {
+        if let Some(import) = state.imports.iter_mut().find(|import| import.connection == connection) {
+            import.ended = true;
+            endpoint = Some(import.endpoint.clone());
+        }
+        state.accepted.retain(|accepted| *accepted != connection);
+    });
+    let said = Some(text_at(detail)).filter(|said| !said.is_empty()).unwrap_or_else(|| "no detail".to_owned());
+    match endpoint {
+        Some(endpoint) if why == wire::WHY_HANDSHAKE => {
+            shared.log.error(format!("The import from {endpoint} was refused: {said}"));
+        }
+        Some(endpoint) if why != wire::WHY_HOST => {
+            shared.log.warn(format!("The import from {endpoint} ended: {said}"));
+        }
+        None if why != wire::WHY_HOST => shared.log.warn(format!("A connection to an export ended: {said}")),
+        _ => {}
+    }
+}
+
+unsafe extern "C" fn on_listed(context: *mut c_void, connection: u64, _providers: u32) {
+    Shared::shared_of(context).changed(|state| {
+        if let Some(import) = state.imports.iter_mut().find(|import| import.connection == connection) {
+            import.listed = true;
+        }
+    });
+}
+
+unsafe extern "C" fn on_connected(context: *mut c_void, connection: u64, export_id: u64) {
+    if export_id != 0 {
+        Shared::shared_of(context).changed(|state| state.accepted.push(connection));
+    }
+}
+
+unsafe extern "C" fn on_log(context: *mut c_void, level: u32, text: *const c_char) {
+    let shared = Shared::shared_of(context);
+    if level == wire::LEVEL_INFO {
+        shared.log.info(text_at(text));
+    } else {
+        shared.log.warn(text_at(text));
+    }
+}
+
+fn callbacks_of(shared: &Arc<Shared>) -> DriverCallbacks {
+    DriverCallbacks {
+        size: size_of::<DriverCallbacks>() as u32,
+        context: Arc::as_ptr(shared).cast_mut().cast(),
+        mirror: Some(mirrors::on_mirror),
+        withdrawn: Some(mirrors::on_withdrawn),
+        provider_idle: Some(providers::on_provider_idle),
+        ended: Some(on_ended),
+        log: Some(on_log),
+        listed: Some(on_listed),
+        connected: Some(on_connected),
+        serve: Some(providers::on_serve),
+        release: Some(providers::on_release),
+        let_go: None,
+    }
+}
+
+fn plan_crosses(plan: &HostPlan) -> bool {
+    !plan.exports.is_empty() || !plan.imports.is_empty()
+}
+
+impl Crossing {
+    /// Makes the driver and hands it every contract `libraries` publish, registers and listens at each export of the
+    /// plan, and connects to each import, before the plan's plugins are activated; `None` for a plan that crosses
+    /// nothing. What fails is logged and left out.
+    pub(super) fn open(
+        host: &Host,
+        standard: &Standard,
+        log: &ProgramLog,
+        plan: &HostPlan,
+        libraries: &[LoadedLibrary],
+    ) -> Option<Crossing> {
+        if !plan_crosses(plan) {
+            return None;
+        }
+        let shared = Arc::new(Shared {
+            host: host.clone(),
+            log: log.clone(),
+            wire: Mutex::new(None),
+            contracts: Mutex::new(BTreeMap::new()),
+            state: Mutex::new(State {
+                next_token: 1,
+                ..State::default()
+            }),
+            changed: Condvar::new(),
+        });
+        let mut crossing = Crossing {
+            shared,
+            export_ids: Vec::new(),
+            plan: plan.clone(),
+        };
+        if !crossing.makes_driver(standard) {
+            return Some(crossing);
+        }
+        crossing.hands_in_contracts(libraries);
+        crossing.opens_exports();
+        crossing.opens_imports();
+        Some(crossing)
+    }
+
+    fn makes_driver(&self, standard: &Standard) -> bool {
+        let functions = standard.wire().functions.clone();
+        let callbacks = callbacks_of(&self.shared);
+        let options = DriverOptions {
+            size: size_of::<DriverOptions>() as u32,
+            callbacks: &callbacks,
+            limits: std::ptr::null(),
+            bounds: std::ptr::null(),
+            withdrawal_milliseconds: 0,
+            thread_ceiling: 0,
+        };
+        let mut driver = std::ptr::null_mut();
+        // SAFETY: the options and the callbacks they point at are copied by create.
+        let outcome = unsafe { (functions.create)(&options, &mut driver) };
+        if outcome != wire::ENGINE_DONE || driver.is_null() {
+            self.shared.log.error(format!(
+                "Calls between programs cannot be carried: the wire's driver could not be made: outcome {outcome}"
+            ));
+            return false;
+        }
+        // SAFETY: the driver was just made, and its engine and table live until it is destroyed.
+        let (engine, api) = unsafe { ((functions.engine)(driver), (functions.api)()) };
+        // SAFETY: a table the standard answered lives as long as its binary.
+        let version = (!api.is_null()).then(|| unsafe { (*api).version });
+        if version.is_none_or(|version| version < wire::ENGINE_VERSION) {
+            self.shared.log.error(format!(
+                "Calls between programs cannot be carried: the standard's wire engine is of version {version:?}, \
+                 below the {} this program is built against",
+                wire::ENGINE_VERSION
+            ));
+            // SAFETY: the driver was made here and nothing else holds it.
+            unsafe { (functions.destroy)(driver) };
+            return false;
+        }
+        *locked(&self.shared.wire) = Some(Wire {
+            functions,
+            driver,
+            engine,
+            api,
+        });
+        true
+    }
+
+    /// Hands the engine the contract of each capability the loaded libraries publish one for, the first winning.
+    fn hands_in_contracts(&self, libraries: &[LoadedLibrary]) {
+        for library in libraries {
+            for contract in &library.declaration().contracts {
+                if self.shared.contract(&contract.capability).is_some() {
+                    continue;
+                }
+                let Some(description) = library.contract_description(&contract.capability) else {
+                    self.shared.log.warn(format!(
+                        "{} cannot cross: the library publishing its contract does not export the contract's \
+                         description",
+                        contract.capability
+                    ));
+                    continue;
+                };
+                self.hands_in(&contract.capability, description);
+            }
+        }
+    }
+
+    fn hands_in(&self, capability: &str, description: usize) {
+        let Ok(id) = CString::new(capability) else {
+            return;
+        };
+        let refused = self.shared.with_wire(|wire| {
+            let mut refusal = wire::empty_refusal();
+            // SAFETY: the description is a checked contract of a library loaded for the run, and the engine copies
+            // what it keeps of it.
+            let outcome = unsafe {
+                (wire.api().contract)(wire.engine, id.as_ptr(), description as *const c_void, &mut refusal)
+            };
+            (outcome != wire::ENGINE_DONE).then(|| refusal_text(&wire.functions, &mut refusal))
+        });
+        match refused {
+            Some(None) => {
+                locked(&self.shared.contracts).insert(capability.to_owned(), description);
+            }
+            Some(Some(detail)) => self
+                .shared
+                .log
+                .warn(format!("{capability} cannot cross: the wire refuses its contract: {detail}")),
+            None => {}
+        }
+    }
+
+    fn opens_exports(&mut self) {
+        let exports = self.plan.exports.clone();
+        self.export_ids = exports.iter().map(|planned| self.listens(planned)).collect();
+    }
+
+    fn listens(&self, planned: &crate::standard::PlannedExport) -> u64 {
+        let endpoint_text = planned.endpoint.clone().unwrap_or_else(|| "(no endpoint)".to_owned());
+        let capabilities: Vec<CString> = planned
+            .capabilities
+            .iter()
+            .filter_map(|capability| CString::new(capability.as_str()).ok())
+            .collect();
+        let pointers: Vec<*const c_char> = capabilities.iter().map(|text| text.as_ptr()).collect();
+        let endpoint = planned.endpoint.as_deref().and_then(|text| CString::new(text).ok());
+        let export = HostExport {
+            capabilities: pointers.as_ptr(),
+            capability_count: pointers.len(),
+            endpoint: endpoint.as_ref().map_or(std::ptr::null(), |text| text.as_ptr()),
+            secret: planned.secret.as_ptr(),
+            secret_length: planned.secret.len(),
+        };
+        let listened = self.shared.with_wire(|wire| {
+            let mut id = 0;
+            // SAFETY: the export is read for the call.
+            let registered = endpoint.is_some()
+                && unsafe { (wire.api().export_capabilities)(wire.engine, &export, &mut id) } == wire::ENGINE_DONE;
+            if !registered {
+                return Err(format!("The export at {endpoint_text} could not be registered"));
+            }
+            let mut refusal = wire::empty_refusal();
+            // SAFETY: the endpoint and the secret are read for the call.
+            let outcome = unsafe {
+                (wire.functions.listen)(
+                    wire.driver,
+                    id,
+                    export.endpoint,
+                    export.secret,
+                    export.secret_length,
+                    &mut refusal,
+                )
+            };
+            if outcome == wire::ENGINE_DONE {
+                Ok(id)
+            } else {
+                Err(format!(
+                    "The export at {endpoint_text} could not listen: {}",
+                    refusal_text(&wire.functions, &mut refusal)
+                ))
+            }
+        });
+        match listened {
+            Some(Ok(id)) => {
+                self.logs_unserved(planned, &endpoint_text);
+                id
+            }
+            Some(Err(failure)) => {
+                self.shared.log.error(failure);
+                0
+            }
+            None => 0,
+        }
+    }
+
+    fn logs_unserved(&self, planned: &crate::standard::PlannedExport, endpoint: &str) {
+        for capability in &planned.capabilities {
+            if self.shared.contract(capability).is_none() {
+                self.shared.log.error(format!(
+                    "The export at {endpoint} cannot serve {capability}: no contract of it crosses"
+                ));
+            }
+        }
+    }
+
+    fn opens_imports(&self) {
+        for planned in &self.plan.imports {
+            let endpoint_text = planned.endpoint.clone().unwrap_or_else(|| "(no endpoint)".to_owned());
+            let endpoint = planned.endpoint.as_deref().and_then(|text| CString::new(text).ok());
+            let mut state = locked(&self.shared.state);
+            let connected = endpoint.as_ref().and_then(|endpoint| {
+                self.shared.with_wire(|wire| {
+                    let mut connection = 0;
+                    let mut refusal = wire::empty_refusal();
+                    // SAFETY: the endpoint and the secret are read for the call.
+                    let outcome = unsafe {
+                        (wire.functions.connect)(
+                            wire.driver,
+                            endpoint.as_ptr(),
+                            planned.secret.as_ptr(),
+                            planned.secret.len(),
+                            &mut connection,
+                            &mut refusal,
+                        )
+                    };
+                    if outcome == wire::ENGINE_DONE {
+                        Ok(connection)
+                    } else {
+                        Err(refusal_text(&wire.functions, &mut refusal))
+                    }
+                })
+            });
+            let connection = match connected {
+                Some(Ok(connection)) => connection,
+                Some(Err(detail)) => {
+                    self.shared
+                        .log
+                        .error(format!("The import from {endpoint_text} could not connect: {detail}"));
+                    0
+                }
+                None => 0,
+            };
+            state.imports.push(Import {
+                endpoint: endpoint_text,
+                connection,
+                listed: false,
+                ended: false,
+            });
+        }
+    }
+
+    /// Waits until each import's list was read whole and every mirror of it settled, or its connection ended, so the
+    /// plan's plugins find the capabilities imported when they are activated. The engine's list deadline ends a
+    /// connection that never lists, so the wait has no time of its own.
+    pub(super) fn await_imports(&self, stop: &StopRequest) {
+        let mut state = locked(&self.shared.state);
+        while !imports_settled(&state) && !stop.is_requested() {
+            state = self
+                .shared
+                .changed
+                .wait_timeout(state, LIST_POLL)
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .0;
+        }
+    }
+
+    /// Ends every connection the run's exports accepted that has not ended.
+    fn ends_accepted(&self) {
+        let accepted = locked(&self.shared.state).accepted.clone();
+        self.shared.with_wire(|wire| {
+            for connection in accepted {
+                // SAFETY: the driver lives until destroy.
+                unsafe { (wire.functions.end)(wire.driver, connection) };
+            }
+        });
+    }
+
+    /// Ends every import once the plan's plugins were released, waits until each ended and every mirror was
+    /// forgotten, releases every mirror plugin still held, and destroys the driver.
+    pub(super) fn end(&self) {
+        let ending: Vec<u64> = locked(&self.shared.state)
+            .imports
+            .iter()
+            .filter(|import| import.connection != 0 && !import.ended)
+            .map(|import| import.connection)
+            .collect();
+        self.shared.with_wire(|wire| {
+            for connection in ending {
+                // SAFETY: the driver lives until destroy.
+                unsafe { (wire.functions.end)(wire.driver, connection) };
+            }
+        });
+        let mut state = locked(&self.shared.state);
+        while locked(&self.shared.wire).is_some() && !is_quiet(&state) {
+            state = self
+                .shared
+                .changed
+                .wait(state)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+        drop(state);
+        mirrors::release_every(&self.shared);
+        if let Some(wire) = locked(&self.shared.wire).take() {
+            // SAFETY: nothing calls the driver past this, and destroy joins every thread that runs a callback.
+            unsafe { (wire.functions.destroy)(wire.driver) };
+        }
+    }
+}
+
+fn mirrors_settled(state: &State, connection: u64) -> bool {
+    state
+        .mirrors
+        .values()
+        .all(|mirror| mirror.connection != connection || mirror.settled)
+}
+
+fn imports_settled(state: &State) -> bool {
+    state.imports.iter().all(|import| {
+        import.connection == 0 || import.ended || (import.listed && mirrors_settled(state, import.connection))
+    })
+}
+
+fn is_quiet(state: &State) -> bool {
+    state
+        .imports
+        .iter()
+        .all(|import| import.connection == 0 || import.ended)
+        && state.mirrors.values().all(|mirror| mirror.forgotten)
+}

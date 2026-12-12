@@ -193,6 +193,21 @@ impl LoadedLibrary {
             .cloned()
     }
 
+    /// The address of the `weivel_standard_description` of the contract it publishes for `capability`, valid while it
+    /// is loaded; `None` for a capability it publishes no contract for, or once it is unloaded.
+    pub(crate) fn contract_description(&self, capability: &str) -> Option<usize> {
+        let contract = self
+            .declaration()
+            .contracts
+            .iter()
+            .find(|contract| contract.capability == capability)?;
+        let binary = self.inner.lifetime.binary()?;
+        binary
+            .described(&contract.description, 0)
+            .ok()
+            .map(|described| described.description_address())
+    }
+
     /// Whether it declares the service `id`, other than one it withholds, and has not been unloaded.
     pub(super) fn declares(&self, id: &str) -> bool {
         locked(&self.inner.registrations).is_some()

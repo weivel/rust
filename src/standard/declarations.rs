@@ -9,6 +9,7 @@ use super::binding::{
     DeclaredContract, DeclaredFunction, DeclaredLibrary, DeclaredService, Validation,
 };
 use super::description::StandardRefusal;
+use super::wire::HostExport;
 use crate::core::declarations::{FieldLayout, StructLayout, pointee_size};
 use crate::host::description_abi as abi;
 
@@ -84,6 +85,10 @@ fn description_layouts() -> Vec<StructLayout> {
         named_layout!(abi::DescribedOperation as "weivel_standard_described_operation" {
             name as "name", offset as "offset", returns as "returns", parameters as "parameters",
             parameter_count as "parameter_count",
+        }),
+        named_layout!(HostExport as "weivel_standard_host_export" {
+            capabilities as "capabilities", capability_count as "capability_count", endpoint as "endpoint",
+            secret as "secret", secret_length as "secret_length",
         }),
         named_layout!(abi::Description as "weivel_standard_description" {
             size as "size", definition as "definition", types as "types", type_count as "type_count",

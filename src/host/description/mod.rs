@@ -19,6 +19,7 @@ mod layouts;
 #[forbid(unsafe_code)]
 mod members;
 mod memory;
+mod native;
 mod operations;
 mod read;
 mod reader;
@@ -35,6 +36,7 @@ pub use handed::{HandedDefinition, HandedOperation, HandedOperations};
 pub use holdings::DescribedHandle;
 pub(crate) use holdings::{CarriedScope, Holdings, Mapping, RemoteMapping, ScopeCall};
 pub(crate) use layouts::Layouts;
+pub(crate) use native::NativeContract;
 pub use value::{
     Answers, CallStatus, DescribedAnswer, DescribedCallError, Inputs, Members, MembersIter,
     NonFiniteNumber, Tree, Value,

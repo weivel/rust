@@ -153,6 +153,18 @@ impl Contexts {
             .remove(capability);
     }
 
+    /// The implementation of the capability `id` that `plugin` itself provided and still provides.
+    pub fn provided_by(&self, plugin: Handle, id: &str) -> Option<Object> {
+        let entry = self.state.handles.find_first(|entry| {
+            entry.owner == Some(plugin)
+                && matches!(&entry.record, Record::Implementation { capability, .. } if capability == id)
+        })?;
+        match entry.record {
+            Record::Implementation { object, .. } => Some(object),
+            _ => None,
+        }
+    }
+
     /// The object `plugin` itself registered under `id` and still has registered: a registration under the id by
     /// another plugin or the host is never answered.
     pub fn registered_by(&self, plugin: Handle, id: &str) -> Option<Object> {

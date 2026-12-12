@@ -99,6 +99,11 @@ impl ProgramLog {
         }
     }
 
+    /// What the run did, as the wire's driver reports it.
+    pub(super) fn info(&self, text: String) {
+        self.write(LogLevel::INFO, text);
+    }
+
     /// A refusal the provider answered, which ends the run as what it is.
     pub(super) fn warn(&self, text: String) {
         self.write(LogLevel::WARNING, text);

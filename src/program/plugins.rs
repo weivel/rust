@@ -332,9 +332,20 @@ impl PluginRun {
 
     /// Releases every plugin registered, the last first, then its scope, then its events, each whatever became of the
     /// one before; then ends the event bus.
-    pub(super) fn release_every(&self) {
+    /// The handle and import name of every plugin of the plan that was activated, in the plan's order.
+    pub(super) fn activated_plugins(&self) -> Vec<(Handle, String)> {
+        self.registered()
+            .iter()
+            .filter(|plugin| plugin.activated)
+            .map(|plugin| (plugin.handle, plugin.import_name.clone()))
+            .collect()
+    }
+
+    /// Releases every plugin of the plan in reverse order, calling `before_release` with each first.
+    pub(super) fn release_every(&self, before_release: impl Fn(Handle)) {
         let mut taken = std::mem::take(&mut *self.registered());
         for plugin in taken.iter_mut().rev() {
+            before_release(plugin.handle);
             if let Err(answer) = self.host.release(plugin.handle).wait() {
                 self.log.error(format!(
                     "{} could not be released: {answer}",
