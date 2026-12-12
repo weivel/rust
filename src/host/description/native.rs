@@ -24,8 +24,9 @@ const REFUSAL_DETAIL: &str = "detail";
 const STATUS_OK: u32 = 0;
 const STATUS_REFUSED: u32 = 3;
 
-/// Texts written into answered memory, kept until the RELEASE record naming the place they were written to, each
-/// place's oldest first, since the engine may hand the same place again once it freed the first.
+/// Texts written into answered memory, kept until the RELEASE record naming the place they were written to, and each
+/// handle answered with a release, under the handle, with no texts; each place's oldest first, since the engine may
+/// hand the same place again once it freed the first.
 #[derive(Default)]
 struct Written {
     by_place: BTreeMap<usize, VecDeque<Vec<CString>>>,
@@ -224,8 +225,8 @@ impl NativeContract {
                         .ok_or_else(|| {
                             format!("the answer {} is of a kind not served", parameter.name)
                         })?;
-                    if parameter.release.is_some() {
-                        self.keep(block, Vec::new());
+                    if kind == KIND_HANDLE && parameter.release.is_some() {
+                        self.keep(number(tree, &parameter.name)? as usize, Vec::new());
                     }
                 }
             }
