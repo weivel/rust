@@ -52,6 +52,14 @@
       ],
       "commit": "0d868992c419a2e5176316c9e40136b2db9da65a",
       "path": "siblings/conformance"
+    },
+    {
+      "id": "git:c6dddbd02bad9654ed58cdb0feb360934d105dec",
+      "at": [
+        "github:321154"
+      ],
+      "commit": "0051b11c99779f8aa9ea912919c8421dea3e7a24",
+      "path": "siblings/libffi"
     }
   ]
 }
