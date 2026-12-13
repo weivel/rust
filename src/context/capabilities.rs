@@ -81,6 +81,7 @@ impl Context {
                 provided,
                 Some(plugin),
                 Record::Implementation {
+                    capability: id.to_owned(),
                     object: implementation,
                 },
             );

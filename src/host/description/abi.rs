@@ -102,6 +102,22 @@ pub(crate) struct DescribedOperation {
     pub(crate) parameter_count: usize,
 }
 
+/// `weivel_standard_described_copy`.
+#[repr(C)]
+pub(crate) struct DescribedCopy {
+    pub(crate) to: *const c_char,
+    pub(crate) from: *const c_char,
+}
+
+/// `weivel_standard_described_cancel`.
+#[repr(C)]
+pub(crate) struct DescribedCancel {
+    pub(crate) operation: *const c_char,
+    pub(crate) cancelled: *const c_char,
+    pub(crate) copies: *const DescribedCopy,
+    pub(crate) copy_count: usize,
+}
+
 /// `weivel_standard_description`.
 #[repr(C)]
 pub(crate) struct Description {
@@ -118,6 +134,10 @@ pub(crate) struct Description {
     pub(crate) definitions: *const *const Description,
     pub(crate) definition_count: usize,
     pub(crate) answered_by: Option<unsafe extern "C" fn() -> *const c_void>,
+    pub(crate) borrowing: *const *const c_char,
+    pub(crate) borrowing_count: usize,
+    pub(crate) cancels: *const DescribedCancel,
+    pub(crate) cancel_count: usize,
 }
 
 /// `weivel_standard_value`, one node of a value tree.

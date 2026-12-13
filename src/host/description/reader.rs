@@ -166,7 +166,7 @@ pub(crate) unsafe fn read(address: usize) -> Result<Description, Unreadable> {
     );
     let definition = field!(described, definition);
     // SAFETY: as the caller promised.
-    let (types, enums, operations, blocking, definitions) = unsafe {
+    let (types, enums, operations, blocking, cancels, definitions) = unsafe {
         (
             items(types, type_count),
             items(enums, enum_count),
@@ -176,6 +176,12 @@ pub(crate) unsafe fn read(address: usize) -> Result<Description, Unreadable> {
                 size,
                 offset_of!(abi::Description, blocking),
                 offset_of!(abi::Description, blocking_count),
+            ),
+            optional_array::<abi::DescribedCancel>(
+                described,
+                size,
+                offset_of!(abi::Description, cancels),
+                offset_of!(abi::Description, cancel_count),
             ),
             optional_array::<*const abi::Description>(
                 described,
@@ -199,6 +205,16 @@ pub(crate) unsafe fn read(address: usize) -> Result<Description, Unreadable> {
             .iter()
             // SAFETY: as for `member_of`.
             .map(|name| unsafe { text(*name) })
+            .collect::<Result<_, _>>()?,
+        cancelled: cancels
+            .iter()
+            // SAFETY: as for `member_of`.
+            .map(|cancel| unsafe { text(cancel.cancelled) })
+            .collect::<Result<_, _>>()?,
+        cancelling: cancels
+            .iter()
+            // SAFETY: as for `member_of`.
+            .map(|cancel| unsafe { text(cancel.operation) })
             .collect::<Result<_, _>>()?,
         definitions: definitions
             .iter()
@@ -229,6 +245,10 @@ mod tests {
             definitions: std::ptr::dangling(),
             definition_count: usize::MAX,
             answered_by: None,
+            borrowing: std::ptr::null(),
+            borrowing_count: 0,
+            cancels: std::ptr::dangling(),
+            cancel_count: usize::MAX,
         }
     }
 
@@ -238,7 +258,9 @@ mod tests {
         // SAFETY: the description lives across the read, and nothing past its `size` is read.
         let read = unsafe { read(&raw const described as usize) }.expect("the description reads");
         assert_eq!(read.definition, "example");
-        assert!(read.blocking.is_empty() && read.definitions.is_empty());
+        assert!(
+            read.blocking.is_empty() && read.cancelled.is_empty() && read.definitions.is_empty()
+        );
     }
 
     #[test]

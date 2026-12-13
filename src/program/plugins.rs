@@ -320,6 +320,17 @@ impl PluginRun {
         }))
     }
 
+    /// Releases the plan's plugin `import_name` alone, the run withdrawing none of its providers first; `false` when the
+    /// plan has none of that name or the host refused the release.
+    pub(super) fn release_alone(&self, import_name: &str) -> bool {
+        let handle = self
+            .registered()
+            .iter()
+            .find(|plugin| plugin.import_name == import_name)
+            .map(|plugin| plugin.handle);
+        handle.is_some_and(|handle| self.host.release(handle).wait().is_ok())
+    }
+
     /// The object the plugin whose manifest's import name is `import_name` itself registered under `id`.
     pub(super) fn service_of(&self, import_name: &str, id: &str) -> Option<Object> {
         let handle = self
@@ -328,6 +339,15 @@ impl PluginRun {
             .find(|plugin| plugin.import_name == import_name)
             .map(|plugin| plugin.handle)?;
         self.host.service_registered_by(handle, id)
+    }
+
+    /// The handle and import name of every plugin of the plan that was activated, in the plan's order.
+    pub(super) fn activated_plugins(&self) -> Vec<(Handle, String)> {
+        self.registered()
+            .iter()
+            .filter(|plugin| plugin.activated)
+            .map(|plugin| (plugin.handle, plugin.import_name.clone()))
+            .collect()
     }
 
     /// Releases every plugin registered, the last first, then its scope, then its events, each whatever became of the

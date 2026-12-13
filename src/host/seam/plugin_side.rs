@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use super::abi::{
     ANSWER_FIRST_SHAPE, Answering, CAPACITY_FIRST_SHAPE, COMPLETION_FIRST_SHAPE,
@@ -13,23 +13,33 @@ use super::abi::{
     EVENT_CAPABILITY_WITHDRAWN, EVENT_DEGRADED, EVENT_DESCRIPTION_END, EVENT_FIRST_SHAPE,
     EVENT_HOLDINGS_RELEASED, EVENT_LIBRARY_UNLOADING, EVENT_MAPPING_END, EVENT_REACH_REFUSED,
     EVENT_REVOKED, EVENT_WANT_SETTLED, EVENT_WATCH_REGISTERED, EVENT_WATCH_UNREGISTERED,
-    HOLD_CARRIER_ENDED, HOLD_CLOSED, HOLD_HELD, SeamAnswer, SeamAnswered, SeamCapacity,
-    SeamCompletion, SeamContext, SeamEntry, SeamEvent, SeamManifest, SeamNumber, SeamText,
-    SeamTexts, SeamWantLimits, carries, copy_table, failure_kind_code, lend_answered, lend_numbers,
-    lend_texts, read_answered, read_manifest, read_numbers, read_refusal, size_of_table,
+    HOLD_CARRIER_ENDED, HOLD_CLOSED, HOLD_HELD, OBJECTS_FIRST_SHAPE, OBJECTS_STANDARD_END,
+    STANDARD_FUNCTIONS, SeamAnswer, SeamAnswered, SeamCapacity, SeamCompletion, SeamContext,
+    SeamEntry, SeamEvent, SeamManifest, SeamNumber, SeamObjects, SeamText, SeamTexts,
+    SeamWantLimits, answered_by, carries, copy_table, failure_kind_code, lend_answered,
+    lend_numbers, lend_texts, read_answered, read_manifest, read_numbers, read_refusal,
+    size_of_table,
 };
-use super::abi::{CONTEXT_CAPABILITY_ENUMS_END, enums_of_texts};
+use super::abi::{
+    CONTEXT_CALLS_END, CONTEXT_CAPABILITY_ENUMS_END, CONTEXT_CLOSURES_END,
+    CONTEXT_OFFER_DEFINITION_END, enums_of_texts,
+};
 use super::locked;
 use super::threads::PluginThreads;
-use super::trees::{answering_of, decode};
+use super::trees::{
+    CrossedDefinition, CrossingCount, SeamDefinitions, StandIns, answering_of, decode, encode,
+    result_of, struct_crossing,
+};
 use crate::context::{
     CapabilityWatcher, CapacityAnswerer, Context, ForeignObject, Object, PluginEvent, Revocation,
     SeamCalls, ServiceWatcher, WantLimits, WantRecord, address_of,
 };
 use crate::core::{Answer, FailureKind, Handle, LogLevel, ReachKind, panic_text};
-use crate::host::description::{BoundDefinition, Holdings, Mapping, RemoteMapping, Tree};
+use crate::host::description::{
+    BoundDefinition, Holdings, Mapping, RemoteMapping, Tree, TreeDefinition,
+};
 use crate::host::entry::{Entry, Finished};
-use crate::host::methods::{MethodResult, methods_of};
+use crate::host::methods::{MethodResult, Methods, methods_of};
 
 enum Watcher {
     Service(Arc<dyn ServiceWatcher>),
@@ -62,6 +72,7 @@ pub(super) struct HostTable {
     table: SeamContext,
     closed: Arc<AtomicBool>,
     kept: Mutex<Kept>,
+    crossings: Weak<Crossings>,
 }
 
 unsafe extern "C" fn take_answered(data: *mut c_void, answered: *const SeamAnswered) {
@@ -78,11 +89,12 @@ unsafe extern "C" fn take_answered(data: *mut c_void, answered: *const SeamAnswe
 }
 
 impl HostTable {
-    pub(super) fn of(table: SeamContext) -> HostTable {
+    fn of(table: SeamContext, crossings: Weak<Crossings>) -> HostTable {
         HostTable {
             table,
             closed: Arc::new(AtomicBool::new(false)),
             kept: Mutex::new(Kept::default()),
+            crossings,
         }
     }
 
@@ -111,6 +123,34 @@ impl HostTable {
         };
         call(&self.table, &answer);
         slot.unwrap_or_else(|| Err(Answer::Defect("the host answered nothing".to_owned())))
+    }
+
+    /// Tells the host the description a C definition this side bound is laid out by, so the host binds it too, as one
+    /// crossing of it this side keeps the definition for until the host lets go of it.
+    fn offer_definition_of(&self, object: &Object) -> Result<(), Answer> {
+        let Some(bound) = object.downcast_ref::<BoundDefinition>() else {
+            return Ok(());
+        };
+        let Some(offer_definition) = self
+            .table
+            .offer_definition
+            .filter(|_| carries(self.table.size, CONTEXT_OFFER_DEFINITION_END))
+        else {
+            return Ok(());
+        };
+        let crossings = self.crossings.upgrade().ok_or(Answer::Destroyed)?;
+        let crossed = crossings
+            .crossing(&TreeDefinition::Bound(bound.clone()))
+            .map_err(Answer::Mistake)?;
+        let (address, description) = (crossed.address(), bound.description_address());
+        // SAFETY: the call takes only addresses and the caller's answer.
+        let offered = self.call(|table, answer| unsafe {
+            offer_definition(table.data, address, description, answer)
+        });
+        if offered.is_err() {
+            drop(crossings.let_go(address, 1));
+        }
+        offered.map(|_| ())
     }
 
     /// Tells the host which methods its object `object` offers by name, before it crosses, where the host's table
@@ -245,6 +285,273 @@ impl HostTable {
         if let Some(holdings) = holdings {
             holdings.release_all();
         }
+    }
+}
+
+/// What this side crossed to the host in value trees, each kept with how many crossings the host has not let go of
+/// yet, as a definition answered with no release lives as long as what answered it, whatever became of the context it
+/// was answered through; and the host's objects table, through which what the host crossed here is called, held and let
+/// go of.
+struct Crossings {
+    myself: Weak<Crossings>,
+    side: OnceLock<usize>,
+    kept: Mutex<HashMap<usize, (Object, u64)>>,
+    objects: OnceLock<SeamObjects>,
+    stand_ins: StandIns,
+    /// What this side's binding of each host's C definition got, by its address, released at its library's unload.
+    holdings: Mutex<HashMap<usize, Arc<Holdings>>>,
+}
+
+impl Crossings {
+    fn new() -> Arc<Crossings> {
+        Arc::new_cyclic(|myself| Crossings {
+            myself: myself.clone(),
+            side: OnceLock::new(),
+            kept: Mutex::default(),
+            objects: OnceLock::new(),
+            stand_ins: StandIns::default(),
+            holdings: Mutex::default(),
+        })
+    }
+
+    /// Calls the method `name` of a definition of this side's the host still holds a crossing of.
+    fn call_method(
+        &self,
+        address: usize,
+        name: &str,
+        arguments: Option<&Tree>,
+    ) -> Option<MethodResult> {
+        let object = locked(&self.kept)
+            .get(&address)
+            .map(|(object, _)| object.clone())?;
+        methods_of(&object)?.call(name, arguments)
+    }
+
+    /// Ends `ended` crossings of the definition at `address`, answering the definition once the host let go of its
+    /// last, for its caller to drop outside the lock.
+    fn let_go(&self, address: usize, ended: u64) -> Option<Object> {
+        let mut kept = locked(&self.kept);
+        match kept.get_mut(&address) {
+            Some((_, crossings)) if *crossings > ended => {
+                *crossings -= ended;
+                None
+            }
+            Some(_) => kept.remove(&address).map(|(object, _)| object),
+            None => None,
+        }
+    }
+
+    /// Releases what this side's binding of the host's definition at `address` got, while its binary is still mapped.
+    fn unloading(&self, address: usize) {
+        let holdings = locked(&self.holdings).remove(&address);
+        if let Some(holdings) = holdings {
+            holdings.release_all();
+        }
+    }
+
+    /// Forgets the holdings kept for `address` only when they are `holdings`, so a stand-in let go of while a newer one
+    /// of the same address was being made never takes the newer one's.
+    fn forget_holdings(&self, address: usize, holdings: &Arc<Holdings>) {
+        let mut kept = locked(&self.holdings);
+        if kept
+            .get(&address)
+            .is_some_and(|standing| Arc::ptr_eq(standing, holdings))
+        {
+            kept.remove(&address);
+        }
+    }
+
+    /// Tells the host this side let go of `crossings` crossings of its definition `host`, and forgets the holdings
+    /// `holdings` its binding got.
+    fn let_go_of_host(
+        crossings: &Weak<Crossings>,
+        host: &HostObject,
+        holdings: &Arc<Holdings>,
+        ended: u64,
+    ) {
+        if let Some(crossings) = crossings.upgrade() {
+            crossings.forget_holdings(host.address, holdings);
+        }
+        // SAFETY: the call takes nothing but ids, and the host's objects table is static.
+        unsafe { (host.objects.let_go)(host.side as *const c_void, host.address, ended) };
+    }
+
+    fn host_object(&self, address: usize) -> Result<HostObject, String> {
+        let objects = *self.objects.get().ok_or_else(|| {
+            "the host handed no objects table, so none of its definitions crosses to this plugin".to_owned()
+        })?;
+        Ok(HostObject {
+            objects,
+            side: self.side.get().copied().unwrap_or(0),
+            address,
+        })
+    }
+}
+
+impl SeamDefinitions for Crossings {
+    fn crossing(&self, definition: &TreeDefinition) -> Result<CrossedDefinition, String> {
+        let (object, crossed): (Object, CrossedDefinition) = match definition {
+            TreeDefinition::Methods(methods) => {
+                let object: Object = methods.clone();
+                let crossed = CrossedDefinition::Methods {
+                    address: address_of(&object),
+                    names: methods.names(),
+                };
+                (object, crossed)
+            }
+            TreeDefinition::Bound(bound) => (Arc::new(bound.clone()), cross_struct(definition)?),
+            TreeDefinition::Handed(handed) => (Arc::new(handed.clone()), cross_struct(definition)?),
+        };
+        locked(&self.kept)
+            .entry(crossed.address())
+            .and_modify(|(_, crossings)| *crossings += 1)
+            .or_insert((object, 1));
+        Ok(crossed)
+    }
+
+    fn arrived(&self, crossed: CrossedDefinition) -> Result<TreeDefinition, String> {
+        let address = crossed.address();
+        let host = self.host_object(address)?;
+        let myself = self.myself.clone();
+        let released = host.clone();
+        let holdings = Holdings::of_a_library();
+        let its_holdings = holdings.clone();
+        let release =
+            move |ended| Crossings::let_go_of_host(&myself, &released, &its_holdings, ended);
+        self.stand_ins
+            .arrived(address, release, |count| match crossed {
+                CrossedDefinition::Struct {
+                    address,
+                    description,
+                } => self.bind_host_struct(host, address, description, holdings, count),
+                CrossedDefinition::Methods { names, .. } => Ok(TreeDefinition::Methods(Arc::new(
+                    methods_of_host(host, count, self.myself.clone(), names),
+                ))),
+            })
+    }
+
+    fn uncross(&self, address: usize) {
+        drop(self.let_go(address, 1));
+    }
+}
+
+impl Crossings {
+    /// Binds the host's C definition at `address`, its binary held mapped through the host's objects table for each
+    /// call and release, and what it gets kept among holdings the host's unload of that binary releases.
+    fn bind_host_struct(
+        &self,
+        host: HostObject,
+        address: usize,
+        description: usize,
+        holdings: Arc<Holdings>,
+        count: Arc<CrossingCount>,
+    ) -> Result<TreeDefinition, String> {
+        let mapping = Arc::new(HostObjectMapping {
+            host,
+            carrier_ended: AtomicBool::new(false),
+        });
+        // SAFETY: the host, in this process, crossed a definition it keeps until this side let go of it, bound from a
+        // description the standard's check passed, and holds its binary mapped across this call.
+        let bound = unsafe {
+            BoundDefinition::bind_remote(
+                address,
+                description,
+                Mapping::Remote(mapping),
+                holdings.clone(),
+            )
+        }
+        .map_err(|refused| format!("a definition crossed the seam unbound: {refused:?}"))?;
+        locked(&self.holdings).insert(address, holdings);
+        Ok(TreeDefinition::Bound(bound.keeping(count)))
+    }
+}
+
+fn cross_struct(definition: &TreeDefinition) -> Result<CrossedDefinition, String> {
+    struct_crossing(definition).ok_or_else(|| "a definition crossed as no struct".to_owned())
+}
+
+/// One definition of the host's this side holds a crossing of, reached through the host's objects table.
+#[derive(Clone)]
+struct HostObject {
+    objects: SeamObjects,
+    side: usize,
+    address: usize,
+}
+
+/// Methods named by the host, each calling back across the seam to the host's methods it crossed, holding `count`
+/// while any of them lives.
+fn methods_of_host(
+    host: HostObject,
+    count: Arc<CrossingCount>,
+    crossings: Weak<Crossings>,
+    names: Vec<String>,
+) -> Methods {
+    names.into_iter().fold(Methods::new(), |methods, name| {
+        let host = host.clone();
+        let count = count.clone();
+        let crossings = crossings.clone();
+        let called = name.clone();
+        methods.with(name, move |arguments| {
+            let _held = &count;
+            call_host(&host, &crossings, &called, arguments)
+        })
+    })
+}
+
+fn call_host(
+    host: &HostObject,
+    crossings: &Weak<Crossings>,
+    name: &str,
+    arguments: Option<&Tree>,
+) -> MethodResult {
+    let crossings = crossings
+        .upgrade()
+        .ok_or_else(|| format!("the plugin's side is gone, so {name} cannot be called"))?;
+    let bytes = arguments
+        .map(|tree| encode(tree, &*crossings))
+        .transpose()?
+        .unwrap_or_default();
+    // SAFETY: the name, the bytes and the answer live for the call; the host's side catches every panic.
+    let answered = answered_by(|answer| unsafe {
+        (host.objects.call)(
+            host.side as *const c_void,
+            host.address,
+            SeamText::of(name),
+            bytes.as_ptr(),
+            bytes.len(),
+            u32::from(arguments.is_some()),
+            answer,
+        )
+    });
+    result_of(answered, name, &*crossings)
+}
+
+/// The binary a definition of the host's lies in, held mapped through the host's objects table for each call or
+/// release this side's binding of it makes.
+struct HostObjectMapping {
+    host: HostObject,
+    carrier_ended: AtomicBool,
+}
+
+impl RemoteMapping for HostObjectMapping {
+    fn hold(&self) -> bool {
+        let host = &self.host;
+        // SAFETY: the call takes nothing but ids; the host answers closed for a definition it no longer keeps.
+        let answered = unsafe { (host.objects.hold)(host.side as *const c_void, host.address) };
+        if answered == HOLD_CARRIER_ENDED {
+            self.carrier_ended.store(true, Ordering::Release);
+        }
+        answered == HOLD_HELD
+    }
+
+    fn carrier_ended(&self) -> bool {
+        self.carrier_ended.load(Ordering::Acquire)
+    }
+
+    fn unhold(&self) {
+        let host = &self.host;
+        // SAFETY: as above.
+        unsafe { (host.objects.unhold)(host.side as *const c_void, host.address) };
     }
 }
 
@@ -480,11 +787,14 @@ impl SeamCalls for HostTable {
         let address = address_of(&implementation);
         let kept_by = self.keep(None, None, implementation.clone());
         // SAFETY: as above.
-        let provided = self.offer_methods_of(&implementation).and_then(|()| {
-            self.call(|table, answer| unsafe {
-                (table.provide)(table.data, SeamText::of(id), address, answer)
-            })
-        });
+        let provided = self
+            .offer_methods_of(&implementation)
+            .and_then(|()| self.offer_definition_of(&implementation))
+            .and_then(|()| {
+                self.call(|table, answer| unsafe {
+                    (table.provide)(table.data, SeamText::of(id), address, answer)
+                })
+            });
         if provided.is_err() {
             self.let_go(kept_by, None);
         }
@@ -589,6 +899,7 @@ struct PluginSide {
     entry: Arc<dyn Entry>,
     contexts: Mutex<HashMap<u64, (Arc<HostTable>, Context)>>,
     threads: Arc<PluginThreads>,
+    crossings: Arc<Crossings>,
 }
 
 impl PluginSide {
@@ -617,6 +928,8 @@ impl PluginSide {
         }
         // SAFETY: the table reaches its first shape, and every field past it is an optional function.
         let table = unsafe { copy_table(table) };
+        installs_closures(&table);
+        installs_calls(&table);
         let mut contexts = locked(&self.contexts);
         if let Some((_, context)) = contexts.get(&table.data) {
             return Ok(context.clone());
@@ -624,10 +937,89 @@ impl PluginSide {
         // SAFETY: as the caller promised.
         let manifest = unsafe { read_manifest(&*manifest) }
             .ok_or_else(|| "the host's manifest is below its first shape".to_owned())?;
-        let host = Arc::new(HostTable::of(table));
+        let host = Arc::new(HostTable::of(table, Arc::downgrade(&self.crossings)));
         let context = Context::across_the_seam(host.clone(), Handle(table.plugin), manifest);
         contexts.insert(table.data, (host, context.clone()));
         Ok(context)
+    }
+}
+
+/// Makes the host's standard closures the ones this copy of the crate makes its definitions with, when the host hands
+/// them.
+fn installs_closures(table: &SeamContext) {
+    if !carries(table.size, CONTEXT_CLOSURES_END) {
+        return;
+    }
+    if let (Some(make), Some(release)) = (table.closures_make, table.closures_release) {
+        // SAFETY: the host hands the standard's two closure functions of the binary it keeps open while any plugin is
+        // loaded.
+        let functions = unsafe {
+            crate::host::description::closures::ClosureFunctions::new(
+                make as *mut c_void,
+                release as *mut c_void,
+                Arc::new(()),
+            )
+        };
+        crate::host::description::closures::install(functions);
+    }
+}
+
+/// Makes the host's standard calls the ones this copy of the crate calls the definitions it binds through, when the host
+/// hands them.
+fn installs_calls(table: &SeamContext) {
+    if !carries(table.size, CONTEXT_CALLS_END) {
+        return;
+    }
+    if let (Some(make), Some(invoke), Some(release)) =
+        (table.calls_make, table.calls_invoke, table.calls_release)
+    {
+        let raw = [make, invoke, release].map(|function| function as *mut c_void);
+        // SAFETY: the host hands the standard's three call functions of the binary it keeps open while any plugin is
+        // loaded.
+        let functions =
+            unsafe { crate::host::description::calls::CallFunctions::new(raw, Arc::new(())) };
+        crate::host::description::calls::install(functions);
+    }
+}
+
+/// Makes the host's standard closures and calls the ones this copy of the crate makes and calls the definitions crossed
+/// to it with, those the host's objects table answers.
+fn installs_standard_of_objects(objects: &SeamObjects) {
+    if !carries(objects.size, OBJECTS_STANDARD_END) {
+        return;
+    }
+    let Some(standard) = objects.standard else {
+        return;
+    };
+    let mut raw = [std::ptr::null_mut(); STANDARD_FUNCTIONS];
+    // SAFETY: one place per function, written for the length of the call.
+    unsafe { standard(raw.as_mut_ptr()) };
+    let [
+        closures_make,
+        closures_release,
+        calls_make,
+        calls_invoke,
+        calls_release,
+    ] = raw;
+    if !closures_make.is_null() && !closures_release.is_null() {
+        // SAFETY: the host answers the standard's two closure functions of the binary it keeps open while any plugin
+        // is loaded.
+        let functions = unsafe {
+            crate::host::description::closures::ClosureFunctions::new(
+                closures_make,
+                closures_release,
+                Arc::new(()),
+            )
+        };
+        crate::host::description::closures::install(functions);
+    }
+    let calls = [calls_make, calls_invoke, calls_release];
+    if calls.iter().all(|function| !function.is_null()) {
+        // SAFETY: the host answers the standard's three call functions of the binary it keeps open while any plugin
+        // is loaded.
+        let functions =
+            unsafe { crate::host::description::calls::CallFunctions::new(calls, Arc::new(())) };
+        crate::host::description::calls::install(functions);
     }
 }
 
@@ -651,13 +1043,19 @@ pub fn seam_entry<E: Entry + 'static>(make: impl FnOnce() -> Arc<E>) -> *const S
             free: plugin_free,
             action_names: Some(plugin_action_names),
             call: Some(plugin_call),
+            let_go: Some(plugin_let_go),
+            objects: Some(plugin_objects),
+            unloading: Some(plugin_unloading),
         },
         entry,
         contexts: Mutex::new(HashMap::new()),
         threads: Arc::default(),
+        crossings: Crossings::new(),
     }));
     // SAFETY: the side was just made and is the plugin's own until its `free`.
     unsafe {
+        let crossings = &(*side).crossings;
+        let _ = crossings.side.set(side as usize);
         (*side).table.data = side as *const c_void;
         &(*side).table
     }
@@ -950,24 +1348,60 @@ unsafe extern "C" fn plugin_call(
     answer_the_host(answer, || {
         // SAFETY: the name and the bytes are lent for the call.
         let name = unsafe { name.read() };
+        let side = side_of(data);
+        let host = side.context_of(context).map(|(host, _)| host);
+        let definitions: &dyn SeamDefinitions = &*side.crossings;
         let arguments = match has_arguments {
             0 => None,
             // SAFETY: as above.
             _ => Some(
-                decode(unsafe { super::abi::lent(bytes, byte_count) }).map_err(Answer::Mistake)?,
+                decode(unsafe { super::abi::lent(bytes, byte_count) }, definitions)
+                    .map_err(Answer::Mistake)?,
             ),
         };
-        let side = side_of(data);
         let result = side.threads.within(|| {
             if address == 0 {
                 side.entry.actions().call(&name, arguments.as_ref())
             } else {
-                side.context_of(context)
-                    .and_then(|(host, _)| host.call_method(address, &name, arguments.as_ref()))
+                side.crossings
+                    .call_method(address, &name, arguments.as_ref())
+                    .or_else(|| {
+                        host.as_ref()
+                            .and_then(|host| host.call_method(address, &name, arguments.as_ref()))
+                    })
             }
         });
-        answering_of(result)
+        answering_of(result, definitions)
     });
+}
+
+unsafe extern "C" fn plugin_let_go(data: *const c_void, address: usize, crossings: u64) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let ended = side_of(data).crossings.let_go(address, crossings);
+        drop(ended);
+    }));
+}
+
+unsafe extern "C" fn plugin_unloading(data: *const c_void, address: usize) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        side_of(data).crossings.unloading(address);
+    }));
+}
+
+unsafe extern "C" fn plugin_objects(data: *const c_void, objects: *const SeamObjects) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if objects.is_null() {
+            return;
+        }
+        // SAFETY: a non-NULL table begins with its `size`, read before anything past it.
+        if !carries(unsafe { (*objects).size }, OBJECTS_FIRST_SHAPE) {
+            return;
+        }
+        // SAFETY: the table reaches its first shape, every field of which it carries.
+        let objects = unsafe { copy_table(objects) };
+        installs_standard_of_objects(&objects);
+        let _ = side_of(data).crossings.objects.set(objects);
+    }));
 }
 
 unsafe extern "C" fn plugin_forget_context(data: *const c_void, context: u64) {
@@ -991,4 +1425,25 @@ unsafe extern "C" fn plugin_free(data: *const c_void) {
         side.threads.join_all();
         drop(side);
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_old_stand_ins_release_forgets_only_its_own_holdings_and_never_a_newer_ones() {
+        let crossings = Crossings::new();
+        let older = Holdings::of_a_library();
+        let newer = Holdings::of_a_library();
+        locked(&crossings.holdings).insert(16, newer.clone());
+        crossings.forget_holdings(16, &older);
+        assert!(
+            locked(&crossings.holdings)
+                .get(&16)
+                .is_some_and(|kept| Arc::ptr_eq(kept, &newer))
+        );
+        crossings.forget_holdings(16, &newer);
+        assert!(locked(&crossings.holdings).is_empty());
+    }
 }

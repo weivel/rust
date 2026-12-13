@@ -573,6 +573,26 @@ pub struct PlannedPlugin {
     pub entry: String,
 }
 
+/// Capabilities the run serves to other programs, `weivel_standard_host_export`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedExport {
+    /// The capability ids.
+    pub capabilities: Vec<String>,
+    /// Where the program listens: a socket path, or a local pipe name on Windows.
+    pub endpoint: Option<String>,
+    /// The secret a connecting program proves it holds.
+    pub secret: Vec<u8>,
+}
+
+/// Another program's export the run imports from, `weivel_standard_host_import`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedImport {
+    /// Where the exporting program listens.
+    pub endpoint: Option<String>,
+    /// The secret that program checks.
+    pub secret: Vec<u8>,
+}
+
 /// A run as `start` answered it, `weivel_standard_host_plan`: a NULL text, and a member past the size the provider
 /// answered, is `None`, and so is a value of kind NONE.
 #[derive(Debug, Clone, PartialEq)]
@@ -596,6 +616,10 @@ pub struct HostPlan {
     /// How many events each subscription to `weivel.events` holds, 0 meaning the standard's default, as a plan from a
     /// provider compiled before it reads.
     pub event_queue_capacity: u32,
+    /// What the run serves to other programs, each export at an endpoint of its own.
+    pub exports: Vec<PlannedExport>,
+    /// The other programs' exports the run imports from.
+    pub imports: Vec<PlannedImport>,
 }
 
 /// What became of one plugin, as `started` is told it, `weivel_standard_host_outcome`.
@@ -650,6 +674,38 @@ fn planned_plugin(value: &Value) -> Option<PlannedPlugin> {
     })
 }
 
+fn bytes_member(members: &Members, name: &str) -> Vec<u8> {
+    match member(members, name) {
+        Some(Value::Bytes(bytes)) => bytes.clone(),
+        _ => Vec::new(),
+    }
+}
+
+fn planned_export(value: &Value) -> Option<PlannedExport> {
+    let Value::Struct(members) = value else {
+        return None;
+    };
+    let capabilities = match member(members, "capabilities") {
+        Some(Value::Texts(texts)) => texts.iter().flatten().cloned().collect(),
+        _ => Vec::new(),
+    };
+    Some(PlannedExport {
+        capabilities,
+        endpoint: text_member(members, "endpoint"),
+        secret: bytes_member(members, "secret"),
+    })
+}
+
+fn planned_import(value: &Value) -> Option<PlannedImport> {
+    let Value::Struct(members) = value else {
+        return None;
+    };
+    Some(PlannedImport {
+        endpoint: text_member(members, "endpoint"),
+        secret: bytes_member(members, "secret"),
+    })
+}
+
 fn array_member<T>(members: &Members, name: &str, each: fn(&Value) -> Option<T>) -> Vec<T> {
     match member(members, name) {
         Some(Value::Array(items)) => items.iter().filter_map(each).collect(),
@@ -673,6 +729,8 @@ fn plan_of(members: &Members) -> HostPlan {
         event_queue_capacity: number_member(members, "event_queue_capacity")
             .and_then(|capacity| u32::try_from(capacity).ok())
             .unwrap_or(0),
+        exports: array_member(members, "exports", planned_export),
+        imports: array_member(members, "imports", planned_import),
     }
 }
 

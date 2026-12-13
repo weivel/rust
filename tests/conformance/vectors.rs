@@ -8,7 +8,7 @@ use weivel_rust::core::{FailureKind, LogLevel};
 
 use crate::support;
 
-fn driver() -> &'static LayerDriver {
+pub fn driver() -> &'static LayerDriver {
     static DRIVER: OnceLock<LayerDriver> = OnceLock::new();
     DRIVER.get_or_init(|| {
         LayerDriver::new(support::core_binary(), support::standard_json())
@@ -51,14 +51,19 @@ fn runs_alone(id: &str) -> bool {
 }
 
 fn witnessed(id: &str) -> LayerWitness {
+    witnessed_vector(&vector(id))
+}
+
+/// Sits `vector` and holds the witness to its whole `then`, with no error logged.
+pub fn witnessed_vector(vector: &LayerVector) -> LayerWitness {
+    let id = vector.id.as_str();
     let _alone = runs_alone(id).then(|| {
         ONE_LIBRARY_RUN_AT_A_TIME
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     });
-    let vector = vector(id);
     let witness = driver()
-        .witness(&vector)
+        .witness(vector)
         .unwrap_or_else(|failure| panic!("{id} could not be driven: {failure}"));
     assert_eq!(witness.observed, vector.then, "{id}");
     let errors: Vec<_> = witness
@@ -200,6 +205,13 @@ layer_vectors! {
     a_scope_service_with_a_null_definition_refuses_its_plugin => "host/a-scope-service-with-a-null-definition-refuses-its-plugin",
     a_scope_service_without_a_description_refuses_its_plugin => "host/a-scope-service-without-a-description-refuses-its-plugin",
     two_plugins_given_one_id_each_hear_their_own_name => "host/two-plugins-given-one-id-each-hear-their-own-name",
+    a_cancel_reaches_a_blocking_call_in_flight => "host/wire/a-cancel-reaches-a-blocking-call-in-flight",
+    a_dropped_connection_cancels_the_wait_it_serves => "host/wire/a-dropped-connection-cancels-the-wait-it-serves",
+    a_dropped_connection_releases_its_handles => "host/wire/a-dropped-connection-releases-its-handles",
+    a_mirror_provider_answers => "host/wire/a-mirror-provider-answers",
+    a_stream_is_read_to_its_end => "host/wire/a-stream-is-read-to-its-end",
+    a_wrong_secret_imports_nothing => "host/wire/a-wrong-secret-imports-nothing",
+    the_provider_closing_fails_a_pending_call_and_withdraws_the_mirror => "host/wire/the-provider-closing-fails-a-pending-call-and-withdraws-the-mirror",
     a_capability_no_loaded_library_publishes_is_provided_unchecked => "host/contract/a-capability-no-loaded-library-publishes-is-provided-unchecked",
     an_implementation_lacking_next_is_refused_at_provide => "host/contract/an-implementation-lacking-next-is-refused-at-provide",
     an_implementation_missing_an_operation_is_refused_at_provide => "host/contract/an-implementation-missing-an-operation-is-refused-at-provide",

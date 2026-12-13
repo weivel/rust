@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use super::crossing::Crossing;
 use super::events::RunEvents;
 use super::options::{FAILED_RUN_EXIT, ProgramLog, RunHostOptions, text_for_c};
 use super::plugins::PluginRun;
@@ -108,6 +109,7 @@ struct Run<'a> {
     log: ProgramLog,
     libraries: Vec<LoadedLibrary>,
     plugins: Option<Arc<PluginRun>>,
+    crossing: Option<Crossing>,
 }
 
 impl Run<'_> {
@@ -116,8 +118,15 @@ impl Run<'_> {
         if let Err(ending) = self.carry_out_the_plan(starting) {
             log_ending(&self.log, "carrying out the plan", ending);
         }
+        if let Some(crossing) = &self.crossing {
+            crossing.stop_serving();
+        }
         if let Some(plugins) = &self.plugins {
             plugins.release_every();
+        }
+        if let Some(crossing) = &self.crossing {
+            crossing.await_providers_idle();
+            crossing.end();
         }
         match self.provider.stop() {
             Ok(code) => code,
@@ -161,6 +170,16 @@ impl Run<'_> {
             events,
         ));
         self.plugins = Some(plugins.clone());
+        self.crossing = Crossing::open(
+            self.host,
+            self.standard,
+            &self.log,
+            &self.plan,
+            &self.libraries,
+        );
+        if let Some(crossing) = &self.crossing {
+            crossing.await_imports(&self.options.stop);
+        }
         let outcomes: Vec<_> = self
             .plan
             .plugins
@@ -171,6 +190,9 @@ impl Run<'_> {
                 outcome
             })
             .collect();
+        if let Some(crossing) = &self.crossing {
+            crossing.provide_exports(&plugins.activated_plugins());
+        }
         self.provider.started(&outcomes)?;
         starting.reach(Some(plugins.clone()));
         if self.options.stop.is_requested() {
@@ -295,6 +317,7 @@ fn run_on(host: &Host, standard: &Standard, options: &RunHostOptions, starting: 
         log,
         libraries: vec![host_library],
         plugins: None,
+        crossing: None,
     }
     .carry_out(starting)
 }
@@ -360,6 +383,16 @@ impl RunningHost {
     /// answered, and nothing is once the run has ended.
     pub fn service(&self, plugin: &str, id: &str) -> Option<Object> {
         self.starting.plugins()?.service_of(plugin, id)
+    }
+
+    /// Releases the plan's plugin whose manifest's `importName` is `plugin` while the run serves, as a release the run
+    /// did not make would, so a provider of it across is withdrawn only on the core's word that its implementation
+    /// left; `false` when the run holds no such plugin or its release was refused. For tests.
+    #[doc(hidden)]
+    pub fn testing_release_plugin_alone(&self, plugin: &str) -> bool {
+        self.starting
+            .plugins()
+            .is_some_and(|plugins| plugins.release_alone(plugin))
     }
 
     /// Requests the run's stop and answers [`RunningHost::ended`].

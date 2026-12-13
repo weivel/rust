@@ -195,6 +195,7 @@ pub(crate) enum Record {
         answerer: Option<Arc<dyn CapacityAnswerer>>,
     },
     Implementation {
+        capability: String,
         object: Object,
     },
     ServiceWatch(Arc<dyn ServiceWatcher>),

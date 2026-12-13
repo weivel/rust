@@ -7,10 +7,11 @@ use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use super::abi::{KIND_CONTEXT, KIND_DEFINITION, RETURNS_NOTHING, RETURNS_STATUS};
+use super::calls::DescriptionCalls;
 use super::described::Description;
 use super::enums::enums_of;
 use super::handed::{HandedDefinition, HandedOperations};
-use super::holdings::{CarriedScope, Holdings, KeptAnswer, Mapping};
+use super::holdings::{CarriedScope, Holdings, KeptAnswer, Mapping, MappingHold};
 use super::invoke::ReleaseCall;
 use super::layouts::{LayoutRefusal, Layouts};
 use super::memory::{definition_size, definition_word};
@@ -19,12 +20,14 @@ use super::reader;
 use super::value::{DescribedAnswer, DescribedCallError, Inputs};
 use crate::context::DescribedEnums;
 use crate::core::{Answer, DescribedDefinition};
+use crate::host::Methods;
 
 /// One description, bound: its layouts, one plan per operation, its enums and the bindings of the definitions it
 /// nests, built once and shared by every definition it binds.
 pub(crate) struct Binding {
     description: Description,
     layouts: Layouts,
+    calls: DescriptionCalls,
     operations: Vec<OperationPlan>,
     releases: Vec<(String, usize)>,
     nested: BTreeMap<String, Arc<Binding>>,
@@ -33,8 +36,13 @@ pub(crate) struct Binding {
 }
 
 impl Binding {
-    /// Binds `description`, refusing one this platform's layout disagrees with or this binding cannot call.
-    pub(crate) fn new(description: Description) -> Result<Arc<Binding>, LayoutRefusal> {
+    /// Binds `description`, which lies in the binary `mapping` holds and whose calls `holdings` releases at that
+    /// binary's unload, refusing one this platform's layout disagrees with or this binding cannot call.
+    pub(crate) fn new(
+        description: Description,
+        mapping: &Mapping,
+        holdings: &Arc<Holdings>,
+    ) -> Result<Arc<Binding>, LayoutRefusal> {
         let refuse = |detail: String| {
             format!(
                 "the description of {} cannot be bound: {detail}",
@@ -43,7 +51,7 @@ impl Binding {
         };
         if size_of::<usize>() != size_of::<u64>() {
             return Err(refuse(
-                "this binding passes every integer and pointer in a 64-bit word, and this platform's \
+                "this binding writes every integer and pointer as a 64-bit word, and this platform's \
                  pointers are not 64 bits"
                     .to_owned(),
             ));
@@ -53,13 +61,21 @@ impl Binding {
         let nested = description
             .definitions
             .iter()
-            .map(|nested| Ok((nested.definition.clone(), Binding::new(nested.clone())?)))
+            .map(|nested| {
+                Ok((
+                    nested.definition.clone(),
+                    Binding::new(nested.clone(), mapping, holdings)?,
+                ))
+            })
             .collect::<Result<BTreeMap<_, _>, LayoutRefusal>>()?;
         let operations = description
             .operations
             .iter()
-            .filter(|operation| operation.returns == RETURNS_STATUS)
-            .map(|operation| OperationPlan::new(operation, &layouts).map_err(&refuse))
+            .enumerate()
+            .filter(|(_, operation)| operation.returns == RETURNS_STATUS)
+            .map(|(index, operation)| {
+                OperationPlan::new(operation, index, &layouts).map_err(&refuse)
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let releases = description
             .operations
@@ -73,6 +89,7 @@ impl Binding {
             .map(|plan| plan.name.clone())
             .collect();
         Ok(Arc::new(Binding {
+            calls: DescriptionCalls::new(description.address, mapping.clone(), holdings.clone()),
             description,
             layouts,
             operations,
@@ -91,8 +108,13 @@ impl Binding {
         &self.layouts
     }
 
-    /// Binds the definition's struct at `address` in `environment`: its context, every operation's function and every
-    /// release read once from it, within the `size` it answered.
+    /// The binding of the definition `type_name` its description nests.
+    pub(super) fn nested(&self, type_name: &str) -> Option<&Arc<Binding>> {
+        self.nested.get(type_name)
+    }
+
+    /// Binds the definition's struct at `address` in `environment`: every operation's function, and every release with
+    /// its context, read once from it, within the `size` it answered.
     pub(super) fn bind(
         self: &Arc<Binding>,
         address: usize,
@@ -136,11 +158,11 @@ impl Binding {
             inner: Arc::new(BoundInner {
                 binding: self.clone(),
                 address,
-                context,
                 functions,
                 releases,
                 environment,
                 keeper: OnceLock::new(),
+                lies_in: None,
             }),
         })
     }
@@ -158,12 +180,13 @@ pub(crate) struct Environment {
 struct BoundInner {
     binding: Arc<Binding>,
     address: usize,
-    context: usize,
     functions: Vec<usize>,
     releases: BTreeMap<String, ReleaseCall>,
     environment: Environment,
     /// The answer that carried it, kept alive while it lives.
     keeper: OnceLock<Arc<KeptAnswer>>,
+    /// What its struct lies in, kept alive while it lives: none for one a library or another side holds.
+    lies_in: Option<Arc<dyn std::any::Any + Send + Sync>>,
 }
 
 /// A C library's definition bound from its description at the load: one operation per function pointer of the
@@ -221,7 +244,7 @@ impl BoundDefinition {
             holdings: Holdings::of_a_library(),
             scope: None,
         };
-        read.and_then(Binding::new)
+        read.and_then(|read| Binding::new(read, &environment.mapping, &environment.holdings))
             .and_then(|binding| binding.bind(definition as usize, environment))
             .map_err(Answer::Mistake)
     }
@@ -246,7 +269,7 @@ impl BoundDefinition {
             holdings,
             scope: None,
         };
-        read.and_then(Binding::new)
+        read.and_then(|read| Binding::new(read, &environment.mapping, &environment.holdings))
             .and_then(|binding| binding.bind(definition, environment))
             .map_err(Answer::Mistake)
     }
@@ -278,6 +301,12 @@ impl BoundDefinition {
         &self.inner.binding.blocking
     }
 
+    /// Whether its description's calls were prepared and its binary's unload has released them since.
+    #[cfg(test)]
+    pub(crate) fn calls_released(&self) -> bool {
+        self.inner.binding.calls.released()
+    }
+
     /// The address of the description it was bound from, while that description's library is open.
     pub(crate) fn description_address(&self) -> usize {
         self.inner.binding.description.address
@@ -294,6 +323,11 @@ impl BoundDefinition {
             Mapping::Library(binary) => binary.upgrade(),
             _ => None,
         }
+    }
+
+    /// Holds the binary it lies in mapped, as each of its own calls does, or answers none once that binary has closed.
+    pub(crate) fn hold_binary(&self) -> Option<MappingHold> {
+        self.inner.environment.mapping.hold()
     }
 
     /// The enums its description lists, with `weivel_status` beside them.
@@ -344,8 +378,9 @@ impl BoundDefinition {
         };
         let target = CallTarget {
             layouts: &binding.layouts,
+            calls: &binding.calls,
+            definition: self.inner.address,
             function: self.inner.functions[index],
-            context: self.inner.context,
             releases: &self.inner.releases,
             mapping: &environment.mapping,
             holdings: &environment.holdings,
@@ -387,6 +422,26 @@ impl BoundDefinition {
         HandedDefinition::build(nested, operations).map_err(mistake)
     }
 
+    /// Lays out in C the definition `type_name` this one's description nests, each of its operations, releases among
+    /// them, answered by the method of its name in `methods` as a [`Methods`] provider is served across: handed a
+    /// record of its inputs by name, answering a record of its answers by name, nothing or null for NONE, and a failure
+    /// for REFUSED, its text the refusal's detail. Answers the caller's mistake for a definition it nests no description
+    /// of, and one the standard's closures cannot make.
+    pub fn serve_nested(
+        &self,
+        type_name: &str,
+        methods: Methods,
+    ) -> Result<HandedDefinition, DescribedCallError> {
+        let mistake = |detail: String| DescribedCallError::mistake(type_name, detail);
+        let nested = self.inner.binding.nested.get(type_name).ok_or_else(|| {
+            mistake(format!(
+                "the description of {} nests no description of {type_name}",
+                self.name()
+            ))
+        })?;
+        super::served::served(nested, methods).map_err(mistake)
+    }
+
     /// The plan of `operation`, for the suite translating a vector's values by the kinds it takes.
     pub(crate) fn plan(&self, operation: &str) -> Option<&OperationPlan> {
         self.inner
@@ -407,9 +462,34 @@ impl BoundDefinition {
         }
     }
 
+    /// The same definition, keeping alive `lies_in`, what its struct lies in, for as long as it lives; only a definition
+    /// just bound, of which no clone was made, is handed here.
+    pub(crate) fn keeping(self, lies_in: Arc<dyn std::any::Any + Send + Sync>) -> BoundDefinition {
+        let mut inner = self.inner;
+        if let Some(inner) = Arc::get_mut(&mut inner) {
+            inner.lies_in = Some(lies_in);
+        }
+        BoundDefinition { inner }
+    }
+
+    /// A reference to it that does not keep it alive.
+    pub(crate) fn downgrade(&self) -> WeakBoundDefinition {
+        WeakBoundDefinition(Arc::downgrade(&self.inner))
+    }
+
     /// Ties a carried definition to the answer that carried it, which then lives at least as long.
     pub(crate) fn kept_by(&self, kept: Arc<KeptAnswer>) {
         let _ = self.inner.keeper.set(kept);
+    }
+}
+
+/// A bound definition referred to without being kept alive.
+#[derive(Clone)]
+pub(crate) struct WeakBoundDefinition(std::sync::Weak<BoundInner>);
+
+impl WeakBoundDefinition {
+    pub(crate) fn upgrade(&self) -> Option<BoundDefinition> {
+        self.0.upgrade().map(|inner| BoundDefinition { inner })
     }
 }
 
@@ -452,7 +532,8 @@ pub(crate) fn bind_described(
         holdings,
         scope: None,
     };
-    Binding::new(read)?.bind(described.definition_address(), environment)
+    Binding::new(read, &environment.mapping, &environment.holdings)?
+        .bind(described.definition_address(), environment)
 }
 
 /// Binds the definition a description describes as a carried one, among `holdings`: it lives until the scope answered
@@ -473,7 +554,8 @@ pub(crate) fn bind_described_carried(
         holdings: scope.holdings.clone(),
         scope: Some(scope.clone()),
     };
-    let bound = Binding::new(read)?.bind(described.definition_address(), environment)?;
+    let bound = Binding::new(read, &environment.mapping, &environment.holdings)?
+        .bind(described.definition_address(), environment)?;
     Ok((bound, scope))
 }
 

@@ -72,6 +72,8 @@ pub(crate) struct Arena {
     /// Words used of the current chunk.
     used: usize,
     pub(super) handles: Vec<HandleUse>,
+    /// The definitions a served call's answers lie in, kept as long as the answers are.
+    pub(super) definitions: Vec<Value>,
 }
 
 /// The words of the first chunk an arena cuts from: room for the inputs and answers of most calls.
@@ -98,6 +100,7 @@ impl Arena {
     /// Empties the arena, releasing every handle use it holds, and keeps it as a spare of this thread.
     pub(crate) fn give_back(mut self) {
         self.handles.clear();
+        self.definitions.clear();
         self.current = 0;
         self.used = 0;
         let mut kept = 0;

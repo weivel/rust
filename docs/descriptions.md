@@ -18,11 +18,16 @@ the binary closes and how a holder lets go is the same for a bound definition as
   laid out by this platform's C rules from its members in order, a definition's operations among its members by
   offset: every member's offset and size, and every struct's size, must be what the description states, or the load is
   refused as the caller's mistake naming the member. So is a kind above the last the binding knows, an element a
-  pointer or an array cannot hold, an operation of more than 7 parameters, one that takes no context first, a
+  pointer or an array cannot hold, an operation that takes no context first, a
   description listing a `weivel_status` that is not `core.h`'s, a name in the description that is not UTF-8, and a
   definition whose struct ends before its first shape.
 - **Plans are built at the load.** Each operation's steps, its answer and refusal blocks, its function, the
-  definition's context and every release are made once; a call looks up only its operation by name. The described
+  definition's context and every release are made once; a call looks up only its operation by name. The call itself
+  is the standard's (`weivel/calls.h`): the description's calls are prepared through libffi at its first call, and
+  each operation is invoked with one pointer per parameter, so no count of parameters or floating-point arguments
+  limits what Rust calls beyond libffi's own. They are held among the holdings the unload of the binary the description
+  lies in releases while it is still mapped, since freeing them reads the description; a call through a definition
+  kept past that unload answers that the binary was unloaded. The described
   definition is registered awaiting releases as its `BoundDefinition`, whose `address` is the very address its
   definition's symbol answered, which is also the address it crosses the plugin seam as.
 
@@ -88,14 +93,31 @@ answer carrying a definition; an answer naming no release, as a text the provide
 - **A definition handed in is made in Rust.** A DEFINITION input is a `HandedDefinition`, which
   `BoundDefinition::hand_in(operation, input, operations)` lays out by the description nested for the input's type: its
   `size`, its context the handed definition itself, and each operation of `HandedOperations` a closure over the
-  operation's inputs by name, reached through an `extern "C"` trampoline, one per operation and number of inputs, since
-  Rust makes no function at run time. An operation it leaves out is NULL. A handed operation reads inputs only, each a
-  scalar but a double, a text or a pointer to a struct read as an answer's struct is; one taking anything else, more
-  than six inputs, or a definition of more than eight operations is the caller's mistake at `hand_in`. It answers OK,
+  operation's inputs by name, reached through a closure the standard makes from the description
+  (`weivel/closures.h`), since Rust makes no function at run time, so no count of operations, inputs or doubles limits
+  it beyond libffi's own. An operation it leaves out is NULL. A handed operation reads inputs only, each as a served
+  call's input is read; one taking an answer or a refusal, or a definition the standard's closures cannot make (where
+  the system forbids executable memory), is the caller's mistake at `hand_in`. It answers OK,
   the status its closure gives instead, or REFUSED for one that panicked. The operation borrows the struct for the call
   and its provider copies what it keeps, so the caller keeps the handed definition, or a clone, until whatever the
   provider answered for it is released; a call already running holds the context alive past a release it makes itself.
   Handed where its input takes another struct, or anywhere but as an input, it is the caller's mistake.
+- **Methods may stand for a definition.** `BoundDefinition::serve_nested(type_name, methods)` lays out the definition
+  its description nests as `type_name` in C by the standard's closures, each operation, releases among them, handing
+  the call, laid out as the wire engine hands a HOST_NATIVE provider one, to the method of its name: a record of its
+  inputs by name in, a record of its answers by name, nothing or null for NONE, or a failure for REFUSED out, exactly
+  as a `Methods` provider across is served. One the standard's closures cannot make is the caller's mistake.
+  `HandedDefinition::bound` binds a handed definition as a C caller sees it.
+- **A value tree holds definitions.** `Tree::Definition` is a `TreeDefinition`: `Bound`, a definition a method was
+  handed, bound by the description its contract nests so it is called as any other; `Handed`, one made in Rust; or
+  `Methods`, laid out by the description of whatever takes it. A `Methods` takes and answers the node in process as
+  across: a served call binds a definition handed in, and writes one answered as its own C struct, kept with the
+  answer it lies in. Two nodes are equal only when they are the same definition, and none has a JSON form or a place
+  in `value.h`'s tree.
+- **An answer with no release is kept once per distinct value.** When a `Methods` provider is served across, an
+  answer whose operation names no release, as a text the provider keeps, is written once and kept for as long as the
+  export is served, every equal answer handed the same copy. A provider answering a new value with no release on every
+  call so grows memory for as long as it is served: give such an answer a release.
 - **A counted pointer answered NULL beside a count is a fault.** An ARRAY, TEXTS or BYTES member of an answer that is
   NULL while the member counting it is above zero refuses the answer, released as any answer whose read failed; NULL
   beside a count of zero is empty.

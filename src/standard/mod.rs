@@ -18,13 +18,16 @@ mod events;
 mod json;
 #[forbid(unsafe_code)]
 mod services;
+pub(crate) mod wire;
 
 pub use binding::{LoadedManifest, Standard, StandardRefused, StandardServiceIds};
 pub use description::StandardDescriptions;
+pub(crate) use description::StandardRefusal;
 pub use events::{EventBus, EventBusRefused, PluginEvents, StandardEvents};
 pub use json::{Json, JsonRefusal, StandardJson};
 pub use services::{
     ActionEnding, Config, Events, HeardEvent, HostOutcome, HostPlan, HostProvider, Log, LogLevel,
-    NextTick, Paths, PlannedLibrary, PlannedPlugin, Scope, ScopeService, Scopes, Secrets, Setting,
-    Subscription, host_modes, plugin_states,
+    NextTick, Paths, PlannedExport, PlannedImport, PlannedLibrary, PlannedPlugin, Scope,
+    ScopeService, Scopes, Secrets, Setting, Subscription, host_modes, plugin_states,
 };
+pub use wire::StandardWire;

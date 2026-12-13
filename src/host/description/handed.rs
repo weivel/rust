@@ -1,22 +1,22 @@
 //! A definition a caller hands an operation as an input, made in Rust: its struct laid out by the description nested
-//! for it, its context the definition itself, and each of its operations a closure reached through an `extern "C"`
-//! trampoline, so a C provider calls back into Rust with no source of the caller's.
+//! for it by the standard's closures, its context the definition itself, and each of its operations a Rust closure,
+//! so a C provider calls back into Rust with no source of the caller's.
 
+use std::any::Any;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-use super::abi::{
-    KIND_CONTEXT, KIND_I64, KIND_POINTER, KIND_SIZE, KIND_STRUCT, KIND_TEXT, KIND_U32, KIND_U64,
-    RETURNS_STATUS, ROLE_INPUT,
-};
-use super::definition::Binding;
+use super::abi::{RETURNS_STATUS, ROLE_INPUT};
+use super::closures::MadeDefinition;
+use super::definition::{Binding, BoundDefinition, Environment};
 use super::described::{Operation, Parameter};
-use super::memory::{Block, put, text_at};
+use super::holdings::{Holdings, Mapping};
+use super::memory::put;
 use super::read::{Answering, Reader};
-use super::value::{Members, Value};
+use super::value::{DescribedCallError, Members, Value};
 use crate::core::{STATUS_OK, STATUS_REFUSED};
 
 /// One operation of a handed definition: it is handed the operation's inputs by parameter name, the context left out,
@@ -47,19 +47,13 @@ impl HandedOperations {
     }
 }
 
-/// The most operations a handed definition may offer, each reached through a trampoline of its own.
-const MOST_HANDED_OPERATIONS: usize = 8;
-
-/// The most inputs after the context a handed operation may take, each passed in one 64-bit word.
-const MOST_HANDED_INPUTS: usize = 6;
-
-/// One operation as its trampoline calls it: the inputs it reads, in order, and the closure.
+/// One operation as its closure calls it: the parameters after the context, and the closure.
 struct Planned {
     parameters: Vec<Parameter>,
     operation: HandedOperation,
 }
 
-/// What a handed definition's context points at.
+/// What a handed definition's context points at, each operation's plan at its index in the description.
 struct HandedState {
     binding: Arc<Binding>,
     operations: Vec<Option<Planned>>,
@@ -71,8 +65,11 @@ struct HandedState {
 /// shares it.
 #[derive(Clone)]
 pub struct HandedDefinition {
-    state: Arc<HandedState>,
-    block: Arc<Block>,
+    binding: Arc<Binding>,
+    /// The standard's closures it is made of, each handing its call to what the context points at.
+    made: Arc<MadeDefinition>,
+    /// What its context points into, held only so it outlives every call through the struct.
+    _context: Arc<dyn Any + Send + Sync>,
 }
 
 impl fmt::Debug for HandedDefinition {
@@ -83,45 +80,30 @@ impl fmt::Debug for HandedDefinition {
 
 impl PartialEq for HandedDefinition {
     fn eq(&self, other: &HandedDefinition) -> bool {
-        Arc::ptr_eq(&self.state, &other.state)
+        Arc::ptr_eq(&self.made, &other.made)
     }
 }
 
 impl HandedDefinition {
-    /// Lays out the struct `binding`'s description describes, with each of `operations` behind a trampoline, refusing an
-    /// operation the description does not list or one this binding cannot answer.
+    /// Makes the struct `binding`'s description describes, each of `operations` answered by its closure and every
+    /// other operation NULL, refusing an operation the description does not list as answering a status, or one taking
+    /// what a handed operation does not read.
     pub(super) fn build(
         binding: &Arc<Binding>,
         operations: HandedOperations,
     ) -> Result<HandedDefinition, String> {
         let description = binding.description();
         let definition = &description.definition;
-        let laid_out = binding
-            .layouts()
-            .laid_out(Some(definition))
-            .ok_or_else(|| {
-                format!("the description of {definition} describes no struct {definition}")
-            })?;
-        let answering: Vec<&Operation> = description
-            .operations
-            .iter()
-            .filter(|operation| operation.returns == RETURNS_STATUS)
-            .collect();
-        if let Some(unknown) = operations
-            .operations
-            .keys()
-            .find(|name| !answering.iter().any(|operation| &operation.name == *name))
-        {
+        if let Some(unknown) = operations.operations.keys().find(|name| {
+            !description
+                .operations
+                .iter()
+                .any(|operation| &operation.name == *name && operation.returns == RETURNS_STATUS)
+        }) {
             return Err(format!("{definition} has no operation {unknown}"));
         }
-        if answering.len() > MOST_HANDED_OPERATIONS {
-            return Err(format!(
-                "{definition} has {} operations, beyond the {MOST_HANDED_OPERATIONS} a handed definition offers",
-                answering.len()
-            ));
-        }
-        let mut planned = Vec::new();
-        for operation in &answering {
+        let mut planned = Vec::with_capacity(description.operations.len());
+        for operation in &description.operations {
             planned.push(match operations.operations.get(&operation.name) {
                 Some(closure) => Some(plan(definition, operation, closure.clone())?),
                 None => None,
@@ -131,53 +113,59 @@ impl HandedDefinition {
             binding: binding.clone(),
             operations: planned,
         });
-        let block = Block::zeroed(laid_out.described.size);
-        let address = block.address();
-        // SAFETY: the block holds the whole struct, and every offset the layout checked lies inside it.
-        unsafe {
-            if let Some(size) = laid_out.leading_size {
-                put(address, size);
-            }
-            if let Some(context) = laid_out
-                .described
-                .members
-                .iter()
-                .find(|member| member.kind == KIND_CONTEXT)
-            {
-                put(address + context.offset, Arc::as_ptr(&state) as usize);
-            }
-            for (index, operation) in answering.iter().enumerate() {
-                if let Some(planned) = &state.operations[index] {
-                    put(
-                        address + operation.offset,
-                        trampoline(index, planned.parameters.len()),
-                    );
-                }
+        // SAFETY: the description is the binding's checked one, which the handed definition keeps alive with the state.
+        let made = unsafe {
+            MadeDefinition::make(description.address, answer, Arc::as_ptr(&state).cast())
+        }?;
+        for (operation, plan) in description.operations.iter().zip(&state.operations) {
+            if plan.is_none() {
+                // SAFETY: the made struct is laid out by the description, so the operation's member lies inside it.
+                unsafe { put(made.address() + operation.offset, 0) };
             }
         }
-        Ok(HandedDefinition {
-            state,
-            block: Arc::new(block),
-        })
+        Ok(HandedDefinition::made(binding.clone(), state, made))
+    }
+
+    /// The definition `made` from `binding`'s description, whose context points into `context`.
+    pub(super) fn made(
+        binding: Arc<Binding>,
+        context: Arc<dyn Any + Send + Sync>,
+        made: MadeDefinition,
+    ) -> HandedDefinition {
+        HandedDefinition {
+            binding,
+            made: Arc::new(made),
+            _context: context,
+        }
     }
 
     /// The struct it is, as its description names it.
     pub fn name(&self) -> &str {
-        &self.state.binding.description().definition
+        &self.binding.description().definition
+    }
+
+    /// Binds it as a C caller sees it, so Rust calls it through its struct as a provider handed it would; the bound
+    /// definition keeps it alive.
+    pub fn bound(&self) -> Result<BoundDefinition, DescribedCallError> {
+        let environment = Environment {
+            mapping: Mapping::Unowned,
+            holdings: Holdings::of_a_library(),
+            scope: None,
+        };
+        self.binding
+            .bind(self.address(), environment)
+            .map(|bound| bound.keeping(Arc::new(self.clone())))
+            .map_err(|detail| DescribedCallError::mistake(self.name(), detail))
     }
 
     /// The address of its struct, which an operation taking it is handed.
-    pub(super) fn address(&self) -> usize {
-        self.block.address()
+    pub(crate) fn address(&self) -> usize {
+        self.made.address()
     }
-}
 
-/// Whether a handed operation reads an input of `parameter`'s kind from the one word it is passed in.
-fn reads_from_a_word(parameter: &Parameter) -> bool {
-    match parameter.kind {
-        KIND_U32 | KIND_U64 | KIND_I64 | KIND_SIZE | KIND_TEXT => true,
-        KIND_POINTER => parameter.element == KIND_STRUCT,
-        _ => false,
+    /// The address of the description its struct is laid out by.
+    pub(crate) fn description_address(&self) -> usize {
+        self.binding.description().address
     }
 }
 
@@ -187,21 +175,12 @@ fn plan(
     closure: HandedOperation,
 ) -> Result<Planned, String> {
     let parameters: Vec<Parameter> = operation.parameters.iter().skip(1).cloned().collect();
-    if parameters.len() > MOST_HANDED_INPUTS {
-        return Err(format!(
-            "{definition}'s {} takes {} parameters after its context, beyond the {MOST_HANDED_INPUTS} a handed \
-             operation takes",
-            operation.name,
-            parameters.len()
-        ));
-    }
     if let Some(unread) = parameters
         .iter()
-        .find(|parameter| parameter.role != ROLE_INPUT || !reads_from_a_word(parameter))
+        .find(|parameter| parameter.role != ROLE_INPUT)
     {
         return Err(format!(
-            "{definition}'s {} takes {}, which a handed operation does not read: it reads inputs only, each a \
-             scalar but a double, a text or a pointer to a struct",
+            "{definition}'s {} takes {}, which a handed operation does not read: it reads inputs only",
             operation.name, unread.name
         ));
     }
@@ -230,115 +209,83 @@ impl Answering for NothingCarried {
     }
 }
 
-/// The input `parameter` passed in `word`, as its kind reads.
-///
-/// # Safety
-/// `word` is what the provider passed for `parameter`, valid for the call.
-unsafe fn input_of(
-    binding: &Binding,
-    parameter: &Parameter,
-    word: u64,
-) -> Result<Option<Value>, String> {
-    Ok(match parameter.kind {
-        KIND_U32 => Some(Value::U32(word as u32)),
-        KIND_U64 => Some(Value::U64(word)),
-        KIND_I64 => Some(Value::I64(word as i64)),
-        KIND_SIZE => Some(Value::Size(word as usize)),
-        // SAFETY: as the caller promised.
-        KIND_TEXT => Some(Value::Text(unsafe { text_at(word as usize) }?)),
-        _ if word == 0 => None,
-        _ => {
-            let mut answering = NothingCarried;
-            let mut reader = Reader {
-                layouts: binding.layouts(),
-                answering: &mut answering,
-            };
-            reader.answer(parameter, word as usize)?
-        }
-    })
+/// The parameters counting another, which the inputs handed to an operation leave out.
+fn is_count(parameters: &[Parameter], parameter: &Parameter) -> bool {
+    parameters
+        .iter()
+        .any(|other| other.count.as_deref() == Some(&*parameter.name))
 }
 
-/// Answers one call of the handed operation at `index` with the `words` its provider passed after the context.
+/// The inputs `planned` takes, read by name from the places `arguments` point at.
 ///
 /// # Safety
-/// `context` is the context a [`HandedDefinition`] put in its struct, which its caller keeps alive across the call, and
-/// `words` are the inputs that operation takes.
-unsafe fn answer(context: *const c_void, index: usize, words: &[u64]) -> i32 {
-    let state = context.cast::<HandedState>();
+/// `arguments` are one pointer per parameter after the context, each at its value, valid for the call.
+unsafe fn inputs_of(
+    binding: &Binding,
+    planned: &Planned,
+    arguments: *mut *mut c_void,
+) -> Result<Members, String> {
+    let parameters = &planned.parameters;
+    // SAFETY: as the caller promised.
+    let places: Vec<usize> = (0..parameters.len())
+        .map(|at| unsafe { *arguments.add(at) } as usize)
+        .collect();
+    let mut answering = NothingCarried;
+    let mut reader = Reader {
+        layouts: binding.layouts(),
+        answering: &mut answering,
+    };
+    let mut inputs = Members::with_capacity(parameters.len());
+    for (parameter, place) in parameters.iter().zip(&places) {
+        if is_count(parameters, parameter) {
+            continue;
+        }
+        let count = parameter.count.as_deref().map_or(0, |counted| {
+            parameters
+                .iter()
+                .zip(&places)
+                .find(|(counting, _)| *counting.name == *counted)
+                // SAFETY: a count is a SIZE input, which its place holds.
+                .map_or(0, |(_, place)| unsafe {
+                    (*place as *const usize).read_unaligned()
+                })
+        });
+        // SAFETY: as the caller promised.
+        if let Some(value) = unsafe { reader.input(parameter, *place, count) }? {
+            inputs.insert(parameter.name.clone(), value);
+        }
+    }
+    Ok(inputs)
+}
+
+/// Answers one call of the handed operation at `operation` with the inputs `arguments` point at.
+///
+/// # Safety
+/// `context` is the state a [`HandedDefinition`] was made with, which its holder keeps alive across the call, and
+/// `arguments` are the call's, as the standard's closures hand them.
+unsafe extern "C" fn answer(
+    context: *mut c_void,
+    operation: usize,
+    arguments: *mut *mut c_void,
+) -> i32 {
+    let state = context.cast_const().cast::<HandedState>();
     // SAFETY: the context lives across the call, as the caller promised; the count taken here keeps it alive past a
     // release the operation itself makes.
     let state = unsafe {
         Arc::increment_strong_count(state);
         Arc::from_raw(state)
     };
-    let Some(Some(planned)) = state.operations.get(index) else {
+    let Some(Some(planned)) = state.operations.get(operation) else {
         return STATUS_REFUSED;
     };
-    let mut inputs = Members::with_capacity(words.len());
-    for (parameter, word) in planned.parameters.iter().zip(words) {
-        // SAFETY: each word is the input of its parameter, as the caller promised.
-        match unsafe { input_of(&state.binding, parameter, *word) } {
-            Ok(Some(value)) => {
-                inputs.insert(parameter.name.clone(), value);
-            }
-            Ok(None) => {}
-            Err(_) => return STATUS_REFUSED,
-        }
-    }
-    let operation = planned.operation.clone();
-    match catch_unwind(AssertUnwindSafe(|| operation(&inputs))) {
+    // SAFETY: as the caller promised.
+    let Ok(inputs) = (unsafe { inputs_of(&state.binding, planned, arguments) }) else {
+        return STATUS_REFUSED;
+    };
+    let closure = planned.operation.clone();
+    match catch_unwind(AssertUnwindSafe(|| closure(&inputs))) {
         Ok(Ok(())) => STATUS_OK,
         Ok(Err(status)) => status,
         Err(_) => STATUS_REFUSED,
-    }
-}
-
-macro_rules! trampolines {
-    ($($name:ident ($($word:ident),*);)*) => {
-        $(
-            unsafe extern "C" fn $name<const INDEX: usize>(context: *const c_void $(, $word: u64)*) -> i32 {
-                // SAFETY: a provider calls this through the struct a handed definition laid out, with the context it
-                // put there and the inputs its operation takes.
-                unsafe { answer(context, INDEX, &[$($word),*]) }
-            }
-        )*
-    };
-}
-
-trampolines! {
-    takes_none();
-    takes_one(first);
-    takes_two(first, second);
-    takes_three(first, second, third);
-    takes_four(first, second, third, fourth);
-    takes_five(first, second, third, fourth, fifth);
-    takes_six(first, second, third, fourth, fifth, sixth);
-}
-
-macro_rules! by_index {
-    ($function:ident, $index:expr) => {
-        match $index {
-            0 => $function::<0> as *const () as usize,
-            1 => $function::<1> as *const () as usize,
-            2 => $function::<2> as *const () as usize,
-            3 => $function::<3> as *const () as usize,
-            4 => $function::<4> as *const () as usize,
-            5 => $function::<5> as *const () as usize,
-            6 => $function::<6> as *const () as usize,
-            _ => $function::<7> as *const () as usize,
-        }
-    };
-}
-
-/// The trampoline of the operation at `index` taking `inputs` words after its context.
-fn trampoline(index: usize, inputs: usize) -> usize {
-    match inputs {
-        0 => by_index!(takes_none, index),
-        1 => by_index!(takes_one, index),
-        2 => by_index!(takes_two, index),
-        3 => by_index!(takes_three, index),
-        4 => by_index!(takes_four, index),
-        5 => by_index!(takes_five, index),
-        _ => by_index!(takes_six, index),
     }
 }

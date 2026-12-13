@@ -14,7 +14,7 @@ pub fn payload_json(payload: &Tree) -> String {
 
 fn write_value(value: &Tree, written: &mut String) {
     match value {
-        Tree::Null => written.push_str("null"),
+        Tree::Null | Tree::Definition(_) => written.push_str("null"),
         Tree::Boolean(flag) => written.push_str(if *flag { "true" } else { "false" }),
         Tree::Number(number) => written.push_str(&ecmascript_number(*number)),
         Tree::Text(text) => write_text(text, written),

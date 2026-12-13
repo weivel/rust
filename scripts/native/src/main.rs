@@ -1,8 +1,9 @@
 //! Builds the native siblings the tests load, with CMake in Release, and gathers what they built into `build/native`:
-//! the core's shared library and its `echo` test library, the standard's shared library and its `described` test
-//! library, the core's and the standard's `layouts` programs, and the kit's `stub-host` with its declarations beside
-//! it in `build/native/stub-host`; then builds the test plugins the suite loads across the plugin seam with Cargo, and
-//! gathers their library there too.
+//! the core's shared library and its `echo` test library, the standard's shared library, its `described` test library
+//! and its `wire_probe` library of the contracts the wire's tests describe, the core's and the standard's `layouts`
+//! programs, the kit's `stub-host` with its declarations beside it in `build/native/stub-host`, and the kit's
+//! cross-process benchmark program with the wire probe library it links in `build/native/cross-process`; then builds the test
+//! plugins the suite loads across the plugin seam with Cargo, and gathers their library there too.
 
 use std::env::consts::{DLL_PREFIX, DLL_SUFFIX, EXE_SUFFIX};
 use std::fs;
@@ -26,6 +27,8 @@ struct NativeSibling {
     targets: Vec<BuiltTarget>,
     /// The siblings whose checkouts the project is configured with, each as `-DWEIVEL_<NAME>_SOURCE_DIR`.
     source_siblings: &'static [&'static str],
+    /// The siblings a project finds through a cache variable of its own name, each as `-D<variable>=<checkout>`.
+    named_siblings: &'static [(&'static str, &'static str)],
     /// Where under `build/native` what it built is gathered.
     gathered_under: &'static str,
     /// Files of the project copied beside what it built.
@@ -49,6 +52,9 @@ fn program(target: &'static str, gathered_as: &str) -> BuiltTarget {
     }
 }
 
+/// The standard builds libffi from its pinned sources, found through libffi's own cache variable.
+const LIBFFI: &[(&str, &str)] = &[("LIBFFI_SOURCE_DIR", "libffi")];
+
 fn native_siblings() -> Vec<NativeSibling> {
     vec![
         NativeSibling {
@@ -60,6 +66,7 @@ fn native_siblings() -> Vec<NativeSibling> {
                 program("layouts", "core-layouts"),
             ],
             source_siblings: &[],
+            named_siblings: &[],
             gathered_under: "",
             companions: &[],
         },
@@ -69,10 +76,27 @@ fn native_siblings() -> Vec<NativeSibling> {
             targets: vec![
                 shared_library("weivel_standard_shared", "weivel_standard"),
                 shared_library("weivel_standard_described", "weivel_standard_described"),
+                shared_library("weivel_standard_wire_probe", "weivel_standard_wire_probe"),
                 program("layouts", "standard-layouts"),
             ],
             source_siblings: &["core"],
+            named_siblings: LIBFFI,
             gathered_under: "",
+            companions: &[],
+        },
+        NativeSibling {
+            project: "conformance/benchmarks",
+            build_name: "bm",
+            targets: vec![
+                program(
+                    "weivel-benchmark-cross-process",
+                    "weivel-benchmark-cross-process",
+                ),
+                shared_library("wire_probe_library", "weivel_standard_wire_probe"),
+            ],
+            source_siblings: &["standard", "core"],
+            named_siblings: LIBFFI,
+            gathered_under: "cross-process",
             companions: &[],
         },
         NativeSibling {
@@ -80,12 +104,14 @@ fn native_siblings() -> Vec<NativeSibling> {
             build_name: "sh",
             targets: vec![shared_library("stub-host", "stub-host")],
             source_siblings: &["standard", "core"],
+            named_siblings: LIBFFI,
             gathered_under: "stub-host",
             companions: &[
                 "library.json",
                 "library-declares-log.json",
                 "library-declares-events.json",
                 "library-declares-a-contract.json",
+                "library-publishes-the-relay.json",
             ],
         },
     ]
@@ -163,6 +189,12 @@ fn configure_arguments(
             "-DWEIVEL_{}_SOURCE_DIR={}",
             source_sibling.to_uppercase(),
             path_text(&root.join("siblings").join(source_sibling))
+        ));
+    }
+    for (variable, named_sibling) in sibling.named_siblings {
+        arguments.push(format!(
+            "-D{variable}={}",
+            path_text(&root.join("siblings").join(named_sibling))
         ));
     }
     arguments

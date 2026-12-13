@@ -7,7 +7,7 @@ use weivel_rust::context::{
     Context, Object, Pending, PluginEvent, ServiceRegistration, WantLimits, address_of,
 };
 use weivel_rust::core::LogLevel;
-use weivel_rust::host::{BoundDefinition, Entry, Finished, Inputs, Value};
+use weivel_rust::host::{BoundDefinition, Entry, Finished, Inputs, Tree, TreeDefinition, Value};
 
 /// The typed view both the suite and these plugins compile, so either side can read the other's object.
 #[repr(C)]
@@ -390,6 +390,9 @@ impl Entry for HostVectorPlugin {
     }
 
     fn deactivate(&self) -> Option<Pending<Finished>> {
+        if let Some(run) = self.run.lock().unwrap().clone() {
+            run.stop_relay();
+        }
         self.release_subscriptions();
         Some(finished(Ok(())))
     }
@@ -415,6 +418,91 @@ weivel_rust::export_entry!(late_entry, LateDeactivating);
 weivel_rust::export_entry!(stashing_entry, Stashing);
 weivel_rust::export_entry!(stash_calling_entry, StashCalling);
 weivel_rust::export_entry!(cursoring_entry, Cursoring::default());
+
+static TREE_STASH: Mutex<Option<BoundDefinition>> = Mutex::new(None);
+static TREE_CURSORS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
+
+/// Stashes the bound definition its action `stash` is handed in a value tree, so it outlives the call that handed it,
+/// and calls it from `call_stashed`, answering what the call answered as text; `open_through_stashed` keeps a cursor
+/// the stashed walker opens, and `serve_counter` answers a counter it lays out from methods of its own.
+#[derive(Default)]
+pub struct TreeStashing;
+
+impl Entry for TreeStashing {
+    fn activate(&self, _: &Context) -> Pending<Finished> {
+        finished(Ok(()))
+    }
+
+    fn actions(&self) -> weivel_rust::host::Methods {
+        weivel_rust::host::Methods::new()
+            .with("stash", |arguments| match arguments {
+                Some(Tree::Definition(TreeDefinition::Bound(bound))) => {
+                    *TREE_STASH.lock().unwrap() = Some(bound.clone());
+                    Ok(None)
+                }
+                other => Err(format!("stash was handed {other:?}")),
+            })
+            .with("call_stashed", |_| {
+                let stashed = TREE_STASH.lock().unwrap().clone();
+                let stashed = stashed.ok_or_else(|| "nothing is stashed".to_owned())?;
+                let inputs: Inputs = [("number".to_owned(), Value::I64(5))].into_iter().collect();
+                Ok(Some(Tree::Text(format!(
+                    "{:?}",
+                    stashed.call("negate", &inputs)
+                ))))
+            })
+            .with("open_through_stashed", |_| {
+                let stashed = TREE_STASH.lock().unwrap().clone();
+                let stashed = stashed.ok_or_else(|| "nothing is stashed".to_owned())?;
+                let inputs: Inputs = [("label".to_owned(), Value::Text(Some("walk".to_owned())))]
+                    .into_iter()
+                    .collect();
+                match stashed.call("open", &inputs) {
+                    Ok(weivel_rust::host::DescribedAnswer::Answered(answers)) => {
+                        TREE_CURSORS
+                            .lock()
+                            .unwrap()
+                            .extend(answers.value().cloned());
+                        Ok(None)
+                    }
+                    other => Err(format!("open answered {other:?}")),
+                }
+            })
+            .with("serve_counter", |_| {
+                let stashed = TREE_STASH.lock().unwrap().clone();
+                let stashed = stashed.ok_or_else(|| "nothing is stashed".to_owned())?;
+                let counter = weivel_rust::host::Methods::new()
+                    .with("add", |arguments| {
+                        let amount = match arguments {
+                            Some(Tree::Record(members)) => members
+                                .iter()
+                                .find_map(|(name, value)| match (name.as_str(), value) {
+                                    ("amount", Tree::Number(amount)) => Some(*amount),
+                                    _ => None,
+                                })
+                                .unwrap_or(0.0),
+                            _ => 0.0,
+                        };
+                        Ok(Some(Tree::Record(vec![(
+                            "total".to_owned(),
+                            Tree::Number(1000.0 + amount),
+                        )])))
+                    })
+                    .with("release_refusal", |_| Ok(None));
+                let handed = stashed
+                    .serve_nested("described_counter", counter)
+                    .map_err(|refused| refused.to_string())?;
+                Ok(Some(Tree::Definition(TreeDefinition::Handed(handed))))
+            })
+            .with("forget_stashed", |_| {
+                TREE_STASH.lock().unwrap().take();
+                TREE_CURSORS.lock().unwrap().clear();
+                Ok(None)
+            })
+    }
+}
+
+weivel_rust::export_entry!(tree_stashing_entry, TreeStashing);
 /// Registers a service offering one method by name, `ping`, answering `pong`, when its action `register` runs, a
 /// call made outside any activation, so the registration's events are dispatched within that call.
 #[derive(Default)]
@@ -502,10 +590,49 @@ impl Entry for ContractEnumsReading {
     }
 }
 
+/// Provides the wire probe as a C definition it binds from the probe library `scripts/native` builds beside it.
+#[derive(Default)]
+pub struct CProbeProviding;
+
+impl Entry for CProbeProviding {
+    fn activate(&self, context: &Context) -> Pending<Finished> {
+        let library = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../build/native")
+            .join(format!(
+                "{}weivel_standard_wire_probe{}",
+                std::env::consts::DLL_PREFIX,
+                std::env::consts::DLL_SUFFIX
+            ));
+        finished(wire_probe::provide_c_probe(context, &library))
+    }
+}
+
+/// Provides a listener made in Rust from the probe library's takes description, bound as a C caller sees it.
+#[derive(Default)]
+pub struct MadeListenerProviding;
+
+impl Entry for MadeListenerProviding {
+    fn activate(&self, context: &Context) -> Pending<Finished> {
+        let library = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../build/native")
+            .join(format!(
+                "{}weivel_standard_wire_probe{}",
+                std::env::consts::DLL_PREFIX,
+                std::env::consts::DLL_SUFFIX
+            ));
+        finished(wire_probe::provide_made_listener(context, &library))
+    }
+}
+
+weivel_rust::export_entry!(made_listener_entry, MadeListenerProviding);
 weivel_rust::export_entry!(contract_enums_entry, ContractEnumsReading::default());
+weivel_rust::export_entry!(c_probe_entry, CProbeProviding);
 weivel_rust::export_entry!(config_keeping_entry, ConfigKeeping::default());
 weivel_rust::export_entry!(methods_entry, MethodsProviding::default());
 weivel_rust::export_entry!(host_vector_entry, HostVectorPlugin::default());
 
 mod host_vector;
+mod mirror;
 mod payload_json;
+mod relay;
+mod wire_probe;

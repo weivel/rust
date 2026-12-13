@@ -12,13 +12,19 @@ use weivel_rust::conformance::{HOST_VECTOR_BOUND, PLUGIN_WORDS_DIRECTORY, run_po
 use weivel_rust::context::Context;
 use weivel_rust::core::Answer;
 use weivel_rust::host::{
-    BoundDefinition, DescribedAnswer, Inputs, MethodResult, Methods, Tree, Value,
+    BoundDefinition, DescribedAnswer, DescribedHandle, Inputs, MethodResult, Methods, Tree, Value,
 };
 use weivel_rust::standard::{
     Config, Events, HeardEvent, Json, Log, LogLevel, Setting, StandardJson, Subscription,
 };
 
+use crate::mirror::{
+    MIRRORING_ID, SUBSCRIPTIONS_ID, WALKING_ID, mirror_methods, mirror_step, subscriptions_methods,
+    walker_methods,
+};
 use crate::payload_json::payload_json;
+use crate::relay::{RELAY_ID, Relay, relay_step};
+use crate::wire_probe::wire_probe_activation;
 
 const POLL: Duration = Duration::from_millis(5);
 
@@ -39,11 +45,13 @@ pub struct Run {
     words: Words,
     words_in_order: Tree,
     listenings: Mutex<Vec<Listening>>,
+    relays: Mutex<Vec<Arc<Relay>>>,
+    kept: Mutex<Vec<DescribedHandle>>,
 }
 
 fn json_of(tree: &Tree) -> Json {
     match tree {
-        Tree::Null => Json::Null,
+        Tree::Null | Tree::Definition(_) => Json::Null,
         Tree::Boolean(flag) => Json::Bool(*flag),
         Tree::Number(number) => Json::Number(*number),
         Tree::Text(text) => Json::Text(text.clone()),
@@ -118,15 +126,21 @@ impl Run {
         let pointer = std::fs::read_to_string(run_pointer_file())
             .map_err(|error| format!("the run pointer file could not be read: {error}"))?;
         let mut lines = pointer.lines();
-        let (Some(standard), Some(directory)) = (lines.next(), lines.next()) else {
+        let Some(standard) = lines.next() else {
             return Err("the run pointer file names no standard and no run".to_owned());
         };
         let json = StandardJson::load(standard)
             .map_err(|failure| format!("the standard did not load: {failure}"))?;
         let name = &context.manifest().import_name;
-        let path = PathBuf::from(directory)
-            .join(PLUGIN_WORDS_DIRECTORY)
-            .join(format!("{name}.json"));
+        let words_of = |directory: &str| {
+            PathBuf::from(directory)
+                .join(PLUGIN_WORDS_DIRECTORY)
+                .join(format!("{name}.json"))
+        };
+        let directory = lines
+            .find(|directory| words_of(directory).is_file())
+            .ok_or_else(|| format!("no run the pointer file names holds the words of {name}"))?;
+        let path = words_of(directory);
         let bytes = std::fs::read(&path)
             .map_err(|error| format!("{} could not be read: {error}", path.display()))?;
         let words_in_order = json
@@ -142,14 +156,89 @@ impl Run {
             words,
             words_in_order,
             listenings: Mutex::new(Vec::new()),
+            relays: Mutex::new(Vec::new()),
+            kept: Mutex::new(Vec::new()),
         })
     }
 
     /// Runs the activation's steps in order.
     pub fn activate(self: &Arc<Run>) -> Result<(), String> {
+        if self.words.get("relay").and_then(Json::as_text) == Some("provides") {
+            self.provide_relay(RELAY_ID, self.plugin_name())?;
+            if let Some(capability) = self.words.get("relayAlsoAs").and_then(Json::as_text) {
+                self.provide_relay(
+                    capability,
+                    format!("{} as {capability}", self.plugin_name()),
+                )?;
+            }
+        }
+        if self.words.get("subscriptions").and_then(Json::as_text) == Some("provides") {
+            let run = Arc::downgrade(self);
+            let told = move |line: &str| {
+                if let Some(run) = run.upgrade() {
+                    let _ = run.info(line);
+                }
+            };
+            self.context
+                .provide(SUBSCRIPTIONS_ID, Arc::new(subscriptions_methods(told)))
+                .map_err(|answer| format!("{SUBSCRIPTIONS_ID} was not provided: {answer}"))?;
+        }
+        if self.words.get("mirrors").and_then(Json::as_text) == Some("provides") {
+            self.provide_mirrors()?;
+        }
+        if let Some(line) = wire_probe_activation(&self.context, &self.words)? {
+            self.info(&line)?;
+        }
         tree_items(tree_member(&self.words_in_order, "activate"))
             .iter()
             .try_for_each(|step| self.step(step))
+    }
+
+    /// Provides a relay named `name` as `capability`.
+    fn provide_relay(&self, capability: &str, name: String) -> Result<(), String> {
+        let context = self.context.clone();
+        let relay = Relay::new(name, move |line| {
+            if let Some(log) = context
+                .get("weivel.log")
+                .ok()
+                .and_then(|object| Log::of(&object))
+            {
+                let _ = log.write(LogLevel::Info, line, None);
+            }
+        });
+        self.context
+            .provide(capability, Arc::new(relay.methods()))
+            .map_err(|answer| format!("the relay was not provided: {answer}"))?;
+        self.relays
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(relay);
+        Ok(())
+    }
+
+    /// Provides the `described` library's mirror and walker.
+    fn provide_mirrors(&self) -> Result<(), String> {
+        for (capability, methods) in [
+            (MIRRORING_ID, mirror_methods()),
+            (WALKING_ID, walker_methods()),
+        ] {
+            self.context
+                .provide(capability, Arc::new(methods))
+                .map_err(|answer| format!("{capability} was not provided: {answer}"))?;
+        }
+        Ok(())
+    }
+
+    /// Ends every wait in flight in the relays it provides, as its deactivation does.
+    pub fn stop_relay(&self) {
+        for relay in self
+            .relays
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+        {
+            relay.stop();
+        }
     }
 
     /// Releases every subscription its steps made and still hold, as its deactivation does.
@@ -249,6 +338,12 @@ impl Run {
     }
 
     fn plain_step(&self, step: &Words) -> Result<(), String> {
+        if let Some(lines) = relay_step(&self.context, step, &self.kept) {
+            return lines.iter().try_for_each(|line| self.info(line));
+        }
+        if let Some(line) = mirror_step(&self.context, step) {
+            return self.info(&line);
+        }
         let text = |key: &str| {
             step.get(key)
                 .and_then(Json::as_text)

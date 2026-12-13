@@ -4,18 +4,21 @@
 use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use super::abi::{
     ANSWERED_FIRST_SHAPE, Answering, CONTEXT_FIRST_SHAPE, ENTRY_FIRST_SHAPE, SeamAnswered,
     SeamCompletion, SeamContext, SeamEntry, SeamText, lend_answered, read_answered,
 };
-use super::host_side::entry_table_of;
+use super::host_side::{crossings_out, entry_of_table, entry_table_of};
 use super::seam_entry;
 use crate::context::{Context, Pending};
 use crate::core::{
     Answer, CoreBinary, EdgeSource, Handle, Manifest, Refusal, RefusalCode, RefusalStatus,
 };
-use crate::host::{Entry, Finished, Host, HostOptions, HostScheduler};
+use crate::host::{
+    Entry, Finished, Host, HostOptions, HostScheduler, MethodResult, Methods, Tree, TreeDefinition,
+};
 
 /// Reads back what `answered` lends, as the other side of the seam would.
 fn crossed(answered: Result<Answering, Answer>) -> Result<Answering, Answer> {
@@ -157,14 +160,22 @@ fn a_contract_mismatch_crosses_whole() {
 
 #[test]
 fn a_methods_answer_its_nothing_and_its_failure_cross_as_they_ended() {
-    use super::trees::{answering_of, result_of};
+    use super::trees::{NoDefinitions, answering_of, result_of};
     use crate::host::Tree;
     let tree = Tree::Record(vec![("user".to_owned(), Tree::Text("someone".to_owned()))]);
     for ended in [Ok(Some(tree)), Ok(None), Err("it threw".to_owned())] {
-        let read = result_of(crossed(answering_of(Some(ended.clone()))), "login");
+        let read = result_of(
+            crossed(answering_of(Some(ended.clone()), &NoDefinitions)),
+            "login",
+            &NoDefinitions,
+        );
         assert_eq!(read, ended);
     }
-    let not_offered = result_of(crossed(answering_of(None)), "login");
+    let not_offered = result_of(
+        crossed(answering_of(None, &NoDefinitions)),
+        "login",
+        &NoDefinitions,
+    );
     assert!(not_offered.is_err_and(|failure| failure.contains("no method login")));
 }
 
@@ -238,6 +249,12 @@ fn host_context_table(size: u32) -> SeamContext {
         unhold: Some(unhold),
         offer_methods: None,
         capability_enums: None,
+        closures_make: None,
+        closures_release: None,
+        calls_make: None,
+        calls_invoke: None,
+        calls_release: None,
+        offer_definition: None,
     }
 }
 
@@ -631,4 +648,297 @@ fn an_entrys_free_returns_only_after_the_thread_that_finished_its_deactivate_has
         LATE_THREAD_ENDED.load(std::sync::atomic::Ordering::SeqCst),
         "free returned while the plugin's own thread still ran its code"
     );
+}
+
+/// Answers the methods it holds from its action `lend` each time, and from `call_back` what the methods it is handed
+/// answer to `ping`.
+struct Lending {
+    lent: Arc<Methods>,
+}
+
+impl Entry for Lending {
+    fn activate(&self, _: &Context) -> Pending<Finished> {
+        Pending::settled(Ok(()))
+    }
+
+    fn actions(&self) -> Methods {
+        let lent = self.lent.clone();
+        Methods::new()
+            .with("lend", move |_| {
+                Ok(Some(Tree::Definition(TreeDefinition::Methods(
+                    lent.clone(),
+                ))))
+            })
+            .with("lend_twice", {
+                let lent = self.lent.clone();
+                move |_| {
+                    let twice = || Tree::Definition(TreeDefinition::Methods(lent.clone()));
+                    Ok(Some(Tree::List(vec![twice(), twice()])))
+                }
+            })
+            .with("lend_beside_too_deep", {
+                let lent = self.lent.clone();
+                move |_| {
+                    Ok(Some(beside_too_deep(Tree::Definition(
+                        TreeDefinition::Methods(lent.clone()),
+                    ))))
+                }
+            })
+            .with("compare", |arguments| match arguments {
+                Some(Tree::List(items)) => match items.as_slice() {
+                    [
+                        Tree::Definition(TreeDefinition::Methods(first)),
+                        Tree::Definition(TreeDefinition::Methods(second)),
+                    ] => Ok(Some(Tree::Boolean(Arc::ptr_eq(first, second)))),
+                    other => Err(format!("compare was handed {other:?}")),
+                },
+                other => Err(format!("compare was handed {other:?}")),
+            })
+            .with("call_back", |arguments| match arguments {
+                Some(Tree::Definition(TreeDefinition::Methods(handed))) => handed
+                    .call("ping", None)
+                    .unwrap_or_else(|| Err("the handed methods offer no ping".to_owned())),
+                other => Err(format!("call_back was handed {other:?}")),
+            })
+    }
+}
+
+fn pinging(answer: &str) -> Arc<Methods> {
+    let answer = answer.to_owned();
+    Arc::new(Methods::new().with("ping", move |_| Ok(Some(Tree::Text(answer.clone())))))
+}
+
+/// The entry `entry` across the seam of this binary, and the address its plugin side's table answers as its data.
+fn across(entry: impl Entry + 'static) -> (Arc<dyn Entry>, usize) {
+    let table =
+        entry_table_of(seam_entry(|| Arc::new(entry)), "lending").expect("the table is whole");
+    let side = table.data as usize;
+    (entry_of_table(table), side)
+}
+
+fn lent_methods(answered: Option<MethodResult>) -> Arc<Methods> {
+    match answered {
+        Some(Ok(Some(Tree::Definition(TreeDefinition::Methods(methods))))) => methods,
+        other => panic!("lend answered {other:?}"),
+    }
+}
+
+#[test]
+fn a_plugin_lets_go_of_methods_its_action_answered_once_the_host_let_go_of_every_answer_of_them() {
+    let lent = pinging("pong");
+    let (entry, _) = across(Lending { lent: lent.clone() });
+    let actions = entry.actions();
+    let held_by_the_entry = Arc::strong_count(&lent);
+    let first = lent_methods(actions.call("lend", None));
+    let second = lent_methods(actions.call("lend", None));
+    assert_eq!(
+        first.call("ping", None),
+        Some(Ok(Some(Tree::Text("pong".to_owned()))))
+    );
+    assert_eq!(
+        Arc::strong_count(&lent),
+        held_by_the_entry + 1,
+        "one entry, counted per answer"
+    );
+    drop(first);
+    assert_eq!(
+        Arc::strong_count(&lent),
+        held_by_the_entry + 1,
+        "the second answer still holds it"
+    );
+    drop(second);
+    assert_eq!(
+        Arc::strong_count(&lent),
+        held_by_the_entry,
+        "the plugin let go of it"
+    );
+}
+
+#[test]
+fn a_plugin_calls_the_hosts_methods_handed_to_its_action_and_lets_go_of_them_after() {
+    let (entry, side) = across(Lending {
+        lent: pinging("pong"),
+    });
+    let handed = pinging("the host's pong");
+    let argument = Tree::Definition(TreeDefinition::Methods(handed.clone()));
+    assert_eq!(
+        entry.actions().call("call_back", Some(&argument)),
+        Some(Ok(Some(Tree::Text("the host's pong".to_owned()))))
+    );
+    assert_eq!(crossings_out(side, Arc::as_ptr(&handed) as usize), 0);
+}
+
+#[test]
+fn a_definition_crossed_twice_is_one_stand_in_on_either_side_let_go_of_once_for_both() {
+    let lent = pinging("pong");
+    let (entry, side) = across(Lending { lent: lent.clone() });
+    let actions = entry.actions();
+    let held_by_the_entry = Arc::strong_count(&lent);
+    let answered = actions.call("lend_twice", None);
+    let Some(Ok(Some(Tree::List(items)))) = &answered else {
+        panic!("lend_twice answered {answered:?}");
+    };
+    let [
+        Tree::Definition(TreeDefinition::Methods(first)),
+        Tree::Definition(TreeDefinition::Methods(second)),
+    ] = items.as_slice()
+    else {
+        panic!("lend_twice answered {items:?}");
+    };
+    assert!(Arc::ptr_eq(first, second), "the host made one stand-in");
+    drop(answered);
+    assert_eq!(
+        Arc::strong_count(&lent),
+        held_by_the_entry,
+        "both crossings let go of"
+    );
+    let handed = pinging("the host's pong");
+    let twice = || Tree::Definition(TreeDefinition::Methods(handed.clone()));
+    let argument = Tree::List(vec![twice(), twice()]);
+    assert_eq!(
+        actions.call("compare", Some(&argument)),
+        Some(Ok(Some(Tree::Boolean(true)))),
+        "the plugin made one stand-in"
+    );
+    assert_eq!(crossings_out(side, Arc::as_ptr(&handed) as usize), 0);
+}
+
+#[test]
+fn a_binarys_prepared_calls_are_released_at_its_unload_while_a_definition_of_it_lives_on() {
+    use crate::host::description::{DescribedAnswer, Inputs, Value};
+    use crate::host::{
+        FunctionKind, LibraryDeclaration, LibraryFunction, LibraryServiceDeclaration,
+    };
+    let native = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("build")
+        .join("native");
+    let library = |name: &str| native.join(format!("{DLL_PREFIX}{name}{DLL_SUFFIX}"));
+    let check = crate::standard::StandardDescriptions::load(library("weivel_standard"))
+        .expect("the standard's checks load");
+    let host = Host::create(
+        &core_binary(),
+        HostOptions {
+            scheduler: HostScheduler::NoClock,
+            description_check: Some(Arc::new(check)),
+            ..HostOptions::default()
+        },
+    )
+    .unwrap();
+    let declaration = LibraryDeclaration {
+        import_name: "described".to_owned(),
+        version: "1.0.0".to_owned(),
+        release: None,
+        services: vec![LibraryServiceDeclaration {
+            id: "described-mirror".to_owned(),
+            functions: vec![LibraryFunction {
+                name: "definition".to_owned(),
+                symbol: "described_mirror_definition".to_owned(),
+                kind: FunctionKind::Definition,
+                context: 0,
+            }],
+            description: Some("described_mirror_description".to_owned()),
+        }],
+        contracts: Vec::new(),
+    };
+    let loaded = host
+        .load_library(&library("weivel_standard_described"), &declaration)
+        .expect("the described library loads");
+    let mirror = loaded
+        .described("described-mirror")
+        .expect("the mirror is bound");
+    let negated = mirror.call(
+        "negate",
+        &Inputs::from([("number".to_owned(), Value::I64(5))]),
+    );
+    assert!(
+        matches!(negated, Ok(DescribedAnswer::Answered(_))),
+        "{negated:?}"
+    );
+    assert!(!mirror.calls_released());
+    assert_eq!(host.unload_library(&loaded), Ok(true));
+    drop(loaded);
+    assert!(mirror.calls_released());
+    host.destroy().wait();
+}
+
+/// What the plugin of [`Stashing`] stashed past its own free, as a plugin's static keeps what it was handed.
+static STASHED: Mutex<Vec<Tree>> = Mutex::new(Vec::new());
+
+/// Stashes in [`STASHED`] what its action `stash` is handed, and never lets go of it.
+struct Stashing;
+
+impl Entry for Stashing {
+    fn activate(&self, _: &Context) -> Pending<Finished> {
+        Pending::settled(Ok(()))
+    }
+
+    fn actions(&self) -> Methods {
+        Methods::new().with("stash", |arguments| {
+            STASHED
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .extend(arguments.cloned());
+            Ok(None)
+        })
+    }
+}
+
+#[test]
+fn what_the_host_crossed_to_a_plugin_is_forgotten_once_the_plugins_side_is_freed() {
+    let (entry, side) = across(Stashing);
+    let handed = pinging("the host's pong");
+    let address = Arc::as_ptr(&handed) as usize;
+    let argument = Tree::Definition(TreeDefinition::Methods(handed.clone()));
+    assert_eq!(
+        entry.actions().call("stash", Some(&argument)),
+        Some(Ok(None))
+    );
+    assert_eq!(crossings_out(side, address), 1);
+    drop(entry);
+    let freed_by = std::time::Instant::now() + Duration::from_secs(10);
+    let forgotten = || crossings_out(side, address) == 0 && Arc::strong_count(&handed) == 2;
+    while !forgotten() && std::time::Instant::now() < freed_by {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(crossings_out(side, address), 0);
+    assert_eq!(
+        Arc::strong_count(&handed),
+        2,
+        "the host let go of its own definition"
+    );
+    STASHED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+}
+
+/// `definition` in a list beside a tree nested one level past the seam's limit, which no encoding crosses.
+fn beside_too_deep(definition: Tree) -> Tree {
+    let too_deep =
+        (0..super::trees::DEPTH_LIMIT).fold(Tree::Null, |inner, _| Tree::List(vec![inner]));
+    Tree::List(vec![definition, too_deep])
+}
+
+#[test]
+fn a_refused_encoding_undoes_the_crossings_it_counted_on_either_side() {
+    let lent = pinging("pong");
+    let (entry, side) = across(Lending { lent: lent.clone() });
+    let actions = entry.actions();
+    let held_by_the_entry = Arc::strong_count(&lent);
+    assert!(matches!(
+        actions.call("lend_beside_too_deep", None),
+        Some(Err(_))
+    ));
+    assert_eq!(
+        Arc::strong_count(&lent),
+        held_by_the_entry,
+        "the plugin undid the crossing its refused answer counted"
+    );
+    let handed = pinging("the host's pong");
+    let argument = beside_too_deep(Tree::Definition(TreeDefinition::Methods(handed.clone())));
+    assert!(matches!(
+        actions.call("call_back", Some(&argument)),
+        Some(Err(_))
+    ));
+    assert_eq!(crossings_out(side, Arc::as_ptr(&handed) as usize), 0);
 }

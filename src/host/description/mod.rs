@@ -1,10 +1,12 @@
 //! Definitions bound from the description their C library answers, so a Rust plugin calls a library that ships no
 //! Rust source: every struct laid out by this platform's rules and held against the description at the load, one plan
-//! per operation built then, and each call made from those plans through the one native call it needs.
+//! per operation built then, and each call made from those plans through the standard's calls.
 
 #[forbid(unsafe_code)]
 pub(crate) mod abi;
 mod beside;
+pub(crate) mod calls;
+pub(crate) mod closures;
 mod definition;
 #[forbid(unsafe_code)]
 mod described;
@@ -19,9 +21,11 @@ mod layouts;
 #[forbid(unsafe_code)]
 mod members;
 mod memory;
+mod native;
 mod operations;
 mod read;
 mod reader;
+mod served;
 #[forbid(unsafe_code)]
 mod stack;
 #[forbid(unsafe_code)]
@@ -30,12 +34,15 @@ mod write;
 
 pub use beside::{UnboundDefinition, UnboundRefusal};
 pub use definition::BoundDefinition;
-pub(crate) use definition::{bind_described, bind_described_carried, contract_of};
+pub(crate) use definition::{
+    WeakBoundDefinition, bind_described, bind_described_carried, contract_of,
+};
 pub use handed::{HandedDefinition, HandedOperation, HandedOperations};
 pub use holdings::DescribedHandle;
-pub(crate) use holdings::{CarriedScope, Holdings, Mapping, RemoteMapping, ScopeCall};
+pub(crate) use holdings::{CarriedScope, Holdings, Mapping, MappingHold, RemoteMapping, ScopeCall};
 pub(crate) use layouts::Layouts;
+pub(crate) use native::NativeContract;
 pub use value::{
     Answers, CallStatus, DescribedAnswer, DescribedCallError, Inputs, Members, MembersIter,
-    NonFiniteNumber, Tree, Value,
+    NoJsonForm, Tree, TreeDefinition, Value,
 };

@@ -72,6 +72,51 @@ host's side of the seam released, each whatever became of the one before; then i
 destroys the host, which unloads every library. A text the program
 tells the provider that holds a NUL is written with each NUL as `\0`, so a C text carries it whole.
 
+## Calls between programs
+
+A plan with `exports` or `imports` is carried through the standard's driver (`weivel/wire_driver.h`), which runs every
+thread and whose engine (`weivel/wire_engine.h`) owns every byte that crosses, so the program writes no wire code; the
+code is in [src/program/crossing/](source/src/program/crossing/README.md). Once the bus is made the program makes the driver,
+refusing an engine table older than version 8, hands the engine the contract of each capability a loaded library
+publishes, the first library winning, registers and listens at each export, and connects to each import; what fails
+is logged and left out. Before the first plugin is activated it waits until each import's list was read and every
+mirror of it settled, or its connection ended, or a stop was requested.
+
+For each provider another program lists, the program registers one mirror plugin under the provider's import name and
+identity providing each listed capability by the engine's stand-in, bound by the contract of the library that published
+it as that library's described services are bound, so a Rust consumer holds a `BoundDefinition` that crosses the plugin
+seam with its description, and starts its activation without waiting; its outcome is reported to the engine. A mirror
+the export withdraws, or whose connection ended, has its plugin released and is forgotten.
+
+Once every plugin was activated, each activated plugin providing an exported capability whose contract crossed is
+provided to that export under its import name and identity: a `BoundDefinition`, a C provider, is served by the engine,
+and any other implementation offering methods by name is served HOST_NATIVE. Each call reaches it on a pool thread of
+the driver as the method of the operation's name, handed a record of the inputs by name, each read by the contract's
+description: a number for every scalar and handle (a handle as the number its provider answered), a text or null, a
+list for texts, bytes and arrays, a record for a struct, and a value tree as itself, a parameter counting another left
+out. It answers a record of the answers by name, each written by the description into memory the program keeps for it,
+OK; nothing or null, NONE; or it fails, REFUSED with the failure as the refusal's detail. What it answered is kept until
+the engine's release of that answer, or for an answer its operation names no release for, which is the provider's, as
+long as the provider is served. A release of a handle the method answered calls the method of the release's name with the handle
+under its parameter's name. A plugin providing several capabilities of one export is served each by its own contract, the
+SERVE record naming the capability's index in the provider's list; it is served one way for all of them, so one that
+provides one as a `BoundDefinition` and another by methods is not served. A definition handed in reaches the method as a
+`Tree::Definition`, bound by the description the contract nests for it, which the method calls as any bound definition
+and may keep for as long as the contract's rules let it; a method answers one the same way, a definition it got or one
+made in Rust crossing as itself, and `Methods` laid out by that nested description, each operation served as the
+provider's own are. An answered definition lives with the answer it lies in, as any answer does. The host watches each capability an export serves from its own context
+(`Host::host_context`), so a provider whose plugin leaves ACTIVE mid-run, quarantined or released, is withdrawn on the
+core's word that its implementation left. Before `stop` the program stops those watches, withdraws every
+provider and ends every connection the driver lists as accepted for its exports and not yet ended (one whose handshake
+is still to finish among them), which fails each call waiting on one at once and runs the
+cancel a description names (`@cancels`) for each call served on it; it waits until the driver reports (`cancels_ran`)
+that each connection it ended ran every cancel its drop queued, since a cancel reaches its provider only while its
+plugin is active, but never for the calls they cancel, warning after 5 seconds and every 60 after that; then it
+releases the plan's plugins,
+whose deactivation ends what each still serves, and only then waits until each provider
+is idle, since a call served in flight ends only when its provider does. It then ends every import, waits until each
+ended and every mirror was forgotten, releases every mirror plugin still held and destroys the driver.
+
 ## Stop requests and signals
 
 A run's stop request is a `StopRequest`, shared by the run and whoever started it, and once requested it stays

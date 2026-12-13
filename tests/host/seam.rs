@@ -617,3 +617,122 @@ fn a_method_called_back_during_its_registrations_own_call_reaches_the_plugins_ob
     );
     host.destroy().wait();
 }
+
+fn answered_text(answered: Option<weivel_rust::host::MethodResult>) -> String {
+    match answered {
+        Some(Ok(Some(weivel_rust::host::Tree::Text(text)))) => text,
+        other => panic!("the action answered {other:?}"),
+    }
+}
+
+#[test]
+fn a_definition_a_plugins_action_stashed_from_a_value_tree_answers_unloaded_once_its_library_is_unloaded()
+ {
+    let _turn = crate::ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (host, _kept, loaded) = described_and_loaded();
+    let mirror = loaded
+        .services()
+        .into_iter()
+        .find(|(id, _)| id == "described-mirror")
+        .and_then(|(_, object)| {
+            object
+                .downcast_ref::<weivel_rust::host::BoundDefinition>()
+                .cloned()
+        })
+        .expect("the library registered its bound mirror");
+    let entry = host
+        .load_entry(&plugins_library(), Some("tree_stashing_entry"))
+        .expect("the stashing plugin loads");
+    let actions = entry.actions();
+    let handed =
+        weivel_rust::host::Tree::Definition(weivel_rust::host::TreeDefinition::Bound(mirror));
+    assert_eq!(actions.call("stash", Some(&handed)), Some(Ok(None)));
+    drop(handed);
+    let before = answered_text(actions.call("call_stashed", None));
+    assert!(before.contains("I64(-5)"), "{before}");
+    assert_eq!(host.unload_library(&loaded), Ok(true));
+    drop(loaded);
+    let after = answered_text(actions.call("call_stashed", None));
+    assert!(after.contains("Unloaded"), "{after}");
+    assert_eq!(actions.call("forget_stashed", None), Some(Ok(None)));
+    host.destroy().wait();
+}
+
+fn described_service(
+    loaded: &weivel_rust::host::LoadedLibrary,
+    id: &str,
+) -> weivel_rust::host::BoundDefinition {
+    loaded
+        .services()
+        .into_iter()
+        .find(|(service, _)| service == id)
+        .and_then(|(_, object)| {
+            object
+                .downcast_ref::<weivel_rust::host::BoundDefinition>()
+                .cloned()
+        })
+        .expect("the library registered the service bound")
+}
+
+fn stashed_across(
+    host: &weivel_rust::host::Host,
+    definition: weivel_rust::host::BoundDefinition,
+) -> (Arc<dyn Entry>, weivel_rust::host::Methods) {
+    let entry = host
+        .load_entry(&plugins_library(), Some("tree_stashing_entry"))
+        .expect("the stashing plugin loads");
+    let actions = entry.actions();
+    let handed =
+        weivel_rust::host::Tree::Definition(weivel_rust::host::TreeDefinition::Bound(definition));
+    assert_eq!(actions.call("stash", Some(&handed)), Some(Ok(None)));
+    (entry, actions)
+}
+
+#[test]
+fn the_unload_releases_what_a_plugin_got_through_a_definition_its_action_was_handed_while_it_is_still_mapped()
+ {
+    let _turn = crate::ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (keeping_host, _, keeping_loaded) = described_and_loaded();
+    let (host, _kept, loaded) = described_and_loaded();
+    let (_entry, actions) = stashed_across(&host, described_service(&loaded, "described-walker"));
+    assert_eq!(actions.call("open_through_stashed", None), Some(Ok(None)));
+    let before = cursors_released(&keeping_loaded);
+    assert_eq!(host.unload_library(&loaded), Ok(true));
+    assert_eq!(cursors_released(&keeping_loaded), before + 1);
+    assert_eq!(actions.call("forget_stashed", None), Some(Ok(None)));
+    host.destroy().wait();
+    keeping_host.destroy().wait();
+}
+
+#[test]
+fn a_definition_a_plugins_action_answered_keeps_its_library_open_while_the_host_holds_it() {
+    let _turn = crate::ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (host, _kept, loaded) = described_and_loaded();
+    let (entry, actions) = stashed_across(&host, described_service(&loaded, "described-walker"));
+    let answered = actions.call("serve_counter", None);
+    let Some(Ok(Some(weivel_rust::host::Tree::Definition(
+        weivel_rust::host::TreeDefinition::Bound(counter),
+    )))) = answered
+    else {
+        panic!("serve_counter answered {answered:?}");
+    };
+    drop((entry, actions));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let inputs: weivel_rust::host::Inputs =
+        [("amount".to_owned(), weivel_rust::host::Value::U64(5))]
+            .into_iter()
+            .collect();
+    let added = counter.call("add", &inputs);
+    let Ok(weivel_rust::host::DescribedAnswer::Answered(total)) = added else {
+        panic!("add answered {added:?}");
+    };
+    assert_eq!(total.value(), Some(&weivel_rust::host::Value::U64(1005)));
+    drop(counter);
+    host.destroy().wait();
+}

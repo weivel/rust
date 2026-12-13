@@ -7,7 +7,8 @@ use std::sync::{Arc, MutexGuard};
 use weivel_rust::context::{Object, address_of};
 use weivel_rust::core::{Answer, EdgeSource};
 use weivel_rust::host::{
-    BoundDefinition, CallStatus, DescribedAnswer, Host, Inputs, LoadedLibrary, Members, Value,
+    BoundDefinition, CallStatus, DescribedAnswer, Host, Inputs, LoadedLibrary, Members, Methods,
+    Tree, TreeDefinition, Value,
 };
 
 use crate::libraries::{ONE_AT_A_TIME, described_declaration, described_host};
@@ -251,6 +252,106 @@ fn a_carried_definition_outlives_the_answers_value_it_was_read_from() {
     };
     assert_eq!(total.value(), Some(&Value::U64(1002)));
     assert!(counter.blocking_operations().is_empty());
+}
+
+fn counted(arguments: Option<&Tree>) -> f64 {
+    let Some(Tree::Record(members)) = arguments else {
+        return 0.0;
+    };
+    match members.iter().find(|(name, _)| name == "amount") {
+        Some((_, Tree::Number(amount))) => *amount,
+        _ => 0.0,
+    }
+}
+
+/// A counter served from methods, as a provider answers one: what it answers and refuses as a C caller reads it.
+fn counter_of(walker: &BoundDefinition) -> BoundDefinition {
+    let methods = Methods::new()
+        .with("add", |arguments| match counted(arguments) {
+            13.0 => Err("thirteen is refused".to_owned()),
+            amount => Ok(Some(Tree::Record(vec![(
+                "total".to_owned(),
+                Tree::Number(1000.0 + amount),
+            )]))),
+        })
+        .with("release_refusal", |_| Ok(None));
+    walker
+        .serve_nested("described_counter", methods)
+        .expect("the counter is laid out")
+        .bound()
+        .expect("the counter binds")
+}
+
+#[test]
+fn methods_answer_a_definition_a_c_caller_calls() {
+    let described = Described::loaded();
+    let counter = counter_of(&described.bound("described-walker"));
+    let added = counter.call("add", &inputs(&[("amount", Value::U64(5))]));
+    let Ok(DescribedAnswer::Answered(total)) = added else {
+        panic!("add answered {added:?}");
+    };
+    assert_eq!(total.value(), Some(&Value::U64(1005)));
+    let refused = counter
+        .call("add", &inputs(&[("amount", Value::U64(13))]))
+        .expect_err("thirteen is refused");
+    assert_eq!(refused.status, CallStatus::Returned(3));
+    assert_eq!(refused.detail.as_deref(), Some("thirteen is refused"));
+    assert!(
+        described
+            .bound("described-walker")
+            .serve_nested("described_walker", Methods::new())
+            .is_err()
+    );
+}
+
+#[test]
+fn a_methods_takes_a_definition_node_and_answers_one_in_process() {
+    let described = Described::loaded();
+    let counter = counter_of(&described.bound("described-walker"));
+    let relay = Methods::new().with("relay", |arguments| {
+        let Some(Tree::Record(members)) = arguments else {
+            return Err("no record".to_owned());
+        };
+        let Some((_, Tree::Definition(TreeDefinition::Bound(counter)))) = members.first() else {
+            return Err("no counter was handed".to_owned());
+        };
+        let added = counter
+            .call("add", &inputs(&[("amount", Value::U64(1))]))
+            .map_err(|refused| refused.to_string())?;
+        let DescribedAnswer::Answered(total) = added else {
+            return Err("add answered NONE".to_owned());
+        };
+        let Some(Value::U64(total)) = total.value() else {
+            return Err("add answered no total".to_owned());
+        };
+        Ok(Some(Tree::Record(vec![
+            ("total".to_owned(), Tree::Number(*total as f64)),
+            (
+                "again".to_owned(),
+                Tree::Definition(TreeDefinition::Bound(counter.clone())),
+            ),
+        ])))
+    });
+    let handed = Tree::Definition(TreeDefinition::Bound(counter.clone()));
+    let answered = relay
+        .call(
+            "relay",
+            Some(&Tree::Record(vec![("counter".to_owned(), handed.clone())])),
+        )
+        .expect("relay is offered")
+        .expect("relay answers");
+    assert_eq!(
+        answered,
+        Some(Tree::Record(vec![
+            ("total".to_owned(), Tree::Number(1001.0)),
+            ("again".to_owned(), handed),
+        ]))
+    );
+    assert!(
+        Tree::Definition(TreeDefinition::Methods(Arc::new(Methods::new())))
+            .to_json()
+            .is_err()
+    );
 }
 
 /// A node whose `next` reaches `links` nodes below it, each one pointer further down.

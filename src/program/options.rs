@@ -83,6 +83,12 @@ pub(super) struct ProgramLog {
 }
 
 impl ProgramLog {
+    /// A log that writes nothing.
+    #[cfg(test)]
+    pub(super) fn silent() -> ProgramLog {
+        ProgramLog { log: None }
+    }
+
     pub(super) fn of(options: &RunHostOptions) -> ProgramLog {
         ProgramLog {
             log: options.log.clone(),
@@ -97,6 +103,11 @@ impl ProgramLog {
                 text,
             });
         }
+    }
+
+    /// What the run did, as the wire's driver reports it.
+    pub(super) fn info(&self, text: String) {
+        self.write(LogLevel::INFO, text);
     }
 
     /// A refusal the provider answered, which ends the run as what it is.

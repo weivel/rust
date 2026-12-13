@@ -13,7 +13,7 @@
 mod activation;
 #[forbid(unsafe_code)]
 mod declaration;
-mod description;
+pub(crate) mod description;
 #[forbid(unsafe_code)]
 mod disk;
 #[forbid(unsafe_code)]
@@ -38,11 +38,12 @@ pub use declaration::{
 };
 pub use description::{
     Answers, BoundDefinition, CallStatus, DescribedAnswer, DescribedCallError, DescribedHandle,
-    HandedDefinition, HandedOperation, HandedOperations, Inputs, Members, MembersIter,
-    NonFiniteNumber, Tree, UnboundDefinition, UnboundRefusal, Value,
+    HandedDefinition, HandedOperation, HandedOperations, Inputs, Members, MembersIter, NoJsonForm,
+    Tree, TreeDefinition, UnboundDefinition, UnboundRefusal, Value,
 };
 pub(crate) use description::{
-    CarriedScope, Holdings, Layouts, Mapping, abi as description_abi, bind_described_carried,
+    CarriedScope, Holdings, Layouts, Mapping, NativeContract, abi as description_abi,
+    bind_described_carried,
 };
 pub use entry::{
     Activation, ActivationState, DescriptionCheck, Entry, Finished, HostOptions, HostScheduler,

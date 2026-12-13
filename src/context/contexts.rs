@@ -76,6 +76,12 @@ impl Contexts {
         })
     }
 
+    /// The host's own context, under `WEIVEL_HOST`, through which the host gets, lists and watches what plugins
+    /// provide as a plugin does, as `weivel_c_host_context` answers C's.
+    pub fn host_context(&self) -> Context {
+        self.host.clone()
+    }
+
     /// Registers a service the host itself supplies under `WEIVEL_HOST`, whose object is answered to a consumer as any
     /// provider's is; no release or quarantine ends it, only its unregistration or the core's destroy. `guard` runs
     /// under the layer lock before the core is asked, and an answer it gives is the registration's, the core not
@@ -151,6 +157,18 @@ impl Contexts {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(capability);
+    }
+
+    /// The implementation of the capability `id` that `plugin` itself provided and still provides.
+    pub fn provided_by(&self, plugin: Handle, id: &str) -> Option<Object> {
+        let entry = self.state.handles.find_first(|entry| {
+            entry.owner == Some(plugin)
+                && matches!(&entry.record, Record::Implementation { capability, .. } if capability == id)
+        })?;
+        match entry.record {
+            Record::Implementation { object, .. } => Some(object),
+            _ => None,
+        }
     }
 
     /// The object `plugin` itself registered under `id` and still has registered: a registration under the id by

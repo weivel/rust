@@ -2,6 +2,7 @@
 //! the bind, and each call made from them.
 
 use std::collections::BTreeMap;
+use std::ffi::c_void;
 use std::sync::Arc;
 
 use super::abi::{
@@ -9,12 +10,13 @@ use super::abi::{
     ValueTree,
 };
 use super::beside::UnboundDefinition;
+use super::calls::{DescriptionCalls, PreparedCalls};
 use super::definition::{BoundDefinition, Environment};
 use super::described::{Operation, Parameter};
 use super::holdings::{CarriedScope, DescribedHandle, Holdings, KeptAnswer, KeptBlocks, Mapping};
-use super::invoke::{self, MOST_PARAMETERS, ReleaseCall, Slot};
+use super::invoke::{ReleaseCall, Slot};
 use super::layouts::{LayoutRefusal, Layouts};
-use super::memory::{Arena, put};
+use super::memory::{Arena, get, put, put_slot};
 use super::read::{Answering, Reader};
 use super::value::{
     Answers, CallStatus, DescribedAnswer, DescribedCallError, Inputs, Members, Value,
@@ -43,6 +45,8 @@ enum Step {
 pub(crate) struct OperationPlan {
     pub(crate) name: String,
     pub(crate) offset: usize,
+    /// Its index among the description's operations, releases included, which the standard calls it by.
+    index: usize,
     parameters: Vec<Parameter>,
     /// One step per parameter after the context.
     steps: Vec<Step>,
@@ -53,12 +57,13 @@ pub(crate) struct OperationPlan {
     refusal: Option<(usize, BlockShape)>,
 }
 
-/// What a call reaches beyond its plan: the definition's function and context, its releases, its binary and its
-/// holdings, and how a definition its answer carries is bound.
+/// What a call reaches beyond its plan: the definition, its description's calls and the operation's function, its
+/// releases, its binary and its holdings, and how a definition its answer carries is bound.
 pub(crate) struct CallTarget<'a> {
     pub(crate) layouts: &'a Layouts,
+    pub(crate) calls: &'a DescriptionCalls,
+    pub(crate) definition: usize,
     pub(crate) function: usize,
-    pub(crate) context: usize,
     pub(crate) releases: &'a BTreeMap<String, ReleaseCall>,
     pub(crate) mapping: &'a Mapping,
     pub(crate) holdings: &'a Arc<Holdings>,
@@ -93,19 +98,13 @@ fn shape_of(layouts: &Layouts, parameter: &Parameter) -> BlockShape {
 }
 
 impl OperationPlan {
-    /// Plans `operation`, refusing one this binding cannot call.
+    /// Plans `operation`, the description's operation at `index`, refusing one this binding cannot call.
     pub(crate) fn new(
         operation: &Operation,
+        index: usize,
         layouts: &Layouts,
     ) -> Result<OperationPlan, LayoutRefusal> {
         let parameters = &operation.parameters;
-        if parameters.len() > MOST_PARAMETERS {
-            return Err(format!(
-                "its operation {} takes {} parameters, beyond the {MOST_PARAMETERS} this binding calls",
-                operation.name,
-                parameters.len()
-            ));
-        }
         if parameters
             .first()
             .is_none_or(|first| first.kind != KIND_CONTEXT)
@@ -127,6 +126,7 @@ impl OperationPlan {
         let mut plan = OperationPlan {
             name: operation.name.clone(),
             offset: operation.offset,
+            index,
             parameters: parameters.clone(),
             steps: Vec::new(),
             input_names: Vec::new(),
@@ -218,8 +218,8 @@ impl OperationPlan {
         let mut arena = Arena::take();
         let blocks = self.blocks(&mut arena);
         let mut writer = Writer::new(target.layouts, target.holdings.library(), arena);
-        let slots = match self.slots(&mut writer, &blocks, inputs) {
-            Ok(slots) => slots,
+        let mut arguments = match self.arguments(&mut writer, &blocks, inputs) {
+            Ok(arguments) => arguments,
             Err(detail) => {
                 writer.arena.give_back();
                 return Err(self.mistake(detail));
@@ -241,14 +241,36 @@ impl OperationPlan {
                 fix: None,
             });
         };
-        // SAFETY: the function is this operation's, read from its definition's struct, its binary held mapped across
-        // the call; the slots follow the parameters' kinds, and every pointer among them lies in the call's arena or
-        // its blocks, which live past the call.
-        let status =
-            unsafe { invoke::call_operation(target.function, target.context, slots.as_slice()) };
-        let outcome = self.outcome(target, status, blocks, arena);
+        let invoked = target
+            .calls
+            .with_prepared(|calls| self.invoke(calls, target.definition, &mut arguments))
+            .unwrap_or_else(|detail| Err(self.mistake(detail)));
+        let outcome = match invoked {
+            Ok(status) => self.outcome(target, status, blocks, arena),
+            Err(failure) => self.finish(target, &blocks, arena, Err(failure)),
+        };
         drop(mapped);
         outcome
+    }
+
+    /// Makes the one native call, answering the status the operation returned, or the standard's when it made none.
+    fn invoke(
+        &self,
+        calls: &PreparedCalls,
+        definition: usize,
+        arguments: &mut Arguments,
+    ) -> Result<i32, DescribedCallError> {
+        // SAFETY: the definition is laid out by the description the calls were prepared from, its binary held mapped
+        // across the call; each argument points at a cell of its parameter's kind, and every pointer among them lies
+        // in the call's arena or its blocks, which live past the call.
+        unsafe { calls.invoke(definition, self.index, arguments.as_mut_slice()) }.map_err(
+            |status| {
+                self.mistake(format!(
+                    "the standard made no call of {}: status {status}",
+                    self.name
+                ))
+            },
+        )
     }
 
     /// The answer blocks and the refusal block, cut from the call's arena, each empty with its leading size set.
@@ -261,9 +283,14 @@ impl OperationPlan {
             }
             address
         };
-        let mut answers = [0; MOST_PARAMETERS];
+        let answers = block(&BlockShape {
+            bytes: self.answers.len().max(1) * size_of::<usize>(),
+            leading_size: None,
+        });
         for (answer, (_, shape)) in self.answers.iter().enumerate() {
-            answers[answer] = block(shape);
+            let address = block(shape);
+            // SAFETY: the table holds one address per answer.
+            unsafe { put(answers + answer * size_of::<usize>(), address) };
         }
         CallBlocks {
             answers,
@@ -271,37 +298,51 @@ impl OperationPlan {
         }
     }
 
-    fn slots<'a>(
+    /// The call's arguments as the standard takes them: one pointer per parameter after the context, each at a cell
+    /// of the call's arena holding that parameter's value, an answer's and the refusal's the address of its block.
+    fn arguments<'a>(
         &'a self,
         writer: &mut Writer<'a>,
         blocks: &CallBlocks,
         inputs: &'a Inputs,
-    ) -> Result<Slots, String> {
-        let mut slots = Slots {
-            slots: [Slot::Word(0); MOST_PARAMETERS],
-            count: self.steps.len(),
-        };
+    ) -> Result<Arguments, String> {
+        let count = self.steps.len();
+        let cells = writer.arena.block(count.max(1) * size_of::<u64>());
+        let cell = |position: usize| cells + position * size_of::<u64>();
         for (position, step) in self.steps.iter().enumerate() {
             let parameter = &self.parameters[position + 1];
             match step {
-                Step::Answer(answer) => {
-                    slots.slots[position] = Slot::Word(blocks.answers[*answer] as u64)
-                }
-                Step::Refusal => {
-                    slots.slots[position] = Slot::Word(blocks.refusal.unwrap_or(0) as u64)
-                }
+                // SAFETY: every cell is a word of the call's arena.
+                Step::Answer(answer) => unsafe { put(cell(position), blocks.answer(*answer)) },
+                // SAFETY: as above.
+                Step::Refusal => unsafe { put(cell(position), blocks.refusal.unwrap_or(0)) },
                 Step::Count => {}
                 Step::Input { count } => {
                     let (slot, counted) =
                         writer.input(&self.name, parameter, inputs.get(&*parameter.name))?;
-                    slots.slots[position] = slot;
+                    // SAFETY: as above; the slot follows the parameter's kind.
+                    unsafe { put_slot(cell(position), parameter.kind, slot) }?;
                     if let Some(count) = count {
-                        slots.slots[*count] = Slot::Word(counted as u64);
+                        let counter = &self.parameters[count + 1];
+                        // SAFETY: as above.
+                        unsafe {
+                            put_slot(cell(*count), counter.kind, Slot::Word(counted as u64))
+                        }?;
                     }
                 }
             }
         }
-        Ok(slots)
+        let pointers = writer.arena.block(count.max(1) * size_of::<*mut c_void>());
+        for position in 0..count {
+            // SAFETY: the block holds one pointer per parameter after the context.
+            unsafe {
+                put(
+                    pointers + position * size_of::<*mut c_void>(),
+                    cell(position),
+                )
+            };
+        }
+        Ok(Arguments { pointers, count })
     }
 
     fn outcome(
@@ -400,7 +441,7 @@ impl OperationPlan {
         };
         for (answer, (index, _)) in self.answers.iter().enumerate() {
             let parameter = &self.parameters[*index];
-            if let Some(value) = reader.answer(parameter, blocks.answers[answer])? {
+            if let Some(value) = reader.answer(parameter, blocks.answer(answer))? {
                 values.push_named(answer as u32, value);
             }
         }
@@ -424,7 +465,7 @@ impl OperationPlan {
                 .as_deref()
                 .and_then(|name| target.releases.get(name));
             if let Some(release) = release {
-                each(blocks.answers[answer], *release);
+                each(blocks.answer(answer), *release);
             }
         }
     }
@@ -474,21 +515,31 @@ impl OperationPlan {
     }
 }
 
-/// The answer blocks and the refusal block one call hands its provider, each in the call's arena.
-struct CallBlocks {
-    answers: [usize; MOST_PARAMETERS],
-    refusal: Option<usize>,
-}
-
-/// The slots of one call, one per parameter after the context.
-struct Slots {
-    slots: [Slot; MOST_PARAMETERS],
+/// One call's arguments: `count` pointers at `pointers`, a block of the call's arena, each at a cell of that arena.
+struct Arguments {
+    pointers: usize,
     count: usize,
 }
 
-impl Slots {
-    fn as_slice(&self) -> &[Slot] {
-        &self.slots[..self.count]
+impl Arguments {
+    fn as_mut_slice(&mut self) -> &mut [*mut c_void] {
+        // SAFETY: the call's arena keeps the block at its address until the call's end, and holds `count` pointers.
+        unsafe { std::slice::from_raw_parts_mut(self.pointers as *mut *mut c_void, self.count) }
+    }
+}
+
+/// The answer blocks and the refusal block one call hands its provider, each in the call's arena, the answers' addresses
+/// in a table of that arena, so a call allocates nothing for them.
+struct CallBlocks {
+    answers: usize,
+    refusal: Option<usize>,
+}
+
+impl CallBlocks {
+    /// The block of the answer at `index` in the plan's answers.
+    fn answer(&self, index: usize) -> usize {
+        // SAFETY: the table holds one address per answer of the plan, and lives as long as the call's arena.
+        unsafe { get(self.answers + index * size_of::<usize>()) }
     }
 }
 
@@ -615,15 +666,19 @@ mod tests {
             enums: Vec::new(),
             operations: Vec::new(),
             blocking: Vec::new(),
+            cancelled: Vec::new(),
+            cancelling: Vec::new(),
             definitions: Vec::new(),
         })
         .expect("an empty description lays out");
         let releases = BTreeMap::new();
         let holdings = Holdings::of_a_library();
+        let calls = DescriptionCalls::new(0, Mapping::Unowned, Holdings::of_a_library());
         let target = CallTarget {
             layouts: &layouts,
+            calls: &calls,
+            definition: 0,
             function: 0,
-            context: 0,
             releases: &releases,
             mapping: &Mapping::Unowned,
             holdings: &holdings,

@@ -108,6 +108,14 @@ impl Host {
         })
     }
 
+    /// The implementation of the capability `id` the plugin `plugin` itself provided and still provides, or `None`.
+    pub fn implementation_provided_by(&self, plugin: Handle, id: &str) -> Option<Object> {
+        if self.shared.is_destroy_called() {
+            return None;
+        }
+        self.shared.contexts.provided_by(plugin, id)
+    }
+
     /// The object the plugin `plugin` itself registered under `id` and still has registered, or `None`: a
     /// registration under the id by another plugin or by the host is never answered.
     pub fn service_registered_by(&self, plugin: Handle, id: &str) -> Option<Object> {

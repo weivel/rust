@@ -171,6 +171,20 @@ pub struct SeamContext {
     /// Appended: answers the enums of the contract a loaded library publishes for a capability as texts, each enum its
     /// name, its entry count, then each entry's name and number; absent for no contract.
     pub(super) capability_enums: Option<unsafe extern "C" fn(u64, SeamText, *const SeamAnswer)>,
+    /// Appended: the standard's `weivel_standard_closures_make` and `weivel_standard_closures_release` the host loaded,
+    /// absent when it loaded none, so a plugin's own copy of the crate makes its definitions with them.
+    pub(super) closures_make: Option<unsafe extern "C" fn()>,
+    pub(super) closures_release: Option<unsafe extern "C" fn()>,
+    /// Appended: the standard's `weivel_standard_calls_make`, `weivel_standard_calls_invoke` and
+    /// `weivel_standard_calls_release` the host loaded, absent when it loaded none, so a plugin's own copy of the crate
+    /// calls the definitions it binds through them.
+    pub(super) calls_make: Option<unsafe extern "C" fn()>,
+    pub(super) calls_invoke: Option<unsafe extern "C" fn()>,
+    pub(super) calls_release: Option<unsafe extern "C" fn()>,
+    /// Appended: tells the host that the plugin's object at the address is a C definition laid out by the checked
+    /// description at the second address, before it is provided, so the host checks and binds it from that description
+    /// and holds it to the capability's contract as any bound definition.
+    pub(super) offer_definition: Option<unsafe extern "C" fn(u64, usize, usize, *const SeamAnswer)>,
 }
 
 /// What the host hands an activate or a deactivate to finish it with: `data` the host's id for it, so a finish after
@@ -259,7 +273,42 @@ pub struct SeamEntry {
     pub(super) action_names: Option<unsafe extern "C" fn(*const c_void, *const SeamAnswer)>,
     /// Appended.
     pub(super) call: Option<EntryCall>,
+    /// Appended: tells the plugin the host let go of as many crossings as the count of its definition at the address.
+    pub(super) let_go: Option<unsafe extern "C" fn(*const c_void, usize, u64)>,
+    /// Appended: hands the plugin the host's objects table, which lives as long as the process.
+    pub(super) objects: Option<unsafe extern "C" fn(*const c_void, *const SeamObjects)>,
+    /// Appended: tells the plugin the binary the host's definition at the address lies in is about to close, while it
+    /// is still mapped, so the plugin releases what its binding of that definition got.
+    pub(super) unloading: Option<unsafe extern "C" fn(*const c_void, usize)>,
 }
+
+/// The host's definitions a plugin was handed in a value tree, each kept by the host until the plugin let go of every
+/// crossing of it. Each function takes first the plugin side's own `data`, so the host tells apart the plugins it
+/// crossed one to, and the definition's address: `call` calls one method of a host's methods by name, as the entry's
+/// `call` does; `let_go` ends as many crossings as its count; `hold` holds the binary a host's bound definition lies in mapped for one
+/// call or release, answering as the context's `hold` does, until the matching `unhold`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SeamObjects {
+    pub(super) size: u32,
+    pub(super) call: ObjectCall,
+    pub(super) let_go: unsafe extern "C" fn(*const c_void, usize, u64),
+    pub(super) hold: unsafe extern "C" fn(*const c_void, usize) -> u32,
+    pub(super) unhold: unsafe extern "C" fn(*const c_void, usize),
+    /// Appended: writes the standard's functions the host loaded into the [`STANDARD_FUNCTIONS`] places handed, each
+    /// NULL for one it loaded none of: `weivel_standard_closures_make` and `weivel_standard_closures_release`, then
+    /// `weivel_standard_calls_make`, `weivel_standard_calls_invoke` and `weivel_standard_calls_release`, so a plugin's
+    /// own copy of the crate makes and calls a definition crossed to it before any context reached it.
+    pub(super) standard: Option<unsafe extern "C" fn(*mut *mut c_void)>,
+}
+
+/// How many functions the objects table's `standard` writes.
+pub(super) const STANDARD_FUNCTIONS: usize = 5;
+
+/// The objects table's `call`: the plugin side's data, the definition's address, the method's name, the arguments'
+/// bytes and their count, whether arguments were handed at all, and the caller's answer.
+pub(super) type ObjectCall =
+    unsafe extern "C" fn(*const c_void, usize, SeamText, *const u8, usize, u32, *const SeamAnswer);
 
 /// The entry table's `call`: its data, the context's id, the object's address, the method's name, the arguments' bytes
 /// and their count, whether arguments were handed at all, and the caller's answer.
@@ -286,8 +335,15 @@ macro_rules! first_shape {
 /// Each table's first shape: the end of the fields it was first published with.
 pub(super) const ENTRY_FIRST_SHAPE: usize = first_shape!(SeamEntry, free);
 pub(super) const ENTRY_CALL_END: usize = first_shape!(SeamEntry, call);
+pub(super) const ENTRY_OBJECTS_END: usize = first_shape!(SeamEntry, objects);
+pub(super) const ENTRY_UNLOADING_END: usize = first_shape!(SeamEntry, unloading);
+pub(super) const OBJECTS_FIRST_SHAPE: usize = first_shape!(SeamObjects, unhold);
+pub(super) const OBJECTS_STANDARD_END: usize = first_shape!(SeamObjects, standard);
 pub(super) const CONTEXT_OFFER_METHODS_END: usize = first_shape!(SeamContext, offer_methods);
 pub(super) const CONTEXT_CAPABILITY_ENUMS_END: usize = first_shape!(SeamContext, capability_enums);
+pub(super) const CONTEXT_CLOSURES_END: usize = first_shape!(SeamContext, closures_release);
+pub(super) const CONTEXT_CALLS_END: usize = first_shape!(SeamContext, calls_release);
+pub(super) const CONTEXT_OFFER_DEFINITION_END: usize = first_shape!(SeamContext, offer_definition);
 
 /// Enums as the seam's texts carry them: each enum's name, its entry count, then each entry's name and number.
 pub(super) fn enum_texts(enums: &crate::context::DescribedEnums) -> Vec<String> {

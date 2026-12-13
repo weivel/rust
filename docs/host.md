@@ -115,9 +115,25 @@ alone, so one made while the plugin's context lived is let go of after the host 
 
 A plugin's object that is a `Methods` crosses with its names, told to the host through `offer_methods` before it is
 registered or provided, so the host's `ForeignObject` for it offers each, a call back across the seam to the plugin's
-object by its address through its context; the entry's actions cross the same way, the entry table answering their
+object by its address through its context. A `BoundDefinition` a plugin bound from C crosses with its description,
+told through `offer_definition` before it is provided, which the host checks with its own description check and binds,
+so the capability's contract holds it as any bound definition. That binding is a crossing as a tree's is: the plugin
+keeps the definition, and its entry stays loaded, until the host lets go of the binding, and once the host releases the
+plugin a call through it answers `Unloaded` and what was got through it is released while the plugin is still mapped.
+The entry's actions cross the same way, the entry table answering their
 names and calling one. A method's arguments and its answer cross as a value tree in the seam's own encoding of bytes,
-never JSON, and a contract's refusal crosses whole, its capability and operation kept.
+never JSON, and a contract's refusal crosses whole, its capability and operation kept. A definition in a tree crosses as
+the addresses of its C struct and of its description, which the far side binds, both sides lying in one process, and
+methods cross as the address their side keeps them at and their names, which the far side calls back. Each side keeps
+what it crossed, once per pointer and counted per crossing, and the far side keeps one stand-in per address, counted
+per crossing it read, so a definition handed twice is the same stand-in; once that stand-in is dropped the far side
+tells how many crossings it stood for, through the entry table's `let_go` or the objects table's, and the keeping
+ends whatever became of the context it crossed through, so an entry's actions take and answer definitions too. A plugin reaches the host's through the objects table the host
+hands its entry at the load, which calls a host's methods, lets go of a crossing, and holds the binary a host's bound
+definition lies in for each call. A plugin's binding of a host's definition so answers unloaded once its library has
+closed, and before it closes the host tells each plugin holding one through the entry table's `unloading`, so what that
+binding got is released while the binary is still mapped, and a host's stand-in of a plugin's definition holds the plugin's entry, so its library stays open while the
+host holds one.
 
 Each table is led by its `size`. A side refuses a table below its first shape, the fields it was first published with,
 reads a later field only where the other side's `size` reaches past it, and never reads past that `size`, so either side

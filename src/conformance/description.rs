@@ -590,7 +590,7 @@ impl Kept {
 
 fn tree_json(tree: &Tree) -> Json {
     match tree {
-        Tree::Null => Json::Null,
+        Tree::Null | Tree::Definition(_) => Json::Null,
         Tree::Boolean(boolean) => Json::Bool(*boolean),
         Tree::Number(number) => Json::Number(*number),
         Tree::Text(text) => Json::Text(text.clone()),

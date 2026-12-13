@@ -193,6 +193,21 @@ impl LoadedLibrary {
             .cloned()
     }
 
+    /// The address of the `weivel_standard_description` of the contract it publishes for `capability`, valid while it
+    /// is loaded; `None` for a capability it publishes no contract for, or once it is unloaded.
+    pub(crate) fn contract_description(&self, capability: &str) -> Option<usize> {
+        let contract = self
+            .declaration()
+            .contracts
+            .iter()
+            .find(|contract| contract.capability == capability)?;
+        let binary = self.inner.lifetime.binary()?;
+        binary
+            .described(&contract.description, 0)
+            .ok()
+            .map(|described| described.description_address())
+    }
+
     /// Whether it declares the service `id`, other than one it withholds, and has not been unloaded.
     pub(super) fn declares(&self, id: &str) -> bool {
         locked(&self.inner.registrations).is_some()
@@ -389,6 +404,33 @@ impl Host {
             locked(&library.inner.contracts).push(contract.capability.clone());
         }
         Ok(())
+    }
+
+    /// Binds `definition`, a C definition made elsewhere, by the contract `library` publishes for `capability`, as the
+    /// library's own described services are bound: its calls hold the library mapped, everything got through it is
+    /// among the library's holdings, and it crosses the plugin seam with its description. Its caller hands only a
+    /// definition laid out by that contract that stays callable until the library is unloaded.
+    pub(crate) fn bind_by_contract(
+        &self,
+        library: &LoadedLibrary,
+        capability: &str,
+        definition: usize,
+    ) -> Result<BoundDefinition, Answer> {
+        let contract = library
+            .declaration()
+            .contracts
+            .iter()
+            .find(|contract| contract.capability == capability)
+            .ok_or_else(|| {
+                Answer::Mistake(format!(
+                    "the library publishes no contract for {capability}"
+                ))
+            })?;
+        let binary = library.inner.lifetime.binary().ok_or(Answer::Destroyed)?;
+        let described = binary.described(&contract.description, definition)?;
+        self.shared.seam.remember_described(&described, &binary);
+        let mapping = Mapping::Library(Arc::downgrade(&binary));
+        bind_described(&described, mapping, library.inner.holdings.clone()).map_err(Answer::Mistake)
     }
 
     fn definition(

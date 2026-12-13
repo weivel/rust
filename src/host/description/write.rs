@@ -71,6 +71,8 @@ pub(crate) struct Writer<'a> {
     pub(crate) layouts: &'a Layouts,
     pub(crate) library: u64,
     pub(crate) arena: Arena,
+    /// Whether it writes a served call's answers, where a definition may lie at any depth and is kept with the arena.
+    answers: bool,
     places: Stack<Place<'a>>,
     fills: Stack<Fill<'a>>,
 }
@@ -83,8 +85,17 @@ impl<'a> Writer<'a> {
             layouts,
             library,
             arena,
+            answers: false,
             places: Stack::new(),
             fills: Stack::new(),
+        }
+    }
+
+    /// A writer of a served call's answers into `arena`, which keeps every definition it writes alive.
+    pub(crate) fn answering(layouts: &'a Layouts, arena: Arena) -> Writer<'a> {
+        Writer {
+            answers: true,
+            ..Writer::new(layouts, 0, arena)
         }
     }
 
@@ -142,6 +153,71 @@ impl<'a> Writer<'a> {
             root,
             0,
         )?;
+        self.fill_all()?;
+        Ok((Slot::Word(reached.address as u64), reached.count))
+    }
+
+    /// Writes `value` as the answer of `parameter` of `operation` into `block`, the empty place its caller handed for
+    /// it: a struct or a value tree in place, a text, a handle or a scalar as the word the place holds. Answers how many
+    /// it counts, for the answer counting it.
+    ///
+    /// # Safety
+    /// `block` is an empty answer of the parameter's kind, writable for the whole of it.
+    pub(crate) unsafe fn answer(
+        &mut self,
+        operation: &'a str,
+        parameter: &'a Parameter,
+        value: &'a Value,
+        block: usize,
+    ) -> Result<usize, String> {
+        let spelled_answer = || format!("{operation}'s {}", parameter.name);
+        if let Some(slot) = scalar_slot(parameter.kind, Some(value), &spelled_answer)? {
+            // SAFETY: as the caller promised.
+            return unsafe { put_slot(block, parameter.kind, slot) }.map(|()| 0);
+        }
+        let root = self.place(
+            None,
+            Step::Input {
+                operation,
+                parameter: &parameter.name,
+            },
+        );
+        let type_name = parameter.type_name.as_deref();
+        let mut count = 0;
+        match (parameter.kind, value) {
+            (KIND_POINTER, Value::Struct(members)) => {
+                let laid_out = struct_of(self.layouts, type_name, &|| self.spelled(root))?;
+                self.fills.push(Fill::Struct {
+                    address: block,
+                    laid_out,
+                    members,
+                    place: root,
+                    depth: 0,
+                });
+            }
+            (KIND_VALUE, Value::Tree(tree)) => self.fills.push(Fill::Node {
+                address: block + offset_of!(abi::ValueTree, root),
+                tree,
+                place: root,
+                depth: 0,
+            }),
+            (KIND_VALUE, Value::NoValue) => {}
+            (KIND_HANDLE, Value::U64(handle)) => {
+                // SAFETY: as the caller promised, a pointer's place.
+                unsafe { put(block, *handle as usize) };
+            }
+            (kind, value) => {
+                let reached =
+                    self.reached(kind, parameter.element, type_name, Some(value), root, 0)?;
+                // SAFETY: as the caller promised, a pointer's place.
+                unsafe { put(block, reached.address) };
+                count = reached.count;
+            }
+        }
+        self.fill_all().map(|()| count)
+    }
+
+    fn fill_all(&mut self) -> Result<(), String> {
         while let Some(fill) = self.fills.pop() {
             match fill {
                 Fill::Struct {
@@ -159,7 +235,7 @@ impl<'a> Writer<'a> {
                 } => self.write_node(address, tree, place, depth)?,
             }
         }
-        Ok((Slot::Word(reached.address as u64), reached.count))
+        Ok(())
     }
 
     fn reached(
@@ -197,6 +273,33 @@ impl<'a> Writer<'a> {
                     .map_err(|why| format!("{}: {why}", self.spelled(place)))?;
                 self.arena.handles.push(using);
                 Ok(Reached { address, count: 0 })
+            }
+            (KIND_DEFINITION, Value::Handed(handed))
+                if self.answers && Some(handed.name()) == type_name =>
+            {
+                self.arena.definitions.push(Value::Handed(handed.clone()));
+                Ok(Reached {
+                    address: handed.address(),
+                    count: 0,
+                })
+            }
+            (KIND_DEFINITION, Value::Definition(bound))
+                if self.answers && Some(bound.name()) == type_name =>
+            {
+                self.arena
+                    .definitions
+                    .push(Value::Definition(bound.clone()));
+                Ok(Reached {
+                    address: bound.address(),
+                    count: 0,
+                })
+            }
+            (KIND_DEFINITION, Value::Handed(_) | Value::Definition(_)) if self.answers => {
+                Err(format!(
+                    "{} answers a {}, and was answered another definition",
+                    self.spelled(place),
+                    type_name.unwrap_or_default()
+                ))
             }
             (KIND_DEFINITION, Value::Handed(handed))
                 if Some(handed.name()) == type_name && depth == 0 =>
@@ -477,6 +580,12 @@ impl<'a> Writer<'a> {
                 node.kind = abi::VALUE_RECORD;
                 node.entries = self.entries(entries, place, depth)? as *const ValueEntry;
                 node.count = entries.len();
+            }
+            Tree::Definition(_) => {
+                return Err(format!(
+                    "{} holds a definition, which a value of value.h does not hold",
+                    self.spelled(place)
+                ));
             }
         }
         // SAFETY: a value node's place lies inside a block sized for it.
