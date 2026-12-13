@@ -369,28 +369,6 @@ impl NativeContract {
         self.binding.description().operations.get(index as usize)
     }
 
-    /// Whether a cancel of the description names the operation at `index` as the one it cancels, which a dropped
-    /// connection runs the cancel of.
-    pub(crate) fn is_cancelled(&self, index: u32) -> bool {
-        self.operation(index).is_some_and(|operation| {
-            self.binding
-                .description()
-                .cancelled
-                .contains(&operation.name)
-        })
-    }
-
-    /// Whether a cancel of the description names the operation at `index` as the one that cancels, which a contract
-    /// says never blocks.
-    pub(crate) fn is_cancelling(&self, index: u32) -> bool {
-        self.operation(index).is_some_and(|operation| {
-            self.binding
-                .description()
-                .cancelling
-                .contains(&operation.name)
-        })
-    }
-
     /// What the operation at `index` returns, as its description says.
     pub(super) fn returns(&self, index: u32) -> Option<u32> {
         self.operation(index).map(|operation| operation.returns)

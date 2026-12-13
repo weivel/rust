@@ -53,6 +53,7 @@ fn wire_layouts() -> Vec<StructLayout> {
             size as "size", context as "context", mirror as "mirror", withdrawn as "withdrawn",
             provider_idle as "provider_idle", ended as "ended", log as "log", listed as "listed",
             connected as "connected", serve as "serve", release as "release", let_go as "let_go",
+            cancels_ran as "cancels_ran",
         }),
         named_layout!(DriverOptions as "weivel_standard_wire_driver_options" {
             size as "size", callbacks as "callbacks", limits as "limits", bounds as "bounds",

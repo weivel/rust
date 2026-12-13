@@ -11,7 +11,7 @@ use crate::core::LoadFailure;
 use crate::core::binary::SharedLibrary;
 
 /// `WEIVEL_STANDARD_WIRE_ENGINE_VERSION` this binding is built against.
-pub(crate) const ENGINE_VERSION: u32 = 7;
+pub(crate) const ENGINE_VERSION: u32 = 8;
 pub(crate) const ENGINE_DONE: u32 = 0;
 pub(crate) const SERVED_BY_HOST_NATIVE: u32 = 3;
 pub(crate) const MIRROR_ACTIVE: u32 = 1;
@@ -55,6 +55,7 @@ pub(crate) struct DriverCallbacks {
     pub(crate) serve: Option<ServeCallback>,
     pub(crate) release: Option<ReleaseCallback>,
     pub(crate) let_go: Option<unsafe extern "C" fn(*mut c_void, u64, u64, u64)>,
+    pub(crate) cancels_ran: Option<unsafe extern "C" fn(*mut c_void, u64)>,
 }
 
 /// `weivel_standard_wire_driver_options`.

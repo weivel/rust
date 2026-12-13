@@ -25,7 +25,7 @@
       "at": [
         "github:1456093642"
       ],
-      "version": 8
+      "version": 9
     }
   ],
   "dependencies": [
@@ -42,7 +42,7 @@
       "at": [
         "github:1456093642"
       ],
-      "commit": "dfa5f4ccdb0b507b25ea94085832dff6b4ec7051",
+      "commit": "6b6edfb85c91bf1f15f93ed01c5fbd124569a5b6",
       "path": "siblings/standard"
     },
     {

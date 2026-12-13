@@ -8,7 +8,7 @@
 mod mirrors;
 mod providers;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -73,12 +73,11 @@ struct State {
     mirrors: BTreeMap<u64, Mirror>,
     accepted: Vec<u64>,
     next_token: u64,
-    /// How many cancels are being served in a HOST_NATIVE provider now.
-    cancelling: usize,
-    /// How many cancels a HOST_NATIVE provider began to serve in the run so far.
-    cancels_begun: u64,
-    /// How many calls a cancel can end are being served in a HOST_NATIVE provider now.
-    cancellable: usize,
+    /// Each connection the run's end ended.
+    ended_by_run: BTreeSet<u64>,
+    /// Each connection whose drop the driver said ran every cancel it queued, kept for the run's life since that
+    /// report may come before the run's end asks for it.
+    cancels_ran: BTreeSet<u64>,
 }
 
 /// The driver and its engine, made once, which every thread the driver runs calls through.
@@ -282,6 +281,7 @@ fn callbacks_of(shared: &Arc<Shared>) -> DriverCallbacks {
         serve: Some(providers::on_serve),
         release: Some(providers::on_release),
         let_go: None,
+        cancels_ran: Some(providers::on_cancels_ran),
     }
 }
 
@@ -587,7 +587,12 @@ impl Crossing {
 
     /// Ends every connection the run's exports accepted that has not ended.
     fn ends_accepted(&self) {
-        let accepted = locked(&self.shared.state).accepted.clone();
+        let accepted = {
+            let mut state = locked(&self.shared.state);
+            let accepted = state.accepted.clone();
+            state.ended_by_run.extend(accepted.iter().copied());
+            accepted
+        };
         self.shared.with_wire(|wire| {
             for connection in accepted {
                 // SAFETY: the driver lives until destroy.

@@ -4,7 +4,7 @@
 
 use std::ffi::{CString, c_char, c_void};
 use std::sync::{Arc, Weak};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::{Crossing, IDLE_WARNING, Provider, Served, Shared, State, locked};
 use crate::context::{CapabilityWatcher, Object};
@@ -41,10 +41,6 @@ pub(super) unsafe extern "C" fn on_serve(
         .get(&token)
         .and_then(|served| served.get(capability as usize))
         .cloned();
-    let kind = served.as_ref().map_or(CancelKind::Neither, |served| {
-        CancelKind::of(&served.contract, operation)
-    });
-    shared.changed(|state| kind.begins(state));
     let status = match served {
         // SAFETY: a HOST_NATIVE SERVE's native arguments are one pointer per parameter, the engine's until answered.
         Some(served) => unsafe {
@@ -63,54 +59,6 @@ pub(super) unsafe extern "C" fn on_serve(
             "A call another program made into a provider of this one was answered {status} and the wire refused the \
              answer: outcome {outcome}"
         ));
-    }
-    shared.changed(|state| kind.ends(state));
-}
-
-/// Whether the run's end still waits, `elapsed` into its wait, for a cancel: one being served, or one of the `expected`
-/// begun that has not begun yet while a call it would cancel is still served, for one warning interval at most.
-fn waits_for_cancels(state: &State, expected: u64, elapsed: Duration) -> bool {
-    let awaiting_a_start =
-        state.cancels_begun < expected && state.cancellable > 0 && elapsed < IDLE_WARNING;
-    state.cancelling > 0 || awaiting_a_start
-}
-
-/// What a served call is to a cancel of its description.
-#[derive(Clone, Copy)]
-enum CancelKind {
-    Cancelling,
-    Cancellable,
-    Neither,
-}
-
-impl CancelKind {
-    fn of(contract: &NativeContract, operation: u32) -> CancelKind {
-        if contract.is_cancelling(operation) {
-            CancelKind::Cancelling
-        } else if contract.is_cancelled(operation) {
-            CancelKind::Cancellable
-        } else {
-            CancelKind::Neither
-        }
-    }
-
-    fn begins(self, state: &mut State) {
-        match self {
-            CancelKind::Cancelling => {
-                state.cancelling += 1;
-                state.cancels_begun += 1;
-            }
-            CancelKind::Cancellable => state.cancellable += 1,
-            CancelKind::Neither => {}
-        }
-    }
-
-    fn ends(self, state: &mut State) {
-        match self {
-            CancelKind::Cancelling => state.cancelling -= 1,
-            CancelKind::Cancellable => state.cancellable -= 1,
-            CancelKind::Neither => {}
-        }
     }
 }
 
@@ -134,6 +82,22 @@ pub(super) unsafe extern "C" fn on_release(
             .contract
             .release(&served.methods, operation, released);
     }
+}
+
+/// Hears that every cancel the drop of `connection` queued has finished, on the driver's release thread.
+pub(super) unsafe extern "C" fn on_cancels_ran(context: *mut c_void, connection: u64) {
+    Shared::shared_of(context).changed(|state| {
+        state.cancels_ran.insert(connection);
+    });
+}
+
+/// The first connection the run's end ended whose drop has not yet reported its cancels ran.
+fn awaiting_cancels(state: &State) -> Option<u64> {
+    state
+        .ended_by_run
+        .difference(&state.cancels_ran)
+        .next()
+        .copied()
 }
 
 pub(super) unsafe extern "C" fn on_provider_idle(context: *mut c_void, provider: u64) {
@@ -460,43 +424,28 @@ impl Crossing {
     pub(in crate::program) fn stop_serving(&self) {
         self.stops_watching();
         self.withdraws(None);
-        let expected = self.cancels_expected();
         self.ends_accepted();
-        self.awaits_cancels(expected);
+        self.awaits_cancels_ran();
     }
 
-    /// The count of cancels begun the run reaches once each call a cancel can end, served now, has had its cancel
-    /// begun.
-    fn cancels_expected(&self) -> u64 {
-        let state = locked(&self.shared.state);
-        state.cancels_begun + state.cancellable as u64
-    }
-
-    /// Waits for the cancels the run's ended connections ran, which reach the provider only while its plugin is still
-    /// active, so the run deactivates its plugins after; never for the calls they cancel, which a provider ending
-    /// them on its cancel or its deactivation ends.
-    ///
-    /// @implNote The driver hands a cancel to a pool thread with no callback before `serve`, so a cancel is counted
-    /// from its `serve`: one the run expects is waited for until its `serve` begins, while a call it would cancel is
-    /// still served, for one warning interval, past which it was refused (at the pool's ceiling, say) and the run goes
-    /// on. A cancel that has begun never blocks, as its contract says, and is waited for with a warning after each
-    /// interval.
-    fn awaits_cancels(&self, expected: u64) {
+    /// Waits until the driver says each connection the run's end ended ran every cancel its drop queued, which reaches
+    /// the provider only while its plugin is still active, so the run deactivates its plugins after; never for the calls
+    /// they cancel, which a provider ending them on its cancel or its deactivation ends.
+    fn awaits_cancels_ran(&self) {
         let shared = &self.shared;
-        let started = Instant::now();
-        let mut warns_at = started + IDLE_WARNING;
+        let mut warns_at = Instant::now() + IDLE_WARNING;
         let mut state = locked(&shared.state);
         loop {
-            if !waits_for_cancels(&state, expected, started.elapsed())
-                || locked(&shared.wire).is_none()
-            {
+            let Some(connection) = awaiting_cancels(&state) else {
+                return;
+            };
+            if locked(&shared.wire).is_none() {
                 return;
             }
             if Instant::now() >= warns_at {
                 shared.log.warn(format!(
-                    "The run waits for {} cancel(s) a dropped connection ran to answer before it deactivates its \
-                     plugins",
-                    state.cancelling
+                    "The run waits for the cancels the drop of connection {connection} ran to answer before it \
+                     deactivates its plugins"
                 ));
                 warns_at = Instant::now() + IDLE_WARNING * 12;
             }
@@ -520,38 +469,16 @@ impl Crossing {
 mod tests {
     use super::*;
 
-    /// The state once a cancellable call began, a dropped connection's cancel of it began and answered, and the call
-    /// itself goes on, as a provider whose cancel finds nothing to end leaves it.
-    fn cancel_answered_call_going_on() -> (State, u64) {
-        let mut state = State::default();
-        CancelKind::Cancellable.begins(&mut state);
-        let expected = state.cancels_begun + state.cancellable as u64;
-        CancelKind::Cancelling.begins(&mut state);
-        CancelKind::Cancelling.ends(&mut state);
-        (state, expected)
-    }
-
     #[test]
-    fn the_runs_end_never_waits_for_a_call_its_cancel_left_running() {
-        let (state, expected) = cancel_answered_call_going_on();
-        assert!(!waits_for_cancels(&state, expected, Duration::ZERO));
-    }
-
-    #[test]
-    fn the_runs_end_waits_for_a_cancel_being_served() {
-        let (mut state, expected) = cancel_answered_call_going_on();
-        CancelKind::Cancelling.begins(&mut state);
-        assert!(waits_for_cancels(&state, expected, IDLE_WARNING * 20));
-    }
-
-    #[test]
-    fn the_runs_end_waits_one_interval_for_an_expected_cancel_to_begin() {
-        let mut state = State::default();
-        CancelKind::Cancellable.begins(&mut state);
-        let expected = state.cancels_begun + state.cancellable as u64;
-        assert!(waits_for_cancels(&state, expected, Duration::ZERO));
-        assert!(!waits_for_cancels(&state, expected, IDLE_WARNING));
-        CancelKind::Cancellable.ends(&mut state);
-        assert!(!waits_for_cancels(&state, expected, Duration::ZERO));
+    fn the_runs_end_waits_for_each_connection_it_ended_until_its_cancels_ran() {
+        let shared = Shared::of_host(super::super::mirrors::tests::core_host());
+        let context = Arc::as_ptr(&shared).cast_mut().cast();
+        // SAFETY: the context is the shared state, alive across the calls.
+        unsafe { on_cancels_ran(context, 3) };
+        shared.changed(|state| state.ended_by_run.extend([3, 5]));
+        assert_eq!(awaiting_cancels(&locked(&shared.state)), Some(5));
+        // SAFETY: as above.
+        unsafe { on_cancels_ran(context, 5) };
+        assert_eq!(awaiting_cancels(&locked(&shared.state)), None);
     }
 }

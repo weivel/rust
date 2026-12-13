@@ -77,7 +77,7 @@ tells the provider that holds a NUL is written with each NUL as `\0`, so a C tex
 A plan with `exports` or `imports` is carried through the standard's driver (`weivel/wire_driver.h`), which runs every
 thread and whose engine (`weivel/wire_engine.h`) owns every byte that crosses, so the program writes no wire code; the
 code is in [src/program/crossing/](source/src/program/crossing/README.md). Once the bus is made the program makes the driver,
-refusing an engine table older than version 5, hands the engine the contract of each capability a loaded library
+refusing an engine table older than version 8, hands the engine the contract of each capability a loaded library
 publishes, the first library winning, registers and listens at each export, and connects to each import; what fails
 is logged and left out. Before the first plugin is activated it waits until each import's list was read and every
 mirror of it settled, or its connection ended, or a stop was requested.
@@ -108,10 +108,10 @@ provider's own are. An answered definition lives with the answer it lies in, as 
 (`Host::host_context`), so a provider whose plugin leaves ACTIVE mid-run, quarantined or released, is withdrawn on the
 core's word that its implementation left. Before `stop` the program stops those watches, withdraws every
 provider and ends every connection its exports accepted, which fails each call waiting on one at once and runs the
-cancel a description names (`@cancels`) for each call served on it; it waits until every such cancel has answered,
-since a cancel reaches its provider only while its plugin is active, but never for the calls they cancel, warning after
-5 seconds and every 60 after that, and gives a cancel that has not begun 5 seconds, past which it was refused (at the
-pool's ceiling, say); then it releases the plan's plugins,
+cancel a description names (`@cancels`) for each call served on it; it waits until the driver reports (`cancels_ran`)
+that each connection it ended ran every cancel its drop queued, since a cancel reaches its provider only while its
+plugin is active, but never for the calls they cancel, warning after 5 seconds and every 60 after that; then it
+releases the plan's plugins,
 whose deactivation ends what each still serves, and only then waits until each provider
 is idle, since a call served in flight ends only when its provider does. It then ends every import, waits until each
 ended and every mirror was forgotten, releases every mirror plugin still held and destroys the driver.

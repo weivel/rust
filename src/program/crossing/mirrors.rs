@@ -323,11 +323,11 @@ pub(super) fn release_every(shared: &Shared) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::host::{Host, HostOptions, HostScheduler};
 
-    fn core_host() -> Host {
+    pub(in crate::program::crossing) fn core_host() -> Host {
         let library = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("build")
             .join("native")
