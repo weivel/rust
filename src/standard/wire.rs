@@ -11,7 +11,7 @@ use crate::core::LoadFailure;
 use crate::core::binary::SharedLibrary;
 
 /// `WEIVEL_STANDARD_WIRE_ENGINE_VERSION` this binding is built against.
-pub(crate) const ENGINE_VERSION: u32 = 6;
+pub(crate) const ENGINE_VERSION: u32 = 7;
 pub(crate) const ENGINE_DONE: u32 = 0;
 pub(crate) const SERVED_BY_HOST_NATIVE: u32 = 3;
 pub(crate) const MIRROR_ACTIVE: u32 = 1;

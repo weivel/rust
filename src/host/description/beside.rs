@@ -299,6 +299,8 @@ mod tests {
             answered_by: None,
             borrowing: std::ptr::null(),
             borrowing_count: 0,
+            cancels: std::ptr::null(),
+            cancel_count: 0,
         }))
     }
 

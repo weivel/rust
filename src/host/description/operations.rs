@@ -615,6 +615,7 @@ mod tests {
             enums: Vec::new(),
             operations: Vec::new(),
             blocking: Vec::new(),
+            cancelled: Vec::new(),
             definitions: Vec::new(),
         })
         .expect("an empty description lays out");

@@ -121,6 +121,12 @@ fn description_layouts() -> Vec<StructLayout> {
             name as "name", offset as "offset", returns as "returns", parameters as "parameters",
             parameter_count as "parameter_count",
         }),
+        named_layout!(abi::DescribedCopy as "weivel_standard_described_copy" {
+            to as "to", from as "from",
+        }),
+        named_layout!(abi::DescribedCancel as "weivel_standard_described_cancel" {
+            operation as "operation", cancelled as "cancelled", copies as "copies", copy_count as "copy_count",
+        }),
         named_layout!(HostExport as "weivel_standard_host_export" {
             capabilities as "capabilities", capability_count as "capability_count", endpoint as "endpoint",
             secret as "secret", secret_length as "secret_length",
@@ -130,7 +136,8 @@ fn description_layouts() -> Vec<StructLayout> {
             enums as "enums", enum_count as "enum_count", operations as "operations",
             operation_count as "operation_count", blocking as "blocking", blocking_count as "blocking_count",
             definitions as "definitions", definition_count as "definition_count", answered_by as "answered_by",
-            borrowing as "borrowing", borrowing_count as "borrowing_count",
+            borrowing as "borrowing", borrowing_count as "borrowing_count", cancels as "cancels",
+            cancel_count as "cancel_count",
         }),
     ]
 }

@@ -67,6 +67,7 @@ mod tests {
             }],
             operations: Vec::new(),
             blocking: Vec::new(),
+            cancelled: Vec::new(),
             definitions: Vec::new(),
         }
     }

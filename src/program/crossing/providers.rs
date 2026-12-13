@@ -41,6 +41,12 @@ pub(super) unsafe extern "C" fn on_serve(
         .get(&token)
         .and_then(|served| served.get(capability as usize))
         .cloned();
+    let cancelled = served
+        .as_ref()
+        .is_some_and(|served| served.contract.is_cancelled(operation));
+    if cancelled {
+        shared.changed(|state| state.serving_cancelled += 1);
+    }
     let status = match served {
         // SAFETY: a HOST_NATIVE SERVE's native arguments are one pointer per parameter, the engine's until answered.
         Some(served) => unsafe {
@@ -59,6 +65,9 @@ pub(super) unsafe extern "C" fn on_serve(
             "A call another program made into a provider of this one was answered {status} and the wire refused the \
              answer: outcome {outcome}"
         ));
+    }
+    if cancelled {
+        shared.changed(|state| state.serving_cancelled -= 1);
     }
 }
 
@@ -409,6 +418,21 @@ impl Crossing {
         self.stops_watching();
         self.withdraws(None);
         self.ends_accepted();
+        self.awaits_cancelled_calls();
+    }
+
+    /// Waits until every served call whose operation a cancel names has answered, once the run's connections ended:
+    /// each one's drop ran that cancel, which reaches the provider only while its plugin is still active, so the run
+    /// deactivates its plugins after. A call no cancel names is left to its plugin's deactivation to end.
+    fn awaits_cancelled_calls(&self) {
+        let mut state = locked(&self.shared.state);
+        while state.serving_cancelled > 0 && locked(&self.shared.wire).is_some() {
+            state = self
+                .shared
+                .changed
+                .wait(state)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
     }
 
     /// Waits until every provider is idle, once the run's plugins were released. It follows the release rather than

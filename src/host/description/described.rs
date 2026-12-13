@@ -67,6 +67,8 @@ pub(crate) struct Description {
     pub(crate) enums: Vec<Enum>,
     pub(crate) operations: Vec<Operation>,
     pub(crate) blocking: Vec<String>,
+    /// The operations a cancel names as the one it cancels, which a dropped connection cancels as it ends.
+    pub(crate) cancelled: Vec<String>,
     pub(crate) definitions: Vec<Description>,
 }
 

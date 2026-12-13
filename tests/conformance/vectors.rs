@@ -206,6 +206,7 @@ layer_vectors! {
     a_scope_service_without_a_description_refuses_its_plugin => "host/a-scope-service-without-a-description-refuses-its-plugin",
     two_plugins_given_one_id_each_hear_their_own_name => "host/two-plugins-given-one-id-each-hear-their-own-name",
     a_cancel_reaches_a_blocking_call_in_flight => "host/wire/a-cancel-reaches-a-blocking-call-in-flight",
+    a_dropped_connection_cancels_the_wait_it_serves => "host/wire/a-dropped-connection-cancels-the-wait-it-serves",
     a_dropped_connection_releases_its_handles => "host/wire/a-dropped-connection-releases-its-handles",
     a_mirror_provider_answers => "host/wire/a-mirror-provider-answers",
     a_stream_is_read_to_its_end => "host/wire/a-stream-is-read-to-its-end",

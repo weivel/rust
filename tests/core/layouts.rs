@@ -194,6 +194,8 @@ fn the_crate_declares_every_struct_of_the_standard_it_reads_and_writes() {
         "weivel_standard_described_enum",
         "weivel_standard_described_parameter",
         "weivel_standard_described_operation",
+        "weivel_standard_described_copy",
+        "weivel_standard_described_cancel",
         "weivel_standard_host_export",
         "weivel_standard_description",
         "weivel_standard_value",
