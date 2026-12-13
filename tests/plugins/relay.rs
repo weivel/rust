@@ -20,7 +20,6 @@ const POLL: Duration = Duration::from_millis(10);
 /// One `wait` in flight.
 struct Waiting {
     cancelled: bool,
-    ended: bool,
 }
 
 /// One run `count` answered: its end and the next count.
@@ -176,16 +175,10 @@ impl Relay {
 
     fn wait(&self, arguments: Option<&Tree>) -> MethodResult {
         let ticket = number_in(arguments, "ticket");
-        self.state().waits.insert(
-            ticket,
-            Waiting {
-                cancelled: false,
-                ended: false,
-            },
-        );
-        (self.info)(&format!("waiting {ticket}"));
         let deadline = Instant::now() + WAIT_BOUND;
         let mut state = self.state();
+        state.waits.insert(ticket, Waiting { cancelled: false });
+        (self.info)(&format!("waiting {ticket}"));
         let detail = loop {
             if state
                 .waits
@@ -207,37 +200,23 @@ impl Relay {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .0;
         };
-        if let Some(waiting) = state.waits.get_mut(&ticket) {
-            waiting.ended = true;
-        }
-        self.changed.notify_all();
+        state.waits.remove(&ticket);
         Err(detail)
     }
 
+    /// Tells the wait of the ticket it names to end and answers at once, as a cancel never blocks.
     fn cancel(&self, arguments: Option<&Tree>) -> MethodResult {
         let ticket = number_in(arguments, "ticket");
-        let mut state = self.state();
-        let Some(waiting) = state
+        let signalled = self
+            .state()
             .waits
             .get_mut(&ticket)
-            .filter(|waiting| !waiting.ended)
-        else {
+            .map(|waiting| waiting.cancelled = true)
+            .is_some();
+        if !signalled {
             return record(vec![("cancelled", count_of(0))]);
-        };
-        waiting.cancelled = true;
-        self.changed.notify_all();
-        while state
-            .waits
-            .get(&ticket)
-            .is_some_and(|waiting| !waiting.ended)
-        {
-            state = self
-                .changed
-                .wait(state)
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
         }
-        state.waits.remove(&ticket);
-        drop(state);
+        self.changed.notify_all();
         (self.info)(&format!("cancelled {ticket}"));
         record(vec![("cancelled", count_of(1))])
     }
