@@ -162,6 +162,7 @@ type DriverConnect = unsafe extern "C" fn(
     *mut StandardRefusal,
 ) -> u32;
 type DriverEnd = unsafe extern "C" fn(*mut Driver, u64) -> u32;
+type DriverAccepted = unsafe extern "C" fn(*mut Driver, u64, *mut u64, usize, *mut usize) -> u32;
 type DriverDestroy = unsafe extern "C" fn(*mut Driver);
 type RefusalRelease = unsafe extern "C" fn(*mut StandardRefusal);
 
@@ -173,6 +174,7 @@ pub(crate) struct WireFunctions {
     pub(crate) listen: DriverListen,
     pub(crate) connect: DriverConnect,
     pub(crate) end: DriverEnd,
+    pub(crate) accepted: DriverAccepted,
     pub(crate) destroy: DriverDestroy,
     pub(crate) refusal_release: RefusalRelease,
     _library: SharedLibrary,
@@ -200,6 +202,7 @@ impl StandardWire {
         let listen = resolve(&library, c"weivel_standard_wire_driver_listen")?;
         let connect = resolve(&library, c"weivel_standard_wire_driver_connect")?;
         let end = resolve(&library, c"weivel_standard_wire_driver_end")?;
+        let accepted = resolve(&library, c"weivel_standard_wire_driver_accepted")?;
         let destroy = resolve(&library, c"weivel_standard_wire_driver_destroy")?;
         let refusal_release = resolve(&library, c"weivel_standard_refusal_release")?;
         // SAFETY: `wire_driver.h` and `standard.h` declare these symbols as functions of exactly these types.
@@ -211,6 +214,7 @@ impl StandardWire {
                 listen: std::mem::transmute::<*mut c_void, DriverListen>(listen),
                 connect: std::mem::transmute::<*mut c_void, DriverConnect>(connect),
                 end: std::mem::transmute::<*mut c_void, DriverEnd>(end),
+                accepted: std::mem::transmute::<*mut c_void, DriverAccepted>(accepted),
                 destroy: std::mem::transmute::<*mut c_void, DriverDestroy>(destroy),
                 refusal_release: std::mem::transmute::<*mut c_void, RefusalRelease>(
                     refusal_release,

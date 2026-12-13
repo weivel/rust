@@ -107,7 +107,8 @@ made in Rust crossing as itself, and `Methods` laid out by that nested descripti
 provider's own are. An answered definition lives with the answer it lies in, as any answer does. The host watches each capability an export serves from its own context
 (`Host::host_context`), so a provider whose plugin leaves ACTIVE mid-run, quarantined or released, is withdrawn on the
 core's word that its implementation left. Before `stop` the program stops those watches, withdraws every
-provider and ends every connection its exports accepted, which fails each call waiting on one at once and runs the
+provider and ends every connection the driver lists as accepted for its exports and not yet ended (one whose handshake
+is still to finish among them), which fails each call waiting on one at once and runs the
 cancel a description names (`@cancels`) for each call served on it; it waits until the driver reports (`cancels_ran`)
 that each connection it ended ran every cancel its drop queued, since a cancel reaches its provider only while its
 plugin is active, but never for the calls they cancel, warning after 5 seconds and every 60 after that; then it

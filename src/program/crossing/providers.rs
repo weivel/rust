@@ -87,17 +87,15 @@ pub(super) unsafe extern "C" fn on_release(
 /// Hears that every cancel the drop of `connection` queued has finished, on the driver's release thread.
 pub(super) unsafe extern "C" fn on_cancels_ran(context: *mut c_void, connection: u64) {
     Shared::shared_of(context).changed(|state| {
-        state.cancels_ran.insert(connection);
+        if !state.awaiting_cancels.remove(&connection) {
+            state.cancels_ran_early.insert(connection);
+        }
     });
 }
 
 /// The first connection the run's end ended whose drop has not yet reported its cancels ran.
 fn awaiting_cancels(state: &State) -> Option<u64> {
-    state
-        .ended_by_run
-        .difference(&state.cancels_ran)
-        .next()
-        .copied()
+    state.awaiting_cancels.first().copied()
 }
 
 pub(super) unsafe extern "C" fn on_provider_idle(context: *mut c_void, provider: u64) {
@@ -470,15 +468,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_runs_end_waits_for_each_connection_it_ended_until_its_cancels_ran() {
+    fn a_drops_report_ends_its_wait_or_is_kept_until_its_connection_ends() {
         let shared = Shared::of_host(super::super::mirrors::tests::core_host());
         let context = Arc::as_ptr(&shared).cast_mut().cast();
         // SAFETY: the context is the shared state, alive across the calls.
-        unsafe { on_cancels_ran(context, 3) };
-        shared.changed(|state| state.ended_by_run.extend([3, 5]));
-        assert_eq!(awaiting_cancels(&locked(&shared.state)), Some(5));
-        // SAFETY: as above.
         unsafe { on_cancels_ran(context, 5) };
+        shared.changed(|state| {
+            state.awaiting_cancels.insert(7);
+        });
+        assert_eq!(awaiting_cancels(&locked(&shared.state)), Some(7));
+        // SAFETY: as above.
+        unsafe { on_cancels_ran(context, 7) };
         assert_eq!(awaiting_cancels(&locked(&shared.state)), None);
+        assert!(
+            locked(&shared.state).cancels_ran_early.contains(&5),
+            "a report before the wait is kept"
+        );
+        // SAFETY: as above; no detail is handed.
+        unsafe { super::super::on_ended(context, 5, wire::WHY_HOST, std::ptr::null()) };
+        assert!(
+            locked(&shared.state).cancels_ran_early.is_empty(),
+            "a kept report goes with its connection's end"
+        );
     }
 }

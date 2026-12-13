@@ -71,13 +71,12 @@ struct State {
     /// Each HOST_NATIVE provider's capabilities by token, in the order it listed them.
     served: BTreeMap<u64, Vec<Served>>,
     mirrors: BTreeMap<u64, Mirror>,
-    accepted: Vec<u64>,
     next_token: u64,
-    /// Each connection the run's end ended.
-    ended_by_run: BTreeSet<u64>,
-    /// Each connection whose drop the driver said ran every cancel it queued, kept for the run's life since that
-    /// report may come before the run's end asks for it.
-    cancels_ran: BTreeSet<u64>,
+    /// Each connection the run's end ended whose drop the driver has not yet said ran every cancel it queued.
+    awaiting_cancels: BTreeSet<u64>,
+    /// Each connection whose drop the driver said ran every cancel it queued before the run's end awaited it, kept
+    /// until that connection's ENDED, which follows the report.
+    cancels_ran_early: BTreeSet<u64>,
 }
 
 /// The driver and its engine, made once, which every thread the driver runs calls through.
@@ -217,7 +216,8 @@ unsafe extern "C" fn on_ended(
             import.ended = true;
             endpoint = Some(import.endpoint.clone());
         }
-        state.accepted.retain(|accepted| *accepted != connection);
+        state.cancels_ran_early.remove(&connection);
+        state.awaiting_cancels.remove(&connection);
     });
     let said = Some(text_at(detail))
         .filter(|said| !said.is_empty())
@@ -252,12 +252,6 @@ unsafe extern "C" fn on_listed(context: *mut c_void, connection: u64, _providers
     });
 }
 
-unsafe extern "C" fn on_connected(context: *mut c_void, connection: u64, export_id: u64) {
-    if export_id != 0 {
-        Shared::shared_of(context).changed(|state| state.accepted.push(connection));
-    }
-}
-
 unsafe extern "C" fn on_log(context: *mut c_void, level: u32, text: *const c_char) {
     let shared = Shared::shared_of(context);
     if level == wire::LEVEL_INFO {
@@ -277,11 +271,37 @@ fn callbacks_of(shared: &Arc<Shared>) -> DriverCallbacks {
         ended: Some(on_ended),
         log: Some(on_log),
         listed: Some(on_listed),
-        connected: Some(on_connected),
+        connected: None,
         serve: Some(providers::on_serve),
         release: Some(providers::on_release),
         let_go: None,
         cancels_ran: Some(providers::on_cancels_ran),
+    }
+}
+
+/// The connections the driver lists as accepted for `export_id`, asked again while the list outgrows the room given.
+fn accepted_for(wire: &Wire, export_id: u64) -> Vec<u64> {
+    let mut connections = vec![0; 16];
+    loop {
+        let mut count = 0;
+        // SAFETY: the driver lives until destroy, and `connections` has room for its length.
+        let outcome = unsafe {
+            (wire.functions.accepted)(
+                wire.driver,
+                export_id,
+                connections.as_mut_ptr(),
+                connections.len(),
+                &mut count,
+            )
+        };
+        if outcome != wire::ENGINE_DONE {
+            return Vec::new();
+        }
+        if count <= connections.len() {
+            connections.truncate(count);
+            return connections;
+        }
+        connections.resize(count, 0);
     }
 }
 
@@ -585,20 +605,42 @@ impl Crossing {
         }
     }
 
-    /// Ends every connection the run's exports accepted that has not ended.
+    /// Ends every connection the driver lists as accepted for one of the run's exports and not yet heard end, one whose
+    /// CONNECTED record is still to come among them, after marking each awaited for the report that its drop's cancels
+    /// ran, a report that came first consumed instead.
+    ///
+    /// @implNote The listing and the marking happen under the state's lock, which `ended` also takes: a connection the
+    /// driver lists has not reached `ended` yet, so a report it made before is still kept as early, and one it makes
+    /// after finds it awaited.
     fn ends_accepted(&self) {
-        let accepted = {
+        let ending: Vec<u64> = {
             let mut state = locked(&self.shared.state);
-            let accepted = state.accepted.clone();
-            state.ended_by_run.extend(accepted.iter().copied());
-            accepted
+            let listed = self.listed_accepted();
+            for connection in &listed {
+                if !state.cancels_ran_early.remove(connection) {
+                    state.awaiting_cancels.insert(*connection);
+                }
+            }
+            listed
         };
         self.shared.with_wire(|wire| {
-            for connection in accepted {
+            for connection in ending {
                 // SAFETY: the driver lives until destroy.
                 unsafe { (wire.functions.end)(wire.driver, connection) };
             }
         });
+    }
+
+    /// Every connection the driver accepted for one of the run's exports and has not heard end.
+    fn listed_accepted(&self) -> Vec<u64> {
+        self.shared
+            .with_wire(|wire| {
+                self.export_ids
+                    .iter()
+                    .flat_map(|export_id| accepted_for(wire, *export_id))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Ends every import once the plan's plugins were released, waits until each ended and every mirror was
