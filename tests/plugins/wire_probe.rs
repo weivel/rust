@@ -263,6 +263,25 @@ pub fn provide_c_probe(context: &Context, library: &Path) -> Result<(), String> 
     )
 }
 
+/// Provides a listener made in Rust, served from methods through the takes definition's nested description and bound
+/// as a C caller sees it, under the capability `listener`.
+pub fn provide_made_listener(context: &Context, library: &Path) -> Result<(), String> {
+    let description = description_of(library, "wire_takes_definition_description")?;
+    // SAFETY: as for `provide_c`.
+    let takes = unsafe { BoundDefinition::bind(c_takes_address() as *const c_void, description) }
+        .map_err(|answer| format!("the C takes was not bound: {answer}"))?;
+    let methods = Methods::new()
+        .with("hear", |_| Ok(Some(Tree::Record(Vec::new()))))
+        .with("wake", |_| Ok(Some(Tree::Record(Vec::new()))));
+    let made = takes
+        .serve_nested("listener", methods)
+        .and_then(|handed| handed.bound())
+        .map_err(|refused| format!("the listener was not made: {refused}"))?;
+    context
+        .provide("listener", std::sync::Arc::new(made))
+        .map_err(|answer| format!("the made listener was not provided: {answer}"))
+}
+
 fn provide_c_providers(context: &Context, library: &Path) -> Result<(), String> {
     provide_c_probe(context, library)?;
     provide_c(

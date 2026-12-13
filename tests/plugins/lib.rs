@@ -607,6 +607,24 @@ impl Entry for CProbeProviding {
     }
 }
 
+/// Provides a listener made in Rust from the probe library's takes description, bound as a C caller sees it.
+#[derive(Default)]
+pub struct MadeListenerProviding;
+
+impl Entry for MadeListenerProviding {
+    fn activate(&self, context: &Context) -> Pending<Finished> {
+        let library = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../build/native")
+            .join(format!(
+                "{}weivel_standard_wire_probe{}",
+                std::env::consts::DLL_PREFIX,
+                std::env::consts::DLL_SUFFIX
+            ));
+        finished(wire_probe::provide_made_listener(context, &library))
+    }
+}
+
+weivel_rust::export_entry!(made_listener_entry, MadeListenerProviding);
 weivel_rust::export_entry!(contract_enums_entry, ContractEnumsReading::default());
 weivel_rust::export_entry!(c_probe_entry, CProbeProviding);
 weivel_rust::export_entry!(config_keeping_entry, ConfigKeeping::default());

@@ -72,6 +72,7 @@ pub(super) struct HostTable {
     table: SeamContext,
     closed: Arc<AtomicBool>,
     kept: Mutex<Kept>,
+    crossings: Weak<Crossings>,
 }
 
 unsafe extern "C" fn take_answered(data: *mut c_void, answered: *const SeamAnswered) {
@@ -88,11 +89,12 @@ unsafe extern "C" fn take_answered(data: *mut c_void, answered: *const SeamAnswe
 }
 
 impl HostTable {
-    pub(super) fn of(table: SeamContext) -> HostTable {
+    fn of(table: SeamContext, crossings: Weak<Crossings>) -> HostTable {
         HostTable {
             table,
             closed: Arc::new(AtomicBool::new(false)),
             kept: Mutex::new(Kept::default()),
+            crossings,
         }
     }
 
@@ -123,9 +125,8 @@ impl HostTable {
         slot.unwrap_or_else(|| Err(Answer::Defect("the host answered nothing".to_owned())))
     }
 
-    /// Tells the host which methods its object `object` offers by name, before it crosses, where the host's table
-    /// carries that call; an object offering none, or a host that cannot hear it, is told nothing.
-    /// Tells the host the description a C definition this side bound is laid out by, so the host binds it too.
+    /// Tells the host the description a C definition this side bound is laid out by, so the host binds it too, as one
+    /// crossing of it this side keeps the definition for until the host lets go of it.
     fn offer_definition_of(&self, object: &Object) -> Result<(), Answer> {
         let Some(bound) = object.downcast_ref::<BoundDefinition>() else {
             return Ok(());
@@ -137,14 +138,23 @@ impl HostTable {
         else {
             return Ok(());
         };
-        let (address, description) = (bound.address(), bound.description_address());
+        let crossings = self.crossings.upgrade().ok_or(Answer::Destroyed)?;
+        let crossed = crossings
+            .crossing(&TreeDefinition::Bound(bound.clone()))
+            .map_err(Answer::Mistake)?;
+        let (address, description) = (crossed.address(), bound.description_address());
         // SAFETY: the call takes only addresses and the caller's answer.
-        self.call(|table, answer| unsafe {
+        let offered = self.call(|table, answer| unsafe {
             offer_definition(table.data, address, description, answer)
-        })
-        .map(|_| ())
+        });
+        if offered.is_err() {
+            drop(crossings.let_go(address, 1));
+        }
+        offered.map(|_| ())
     }
 
+    /// Tells the host which methods its object `object` offers by name, before it crosses, where the host's table
+    /// carries that call; an object offering none, or a host that cannot hear it, is told nothing.
     fn offer_methods_of(&self, object: &Object) -> Result<(), Answer> {
         let Some(methods) = methods_of(object) else {
             return Ok(());
@@ -923,7 +933,7 @@ impl PluginSide {
         // SAFETY: as the caller promised.
         let manifest = unsafe { read_manifest(&*manifest) }
             .ok_or_else(|| "the host's manifest is below its first shape".to_owned())?;
-        let host = Arc::new(HostTable::of(table));
+        let host = Arc::new(HostTable::of(table, Arc::downgrade(&self.crossings)));
         let context = Context::across_the_seam(host.clone(), Handle(table.plugin), manifest);
         contexts.insert(table.data, (host, context.clone()));
         Ok(context)

@@ -6,8 +6,8 @@ use std::sync::Arc;
 use weivel_rust::context::Object;
 use weivel_rust::core::{Answer, EdgeSource, Handle, Manifest, ServiceWant};
 use weivel_rust::host::{
-    ActivationState, BoundDefinition, DescribedAnswer, Host, HostOptions, HostScheduler, Inputs,
-    LibraryContract, LibraryDeclaration, Methods, Value,
+    ActivationState, BoundDefinition, CallStatus, DescribedAnswer, Host, HostOptions,
+    HostScheduler, Inputs, LibraryContract, LibraryDeclaration, Methods, Value,
 };
 
 use crate::support::shared_library;
@@ -276,5 +276,94 @@ fn a_c_definition_a_plugin_provides_across_the_seam_is_held_to_the_contract_and_
     };
     assert_eq!(answers.values().get("half"), Some(&Value::F64(4.5)));
     drop((probe, provided));
+    host.destroy().wait();
+}
+
+/// The C definition the plugin of `symbol` provides as `capability`, bound by a host that checks descriptions, with the
+/// probe's contract loaded; answers the host, the plugin and the host's binding of it.
+fn provided_across(symbol: &str, capability: &str) -> (Host, Handle, BoundDefinition) {
+    let (host, _) = kept_host(
+        HostScheduler::NoClock,
+        HostOptions {
+            description_check: Some(Arc::new(crate::support::standard_descriptions())),
+            ..HostOptions::default()
+        },
+    );
+    let entry = host
+        .load_entry(&shared_library("weivel_test_plugins"), Some(symbol))
+        .expect("the providing plugin loads");
+    let plugin = host
+        .register(
+            Manifest {
+                import_name: "alpha".to_owned(),
+                capabilities_provided: vec![capability.to_owned()],
+                ..Manifest::default()
+            },
+            entry,
+        )
+        .expect("the plugin registers");
+    let activation = host
+        .activate(&[plugin], EdgeSource::CAPABILITIES)
+        .expect("the plan is drawn");
+    let outcome = activation.outcomes[0].wait();
+    assert_eq!(
+        outcome.state,
+        ActivationState::Active,
+        "{:?}",
+        outcome.refusal
+    );
+    let bound = host
+        .context(plugin)
+        .expect("the plugin has its context")
+        .implementations(capability)
+        .expect("the capability is provided")
+        .iter()
+        .find_map(|object| object.downcast_ref::<BoundDefinition>().cloned())
+        .expect("the host bound the plugin's C definition");
+    (host, plugin, bound)
+}
+
+fn probe_scalars() -> Inputs {
+    Inputs::from([
+        ("flags".to_owned(), Value::U32(1)),
+        ("big".to_owned(), Value::U64(4)),
+        ("delta".to_owned(), Value::I64(-7)),
+        ("ratio".to_owned(), Value::F64(9.0)),
+        ("amount".to_owned(), Value::Size(2)),
+    ])
+}
+
+#[test]
+fn a_c_definition_a_plugin_provided_answers_unloaded_once_its_plugin_is_released() {
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (host, plugin, probe) = provided_across("c_probe_entry", "probe");
+    assert!(matches!(
+        probe.call("scalars", &probe_scalars()),
+        Ok(DescribedAnswer::Answered(_))
+    ));
+    assert_eq!(host.release(plugin).wait(), Ok(true));
+    let refused = probe
+        .call("scalars", &probe_scalars())
+        .expect_err("a call after the plugin's release is refused");
+    assert_eq!(refused.status, CallStatus::Unloaded);
+    drop(probe);
+    host.destroy().wait();
+}
+
+#[test]
+fn a_definition_a_plugin_made_in_rust_and_provided_answers_unloaded_once_its_plugin_is_released() {
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (host, plugin, listener) = provided_across("made_listener_entry", "listener");
+    assert!(listener.call("wake", &Inputs::new()).is_ok());
+    assert_eq!(host.release(plugin).wait(), Ok(true));
+    let refused = listener
+        .call("wake", &Inputs::new())
+        .expect_err("a call after the plugin's release is refused");
+    assert_eq!(refused.status, CallStatus::Unloaded);
+    drop(listener);
     host.destroy().wait();
 }

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ffi::{CString, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
@@ -38,7 +38,9 @@ use crate::core::{
     Answer, DescribedDefinition, Handle, LibraryBinary, LogLevel, Number, Refusal, panic_text,
 };
 use crate::host::description::{BoundDefinition, Tree, TreeDefinition};
-use crate::host::description::{CarriedScope, MappingHold, ScopeCall};
+use crate::host::description::{
+    CarriedScope, Holdings, Mapping, MappingHold, RemoteMapping, ScopeCall,
+};
 use crate::host::entry::{Entry, Finished};
 use crate::host::methods::{MethodResult, Methods};
 use crate::host::state::Host;
@@ -790,8 +792,11 @@ struct ContextBox {
     forwarding: Mutex<Option<Listening>>,
     /// The methods the plugin said each of its objects offers, by the object's address.
     offered_methods: Mutex<HashMap<usize, Vec<String>>>,
-    /// The description the plugin said each of its C definitions is laid out by, by the definition's address.
-    offered_definitions: Mutex<HashMap<usize, usize>>,
+    /// Each C definition the plugin offered, bound from its description, by the definition's address, until the
+    /// provide it was offered for takes it.
+    offered_definitions: Mutex<HashMap<usize, Object>>,
+    /// The mapping of every C definition the plugin provided, closed once the host forgets the plugin.
+    provided_mappings: Mutex<Vec<Arc<ProvidedMapping>>>,
 }
 
 impl ContextBox {
@@ -810,13 +815,46 @@ impl ContextBox {
     }
 }
 
+/// The mapping of a C definition a plugin provided: the binding holds the plugin's entry, so its library stays mapped
+/// while the binding lives, and the host's release of the plugin closes it to calls and releases what was got through
+/// it while it is still mapped.
+struct ProvidedMapping {
+    released: AtomicBool,
+    holdings: Arc<Holdings>,
+}
+
+impl ProvidedMapping {
+    fn close(&self) {
+        self.released.store(true, Ordering::Release);
+        self.holdings.release_all();
+    }
+}
+
+impl RemoteMapping for ProvidedMapping {
+    fn hold(&self) -> bool {
+        !self.released.load(Ordering::Acquire)
+    }
+
+    fn unhold(&self) {}
+
+    fn carrier_ended(&self) -> bool {
+        false
+    }
+}
+
 impl ContextBox {
-    /// The host's object for what the plugin provides at `address`: a definition bound from the description the
-    /// plugin said lays it out, checked by the host's own description check, or [`ContextBox::foreign`].
-    fn provided(&self, address: usize) -> Result<Object, Answer> {
-        let Some(description) = locked(&self.offered_definitions).remove(&address) else {
-            return Ok(self.foreign(address));
-        };
+    /// The host's object for what the plugin provides at `address`: the definition it offered just before, or
+    /// [`ContextBox::foreign`].
+    fn provided(&self, address: usize) -> Object {
+        locked(&self.offered_definitions)
+            .remove(&address)
+            .unwrap_or_else(|| self.foreign(address))
+    }
+
+    /// Binds the C definition the plugin offers at `address` from its description at `description`, checked by the
+    /// host's own description check, as one crossing of it the plugin counted: the binding holds the plugin's entry and
+    /// lets go of that crossing once dropped, as a definition a value tree carried does.
+    fn bind_offered(&self, address: usize, description: usize) -> Result<Object, Answer> {
         let registry = self.registry.upgrade().ok_or(Answer::Destroyed)?;
         let check = registry.description_check.as_ref().ok_or_else(|| {
             Answer::Mistake(
@@ -826,11 +864,35 @@ impl ContextBox {
             )
         })?;
         check.check_alone(&DescribedDefinition::pair(description, address))?;
-        // SAFETY: the check passed the description, and the plugin bound the definition from it under the promise that
-        // both outlive everything bound of them, which this binding shares.
+        let mapping = Arc::new(ProvidedMapping {
+            released: AtomicBool::new(false),
+            holdings: Holdings::of_a_library(),
+        });
+        // SAFETY: the check passed the description, and the plugin keeps the definition and its description until the
+        // host lets go of the crossing this binding holds, which also holds the plugin's library open.
         let bound = unsafe {
-            BoundDefinition::bind(address as *const c_void, description as *const c_void)
+            BoundDefinition::bind_remote(
+                address,
+                description,
+                Mapping::Remote(mapping.clone()),
+                mapping.holdings.clone(),
+            )
         }?;
+        let entry = self.entry.clone();
+        let release = move |crossings| entry.let_go(address, crossings);
+        let stand_in = self
+            .entry
+            .stand_ins
+            .arrived(address, release, |count| {
+                Ok(TreeDefinition::Bound(bound.keeping(count)))
+            })
+            .map_err(Answer::Mistake)?;
+        locked(&self.provided_mappings).push(mapping);
+        let TreeDefinition::Bound(bound) = stand_in else {
+            return Err(Answer::Mistake(
+                "the plugin offered as a C definition what it had crossed as methods".to_owned(),
+            ));
+        };
         Ok(Arc::new(bound))
     }
 
@@ -968,6 +1030,7 @@ impl SeamEntryOf {
                     forwarding: Mutex::new(None),
                     offered_methods: Mutex::new(HashMap::new()),
                     offered_definitions: Mutex::new(HashMap::new()),
+                    provided_mappings: Mutex::new(Vec::new()),
                 })
             })
             .clone();
@@ -1100,16 +1163,28 @@ impl Entry for SeamEntryOf {
             for completion in ended {
                 registry.forget_completion(completion);
             }
-            if let Some(boxed) = boxed
-                && let Some(forwarding) = locked(&boxed.forwarding).take()
-            {
-                forwarding.stop();
+            if let Some(boxed) = boxed {
+                if let Some(forwarding) = locked(&boxed.forwarding).take() {
+                    forwarding.stop();
+                }
+                close_provided(&boxed);
             }
         }
         let entry = &self.entry.table;
         // SAFETY: the plugin's side catches every panic.
         unsafe { (entry.forget_context)(entry.data, id) };
     }
+}
+
+/// Closes every C definition the plugin of `boxed` provided to calls, releasing what was got through each while the
+/// plugin's library is still mapped, and lets go of what it offered and never provided.
+fn close_provided(boxed: &ContextBox) {
+    let mappings = std::mem::take(&mut *locked(&boxed.provided_mappings));
+    for mapping in mappings {
+        mapping.close();
+    }
+    let offered = std::mem::take(&mut *locked(&boxed.offered_definitions));
+    drop(offered);
 }
 
 struct LentEvent {
@@ -1646,7 +1721,7 @@ unsafe extern "C" fn context_provide(
         // SAFETY: the id is lent for the call.
         boxed
             .context
-            .provide(&unsafe { text(id) }, boxed.provided(address)?)?;
+            .provide(&unsafe { text(id) }, boxed.provided(address))?;
         done()
     });
 }
@@ -1686,7 +1761,9 @@ unsafe extern "C" fn context_offer_definition(
     answer: *const SeamAnswer,
 ) {
     answered(data, answer, |boxed| {
-        locked(&boxed.offered_definitions).insert(address, description);
+        let offered = boxed.bind_offered(address, description)?;
+        let replaced = locked(&boxed.offered_definitions).insert(address, offered);
+        drop(replaced);
         done()
     });
 }
