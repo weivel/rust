@@ -896,7 +896,8 @@ fn what_the_host_crossed_to_a_plugin_is_forgotten_once_the_plugins_side_is_freed
     assert_eq!(crossings_out(side, address), 1);
     drop(entry);
     let freed_by = std::time::Instant::now() + Duration::from_secs(10);
-    while crossings_out(side, address) > 0 && std::time::Instant::now() < freed_by {
+    let forgotten = || crossings_out(side, address) == 0 && Arc::strong_count(&handed) == 2;
+    while !forgotten() && std::time::Instant::now() < freed_by {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(crossings_out(side, address), 0);
