@@ -19,6 +19,7 @@ use weivel_rust::benchmarks::{
 };
 
 mod bounds;
+mod engine;
 
 /// How many samples of each gate a run takes on a platform the kit gives no line.
 const MEASURING_REPETITIONS: u32 = 10;
@@ -359,6 +360,39 @@ fn gating_checks(budget: Result<LanguageBudget, String>) -> Vec<Check<'static>> 
     checks
 }
 
+/// Measures the engine rows and prints each, its repetitions and its ratio, judging none: no row has a bound yet.
+fn report_engine_rows() -> Result<(), String> {
+    for row in engine::measure_engine_rows()? {
+        let repetitions: Vec<String> = row
+            .repetitions
+            .iter()
+            .map(|value| format!("{value:.0}"))
+            .collect();
+        println!(
+            "weivel-benchmark {} runner={} nanoseconds={:.0} over_nanoseconds={:.0} repetitions={}",
+            row.name,
+            runner(),
+            row.nanoseconds(),
+            row.over_nanoseconds(),
+            repetitions.join(",")
+        );
+        println!(
+            "weivel-benchmark-sample {} {} ratio={:.4}",
+            row.name,
+            platform(),
+            row.ratio()
+        );
+    }
+    Ok(())
+}
+
+fn engine_check() -> Check<'static> {
+    (
+        "the engine rows measure, each reported without a bound",
+        Box::new(report_engine_rows),
+    )
+}
+
 fn main() -> ExitCode {
     let mut checks = bounds::checks();
     if let Some(repetitions) = requested_repetitions() {
@@ -377,6 +411,9 @@ fn main() -> ExitCode {
     } else {
         let budget = load_language_budget(&default_budget_path()).map_err(|refusal| refusal.0);
         checks.extend(gating_checks(budget));
+    }
+    if !cfg!(debug_assertions) {
+        checks.push(engine_check());
     }
     if run(checks) {
         ExitCode::SUCCESS

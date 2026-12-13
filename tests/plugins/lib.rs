@@ -599,3 +599,4 @@ mod host_vector;
 mod mirror;
 mod payload_json;
 mod relay;
+mod wire_probe;

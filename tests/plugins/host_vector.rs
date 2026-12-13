@@ -24,6 +24,7 @@ use crate::mirror::{
 };
 use crate::payload_json::payload_json;
 use crate::relay::{RELAY_ID, Relay, relay_step};
+use crate::wire_probe::wire_probe_activation;
 
 const POLL: Duration = Duration::from_millis(5);
 
@@ -184,6 +185,9 @@ impl Run {
         }
         if self.words.get("mirrors").and_then(Json::as_text) == Some("provides") {
             self.provide_mirrors()?;
+        }
+        if let Some(line) = wire_probe_activation(&self.context, &self.words)? {
+            self.info(&line)?;
         }
         tree_items(tree_member(&self.words_in_order, "activate"))
             .iter()

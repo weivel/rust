@@ -1,7 +1,8 @@
 //! Builds the native siblings the tests load, with CMake in Release, and gathers what they built into `build/native`:
 //! the core's shared library and its `echo` test library, the standard's shared library, its `described` test library
 //! and its `wire_probe` library of the contracts the wire's tests describe, the core's and the standard's `layouts`
-//! programs, and the kit's `stub-host` with its declarations beside it in `build/native/stub-host`; then builds the test
+//! programs, the kit's `stub-host` with its declarations beside it in `build/native/stub-host`, and the kit's
+//! cross-process benchmark program with the wire probe library it links in `build/native/cross-process`; then builds the test
 //! plugins the suite loads across the plugin seam with Cargo, and gathers their library there too.
 
 use std::env::consts::{DLL_PREFIX, DLL_SUFFIX, EXE_SUFFIX};
@@ -81,6 +82,21 @@ fn native_siblings() -> Vec<NativeSibling> {
             source_siblings: &["core"],
             named_siblings: LIBFFI,
             gathered_under: "",
+            companions: &[],
+        },
+        NativeSibling {
+            project: "conformance/benchmarks",
+            build_name: "bm",
+            targets: vec![
+                program(
+                    "weivel-benchmark-cross-process",
+                    "weivel-benchmark-cross-process",
+                ),
+                shared_library("wire_probe_library", "weivel_standard_wire_probe"),
+            ],
+            source_siblings: &["standard", "core"],
+            named_siblings: LIBFFI,
+            gathered_under: "cross-process",
             companions: &[],
         },
         NativeSibling {
