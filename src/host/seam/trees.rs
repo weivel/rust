@@ -276,15 +276,20 @@ fn encode_definition(crossed: CrossedDefinition, bytes: &mut Vec<u8>) {
     }
 }
 
-/// Reads one tree in the seam's encoding, refusing bytes that do not hold exactly one.
+/// Reads one tree in the seam's encoding, refusing bytes that do not hold exactly one. A refused tree is walked to the
+/// end of what can still be read, so every definition it carries arrives and is let go of at once, as none of it is
+/// handed on.
 pub(super) fn decode(bytes: &[u8], definitions: &dyn SeamDefinitions) -> Result<Tree, String> {
     let mut reading = Reading {
         bytes,
         at: 0,
         definitions,
+        broken: false,
     };
     let tree = reading.tree(1)?;
     if reading.at != bytes.len() {
+        drop(tree);
+        reading.walks_the_rest();
         return Err("a value tree crossed the seam with bytes after it".to_owned());
     }
     Ok(tree)
@@ -294,15 +299,24 @@ struct Reading<'a> {
     bytes: &'a [u8],
     at: usize,
     definitions: &'a dyn SeamDefinitions,
+    /// Whether the bytes stopped reading as a tree, past which nothing more is read.
+    broken: bool,
 }
 
 impl Reading<'_> {
+    fn breaks(&mut self, failure: &str) -> String {
+        self.broken = true;
+        format!("a value tree crossed the seam {failure}")
+    }
+
     fn take(&mut self, count: usize) -> Result<&[u8], String> {
-        let end = self
+        let Some(end) = self
             .at
             .checked_add(count)
             .filter(|end| *end <= self.bytes.len())
-            .ok_or_else(|| "a value tree crossed the seam cut short".to_owned())?;
+        else {
+            return Err(self.breaks("cut short"));
+        };
         let taken = &self.bytes[self.at..end];
         self.at = end;
         Ok(taken)
@@ -322,7 +336,7 @@ impl Reading<'_> {
         let length = u64::from_le_bytes(self.eight()?);
         let left = (self.bytes.len() - self.at) as u64;
         if length > left {
-            return Err("a value tree crossed the seam with a length past its end".to_owned());
+            return Err(self.breaks("with a length past its end"));
         }
         Ok(length as usize)
     }
@@ -330,34 +344,59 @@ impl Reading<'_> {
     fn text(&mut self) -> Result<String, String> {
         let length = self.length()?;
         String::from_utf8(self.take(length)?.to_vec())
-            .map_err(|_| "a value tree crossed the seam with a text that is not UTF-8".to_owned())
+            .map_err(|_| self.breaks("with a text that is not UTF-8"))
     }
 
+    /// The tree at the reading's place; on a refusal inside a list or a record, the rest of it is still read and
+    /// dropped, and a tree past the depth limit is walked without recursing, so no definition in it is left unread.
     fn tree(&mut self, depth: usize) -> Result<Tree, String> {
         if depth > DEPTH_LIMIT {
+            self.walks_one()?;
             return Err(too_deep());
         }
-        let tag = self.take(1)?[0];
+        match self.take(1)?[0] {
+            LIST => {
+                let count = self.length()?;
+                let mut refused = None;
+                let mut items = Vec::new();
+                for _ in 0..count {
+                    match self.tree(depth + 1) {
+                        Ok(item) => items.push(item),
+                        Err(failure) if self.broken => return Err(failure),
+                        Err(failure) => {
+                            refused.get_or_insert(failure);
+                        }
+                    }
+                }
+                refused.map_or(Ok(Tree::List(items)), Err)
+            }
+            RECORD => {
+                let count = self.length()?;
+                let mut refused = None;
+                let mut members = Vec::new();
+                for _ in 0..count {
+                    let key = self.text()?;
+                    match self.tree(depth + 1) {
+                        Ok(value) => members.push((key, value)),
+                        Err(failure) if self.broken => return Err(failure),
+                        Err(failure) => {
+                            refused.get_or_insert(failure);
+                        }
+                    }
+                }
+                refused.map_or(Ok(Tree::Record(members)), Err)
+            }
+            tag => self.leaf(tag),
+        }
+    }
+
+    fn leaf(&mut self, tag: u8) -> Result<Tree, String> {
         match tag {
             NULL => Ok(Tree::Null),
             FALSE => Ok(Tree::Boolean(false)),
             TRUE => Ok(Tree::Boolean(true)),
             NUMBER => Ok(Tree::Number(f64::from_le_bytes(self.eight()?))),
             TEXT => Ok(Tree::Text(self.text()?)),
-            LIST => {
-                let count = self.length()?;
-                (0..count)
-                    .map(|_| self.tree(depth + 1))
-                    .collect::<Result<_, _>>()
-                    .map(Tree::List)
-            }
-            RECORD => {
-                let count = self.length()?;
-                (0..count)
-                    .map(|_| Ok((self.text()?, self.tree(depth + 1)?)))
-                    .collect::<Result<_, String>>()
-                    .map(Tree::Record)
-            }
             DEFINITION => {
                 let address = self.word()?;
                 let description = self.word()?;
@@ -376,10 +415,43 @@ impl Reading<'_> {
                     .arrived(CrossedDefinition::Methods { address, names })
                     .map(Tree::Definition)
             }
-            other => Err(format!(
-                "a value tree crossed the seam with the unknown tag {other}"
-            )),
+            other => Err(self.breaks(&format!("with the unknown tag {other}"))),
         }
+    }
+
+    /// Reads one tree at any depth with no recursion, dropping all of it.
+    fn walks_one(&mut self) -> Result<(), String> {
+        let mut open: Vec<(usize, bool)> = Vec::new();
+        loop {
+            match self.take(1)?[0] {
+                LIST => open.push((self.length()?, false)),
+                RECORD => open.push((self.length()?, true)),
+                tag => drop(self.leaf(tag)),
+            }
+            if self.broken {
+                return Err("a value tree crossed the seam unreadable".to_owned());
+            }
+            loop {
+                match open.last_mut() {
+                    None => return Ok(()),
+                    Some((0, _)) => {
+                        open.pop();
+                    }
+                    Some((left, is_record)) => {
+                        *left -= 1;
+                        if *is_record {
+                            self.text()?;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Reads every tree left until the bytes end or can no longer be read, dropping all of them.
+    fn walks_the_rest(&mut self) {
+        while self.at < self.bytes.len() && self.walks_one().is_ok() {}
     }
 }
 
@@ -542,5 +614,60 @@ mod tests {
             .join()
             .expect("nothing overflows the thread's stack");
         assert_eq!(crossed, (true, true, true, true));
+    }
+
+    /// Records the address of each definition that arrives, refusing the one at 99 as a side that cannot bind it does.
+    #[derive(Default)]
+    struct Arrivals(std::sync::Mutex<Vec<usize>>);
+
+    impl SeamDefinitions for Arrivals {
+        fn crossing(&self, _: &TreeDefinition) -> Result<CrossedDefinition, String> {
+            Err("nothing crosses out here".to_owned())
+        }
+
+        fn arrived(&self, crossed: CrossedDefinition) -> Result<TreeDefinition, String> {
+            self.0.lock().unwrap().push(crossed.address());
+            match crossed.address() {
+                99 => Err("the definition at 99 cannot be bound".to_owned()),
+                _ => Ok(TreeDefinition::Methods(std::sync::Arc::default())),
+            }
+        }
+
+        fn uncross(&self, _: usize) {}
+    }
+
+    fn methods_bytes(address: usize, bytes: &mut Vec<u8>) {
+        bytes.push(METHODS);
+        bytes.extend_from_slice(&(address as u64).to_le_bytes());
+        bytes.extend_from_slice(&0_u64.to_le_bytes());
+    }
+
+    fn list_header(count: u64, bytes: &mut Vec<u8>) {
+        bytes.push(LIST);
+        bytes.extend_from_slice(&count.to_le_bytes());
+    }
+
+    #[test]
+    fn a_refused_tree_still_reads_every_definition_after_its_refusal_and_inside_what_is_too_deep() {
+        let mut bytes = Vec::new();
+        list_header(3, &mut bytes);
+        methods_bytes(99, &mut bytes);
+        methods_bytes(2, &mut bytes);
+        for _ in 0..DEPTH_LIMIT {
+            list_header(1, &mut bytes);
+        }
+        methods_bytes(3, &mut bytes);
+        let arrivals = Arrivals::default();
+        assert!(decode(&bytes, &arrivals).is_err());
+        assert_eq!(*arrivals.0.lock().unwrap(), vec![99, 2, 3]);
+    }
+
+    #[test]
+    fn bytes_after_a_tree_are_read_for_the_definitions_they_carry() {
+        let mut bytes = vec![NULL];
+        methods_bytes(4, &mut bytes);
+        let arrivals = Arrivals::default();
+        assert!(decode(&bytes, &arrivals).is_err());
+        assert_eq!(*arrivals.0.lock().unwrap(), vec![4]);
     }
 }
