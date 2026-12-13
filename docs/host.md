@@ -118,10 +118,15 @@ registered or provided, so the host's `ForeignObject` for it offers each, a call
 object by its address through its context; the entry's actions cross the same way, the entry table answering their
 names and calling one. A method's arguments and its answer cross as a value tree in the seam's own encoding of bytes,
 never JSON, and a contract's refusal crosses whole, its capability and operation kept. A definition in a tree crosses as
-the addresses of its C struct and of its description, which the far side binds with no library behind it, both sides
-lying in one process; methods a plugin answers as a definition cross as the address of an object the plugin's side keeps
-and their names, which the host calls back as any object's. What a plugin's side answers so is kept, once, while its
-context lives, as a definition answered with no release lives as long as what answered it.
+the addresses of its C struct and of its description, which the far side binds, both sides lying in one process, and
+methods cross as the address their side keeps them at and their names, which the far side calls back. Each side keeps
+what it crossed, once per pointer and counted per crossing, until the far side let go of every stand-in it made of it,
+whatever became of the context it crossed through, so an entry's actions take and answer definitions too: the host
+tells a plugin through the entry table's `let_go`, and a plugin reaches the host's through the objects table the host
+hands its entry at the load, which calls a host's methods, lets go of a crossing, and holds the binary a host's bound
+definition lies in for each call. A plugin's binding of a host's definition so answers unloaded once its library has
+closed, and a host's stand-in of a plugin's definition holds the plugin's entry, so its library stays open while the
+host holds one.
 
 Each table is led by its `size`. A side refuses a table below its first shape, the fields it was first published with,
 reads a later field only where the other side's `size` reaches past it, and never reads past that `size`, so either side

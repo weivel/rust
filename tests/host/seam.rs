@@ -617,3 +617,45 @@ fn a_method_called_back_during_its_registrations_own_call_reaches_the_plugins_ob
     );
     host.destroy().wait();
 }
+
+fn answered_text(answered: Option<weivel_rust::host::MethodResult>) -> String {
+    match answered {
+        Some(Ok(Some(weivel_rust::host::Tree::Text(text)))) => text,
+        other => panic!("the action answered {other:?}"),
+    }
+}
+
+#[test]
+fn a_definition_a_plugins_action_stashed_from_a_value_tree_answers_unloaded_once_its_library_is_unloaded()
+ {
+    let _turn = crate::ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (host, _kept, loaded) = described_and_loaded();
+    let mirror = loaded
+        .services()
+        .into_iter()
+        .find(|(id, _)| id == "described-mirror")
+        .and_then(|(_, object)| {
+            object
+                .downcast_ref::<weivel_rust::host::BoundDefinition>()
+                .cloned()
+        })
+        .expect("the library registered its bound mirror");
+    let entry = host
+        .load_entry(&plugins_library(), Some("tree_stashing_entry"))
+        .expect("the stashing plugin loads");
+    let actions = entry.actions();
+    let handed =
+        weivel_rust::host::Tree::Definition(weivel_rust::host::TreeDefinition::Bound(mirror));
+    assert_eq!(actions.call("stash", Some(&handed)), Some(Ok(None)));
+    drop(handed);
+    let before = answered_text(actions.call("call_stashed", None));
+    assert!(before.contains("I64(-5)"), "{before}");
+    assert_eq!(host.unload_library(&loaded), Ok(true));
+    drop(loaded);
+    let after = answered_text(actions.call("call_stashed", None));
+    assert!(after.contains("Unloaded"), "{after}");
+    assert_eq!(actions.call("forget_stashed", None), Some(Ok(None)));
+    host.destroy().wait();
+}

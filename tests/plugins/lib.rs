@@ -7,7 +7,7 @@ use weivel_rust::context::{
     Context, Object, Pending, PluginEvent, ServiceRegistration, WantLimits, address_of,
 };
 use weivel_rust::core::LogLevel;
-use weivel_rust::host::{BoundDefinition, Entry, Finished, Inputs, Value};
+use weivel_rust::host::{BoundDefinition, Entry, Finished, Inputs, Tree, TreeDefinition, Value};
 
 /// The typed view both the suite and these plugins compile, so either side can read the other's object.
 #[repr(C)]
@@ -418,6 +418,45 @@ weivel_rust::export_entry!(late_entry, LateDeactivating);
 weivel_rust::export_entry!(stashing_entry, Stashing);
 weivel_rust::export_entry!(stash_calling_entry, StashCalling);
 weivel_rust::export_entry!(cursoring_entry, Cursoring::default());
+
+static TREE_STASH: Mutex<Option<BoundDefinition>> = Mutex::new(None);
+
+/// Stashes the bound definition its action `stash` is handed in a value tree, so it outlives the call that handed it,
+/// and calls it from `call_stashed`, answering what the call answered as text.
+#[derive(Default)]
+pub struct TreeStashing;
+
+impl Entry for TreeStashing {
+    fn activate(&self, _: &Context) -> Pending<Finished> {
+        finished(Ok(()))
+    }
+
+    fn actions(&self) -> weivel_rust::host::Methods {
+        weivel_rust::host::Methods::new()
+            .with("stash", |arguments| match arguments {
+                Some(Tree::Definition(TreeDefinition::Bound(bound))) => {
+                    *TREE_STASH.lock().unwrap() = Some(bound.clone());
+                    Ok(None)
+                }
+                other => Err(format!("stash was handed {other:?}")),
+            })
+            .with("call_stashed", |_| {
+                let stashed = TREE_STASH.lock().unwrap().clone();
+                let stashed = stashed.ok_or_else(|| "nothing is stashed".to_owned())?;
+                let inputs: Inputs = [("number".to_owned(), Value::I64(5))].into_iter().collect();
+                Ok(Some(Tree::Text(format!(
+                    "{:?}",
+                    stashed.call("negate", &inputs)
+                ))))
+            })
+            .with("forget_stashed", |_| {
+                TREE_STASH.lock().unwrap().take();
+                Ok(None)
+            })
+    }
+}
+
+weivel_rust::export_entry!(tree_stashing_entry, TreeStashing);
 /// Registers a service offering one method by name, `ping`, answering `pong`, when its action `register` runs, a
 /// call made outside any activation, so the registration's events are dispatched within that call.
 #[derive(Default)]
