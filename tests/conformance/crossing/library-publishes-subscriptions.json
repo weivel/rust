@@ -1,5 +1,0 @@
-{
-  "importName": "wire-contracts",
-  "version": "1.0.0",
-  "contracts": [{ "capability": "wire.subscriptions", "description": "wire_subscriptions_description" }]
-}

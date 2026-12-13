@@ -1,8 +1,0 @@
-{
-  "importName": "described-contracts",
-  "version": "1.0.0",
-  "contracts": [
-    { "capability": "described.mirroring", "description": "described_mirror_description" },
-    { "capability": "described.walking", "description": "described_walker_description" }
-  ]
-}
