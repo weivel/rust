@@ -353,6 +353,7 @@ impl NativeContract {
         Ok(NativeContract::of_binding(Binding::new(
             read,
             &Mapping::Unowned,
+            &Holdings::of_a_library(),
         )?))
     }
 
@@ -717,7 +718,7 @@ mod tests {
     };
     use crate::host::description::definition::Binding;
     use crate::host::description::described::{Description, Operation, Parameter};
-    use crate::host::description::holdings::Mapping;
+    use crate::host::description::holdings::{Holdings, Mapping};
     use crate::host::description::value::Tree;
 
     fn parameter(name: &str, kind: u32, role: u32) -> Parameter {
@@ -755,7 +756,8 @@ mod tests {
             definitions: Vec::new(),
         };
         NativeContract::of_binding(
-            Binding::new(description, &Mapping::Unowned).expect("the finder binds"),
+            Binding::new(description, &Mapping::Unowned, &Holdings::of_a_library())
+                .expect("the finder binds"),
         )
     }
 
@@ -826,7 +828,7 @@ mod tests {
             definitions: Vec::new(),
         };
         NativeContract::of_binding(
-            Binding::new(description, &Mapping::Unowned)
+            Binding::new(description, &Mapping::Unowned, &Holdings::of_a_library())
                 .expect("an operation of eleven parameters binds"),
         )
     }

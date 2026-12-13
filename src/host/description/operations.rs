@@ -241,15 +241,13 @@ impl OperationPlan {
                 fix: None,
             });
         };
-        let outcome = match target.calls.prepared() {
-            Ok(calls) => match self.invoke(calls, target.definition, &mut arguments) {
-                Ok(status) => self.outcome(target, status, blocks, arena),
-                Err(failure) => self.finish(target, &blocks, arena, Err(failure)),
-            },
-            Err(detail) => {
-                let failure = self.mistake(detail.to_owned());
-                self.finish(target, &blocks, arena, Err(failure))
-            }
+        let invoked = target
+            .calls
+            .with_prepared(|calls| self.invoke(calls, target.definition, &mut arguments))
+            .unwrap_or_else(|detail| Err(self.mistake(detail)));
+        let outcome = match invoked {
+            Ok(status) => self.outcome(target, status, blocks, arena),
+            Err(failure) => self.finish(target, &blocks, arena, Err(failure)),
         };
         drop(mapped);
         outcome
@@ -675,7 +673,7 @@ mod tests {
         .expect("an empty description lays out");
         let releases = BTreeMap::new();
         let holdings = Holdings::of_a_library();
-        let calls = DescriptionCalls::new(0, Mapping::Unowned);
+        let calls = DescriptionCalls::new(0, Mapping::Unowned, Holdings::of_a_library());
         let target = CallTarget {
             layouts: &layouts,
             calls: &calls,

@@ -792,3 +792,61 @@ fn a_definition_crossed_twice_is_one_stand_in_on_either_side_let_go_of_once_for_
     );
     assert_eq!(crossings_out(side, Arc::as_ptr(&handed) as usize), 0);
 }
+
+#[test]
+fn a_binarys_prepared_calls_are_released_at_its_unload_while_a_definition_of_it_lives_on() {
+    use crate::host::description::{DescribedAnswer, Inputs, Value};
+    use crate::host::{
+        FunctionKind, LibraryDeclaration, LibraryFunction, LibraryServiceDeclaration,
+    };
+    let native = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("build")
+        .join("native");
+    let library = |name: &str| native.join(format!("{DLL_PREFIX}{name}{DLL_SUFFIX}"));
+    let check = crate::standard::StandardDescriptions::load(library("weivel_standard"))
+        .expect("the standard's checks load");
+    let host = Host::create(
+        &core_binary(),
+        HostOptions {
+            scheduler: HostScheduler::NoClock,
+            description_check: Some(Arc::new(check)),
+            ..HostOptions::default()
+        },
+    )
+    .unwrap();
+    let declaration = LibraryDeclaration {
+        import_name: "described".to_owned(),
+        version: "1.0.0".to_owned(),
+        release: None,
+        services: vec![LibraryServiceDeclaration {
+            id: "described-mirror".to_owned(),
+            functions: vec![LibraryFunction {
+                name: "definition".to_owned(),
+                symbol: "described_mirror_definition".to_owned(),
+                kind: FunctionKind::Definition,
+                context: 0,
+            }],
+            description: Some("described_mirror_description".to_owned()),
+        }],
+        contracts: Vec::new(),
+    };
+    let loaded = host
+        .load_library(&library("weivel_standard_described"), &declaration)
+        .expect("the described library loads");
+    let mirror = loaded
+        .described("described-mirror")
+        .expect("the mirror is bound");
+    let negated = mirror.call(
+        "negate",
+        &Inputs::from([("number".to_owned(), Value::I64(5))]),
+    );
+    assert!(
+        matches!(negated, Ok(DescribedAnswer::Answered(_))),
+        "{negated:?}"
+    );
+    assert!(!mirror.calls_released());
+    assert_eq!(host.unload_library(&loaded), Ok(true));
+    drop(loaded);
+    assert!(mirror.calls_released());
+    host.destroy().wait();
+}

@@ -129,9 +129,13 @@ impl UnboundDefinition {
         // SAFETY: the check passed the description, and its library is held mapped across the read.
         let read =
             unsafe { reader::read(inner.description) }.map_err(UnboundRefusal::Unbindable)?;
-        let bound = Binding::new(read, &inner.environment.mapping)
-            .and_then(|binding| binding.bind(inner.definition, inner.environment.clone()))
-            .map_err(UnboundRefusal::Unbindable)?;
+        let bound = Binding::new(
+            read,
+            &inner.environment.mapping,
+            &inner.environment.holdings,
+        )
+        .and_then(|binding| binding.bind(inner.definition, inner.environment.clone()))
+        .map_err(UnboundRefusal::Unbindable)?;
         if let Some(kept) = inner.keeper.get() {
             bound.kept_by(kept.clone());
         }

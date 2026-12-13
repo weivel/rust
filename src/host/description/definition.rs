@@ -36,11 +36,12 @@ pub(crate) struct Binding {
 }
 
 impl Binding {
-    /// Binds `description`, which lies in the binary `mapping` holds, refusing one this platform's layout disagrees with
-    /// or this binding cannot call.
+    /// Binds `description`, which lies in the binary `mapping` holds and whose calls `holdings` releases at that
+    /// binary's unload, refusing one this platform's layout disagrees with or this binding cannot call.
     pub(crate) fn new(
         description: Description,
         mapping: &Mapping,
+        holdings: &Arc<Holdings>,
     ) -> Result<Arc<Binding>, LayoutRefusal> {
         let refuse = |detail: String| {
             format!(
@@ -63,7 +64,7 @@ impl Binding {
             .map(|nested| {
                 Ok((
                     nested.definition.clone(),
-                    Binding::new(nested.clone(), mapping)?,
+                    Binding::new(nested.clone(), mapping, holdings)?,
                 ))
             })
             .collect::<Result<BTreeMap<_, _>, LayoutRefusal>>()?;
@@ -88,7 +89,7 @@ impl Binding {
             .map(|plan| plan.name.clone())
             .collect();
         Ok(Arc::new(Binding {
-            calls: DescriptionCalls::new(description.address, mapping.clone()),
+            calls: DescriptionCalls::new(description.address, mapping.clone(), holdings.clone()),
             description,
             layouts,
             operations,
@@ -243,7 +244,7 @@ impl BoundDefinition {
             holdings: Holdings::of_a_library(),
             scope: None,
         };
-        read.and_then(|read| Binding::new(read, &environment.mapping))
+        read.and_then(|read| Binding::new(read, &environment.mapping, &environment.holdings))
             .and_then(|binding| binding.bind(definition as usize, environment))
             .map_err(Answer::Mistake)
     }
@@ -268,7 +269,7 @@ impl BoundDefinition {
             holdings,
             scope: None,
         };
-        read.and_then(|read| Binding::new(read, &environment.mapping))
+        read.and_then(|read| Binding::new(read, &environment.mapping, &environment.holdings))
             .and_then(|binding| binding.bind(definition, environment))
             .map_err(Answer::Mistake)
     }
@@ -298,6 +299,12 @@ impl BoundDefinition {
     /// a thread of its own.
     pub fn blocking_operations(&self) -> &[String] {
         &self.inner.binding.blocking
+    }
+
+    /// Whether its description's calls were prepared and its binary's unload has released them since.
+    #[cfg(test)]
+    pub(crate) fn calls_released(&self) -> bool {
+        self.inner.binding.calls.released()
     }
 
     /// The address of the description it was bound from, while that description's library is open.
@@ -525,7 +532,8 @@ pub(crate) fn bind_described(
         holdings,
         scope: None,
     };
-    Binding::new(read, &environment.mapping)?.bind(described.definition_address(), environment)
+    Binding::new(read, &environment.mapping, &environment.holdings)?
+        .bind(described.definition_address(), environment)
 }
 
 /// Binds the definition a description describes as a carried one, among `holdings`: it lives until the scope answered
@@ -546,7 +554,7 @@ pub(crate) fn bind_described_carried(
         holdings: scope.holdings.clone(),
         scope: Some(scope.clone()),
     };
-    let bound = Binding::new(read, &environment.mapping)?
+    let bound = Binding::new(read, &environment.mapping, &environment.holdings)?
         .bind(described.definition_address(), environment)?;
     Ok((bound, scope))
 }

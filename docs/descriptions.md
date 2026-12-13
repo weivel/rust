@@ -25,8 +25,9 @@ the binary closes and how a holder lets go is the same for a bound definition as
   definition's context and every release are made once; a call looks up only its operation by name. The call itself
   is the standard's (`weivel/calls.h`): the description's calls are prepared through libffi at its first call, and
   each operation is invoked with one pointer per parameter, so no count of parameters or floating-point arguments
-  limits what Rust calls beyond libffi's own. They are freed while the binary the description lies in is mapped; calls
-  outliving their binary's close stay allocated, since freeing them reads the description. The described
+  limits what Rust calls beyond libffi's own. They are held among the holdings the unload of the binary the description
+  lies in releases while it is still mapped, since freeing them reads the description; a call through a definition
+  kept past that unload answers that the binary was unloaded. The described
   definition is registered awaiting releases as its `BoundDefinition`, whose `address` is the very address its
   definition's symbol answered, which is also the address it crosses the plugin seam as.
 

@@ -4,9 +4,9 @@
 
 use std::any::Any;
 use std::ffi::c_void;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-use super::holdings::Mapping;
+use super::holdings::{Held, Holdings, Mapping};
 
 type Make = unsafe extern "C" fn(*const c_void, *mut c_void, *mut *mut c_void) -> i32;
 type Invoke =
@@ -70,45 +70,140 @@ pub(crate) fn installed() -> Option<[*mut c_void; 3]> {
     INSTALLED.get().map(|functions| functions.raw)
 }
 
-/// The calls of one description, prepared through the standard at the first call.
+/// The calls of one description, prepared through the standard at the first call and released at the unload of the
+/// binary the description lies in, through the holdings that unload releases while the binary is still mapped.
 pub(crate) struct DescriptionCalls {
     description: usize,
     mapping: Mapping,
-    prepared: OnceLock<Result<PreparedCalls, String>>,
+    holdings: Arc<Holdings>,
+    held: OnceLock<Result<Arc<HeldCalls>, String>>,
 }
 
 impl DescriptionCalls {
-    /// The calls of the checked description at `description`, which lies in the binary `mapping` holds, prepared at
-    /// the first call.
-    pub(crate) fn new(description: usize, mapping: Mapping) -> DescriptionCalls {
+    /// The calls of the checked description at `description`, which lies in the binary `mapping` holds, released with
+    /// `holdings`.
+    pub(crate) fn new(
+        description: usize,
+        mapping: Mapping,
+        holdings: Arc<Holdings>,
+    ) -> DescriptionCalls {
         DescriptionCalls {
             description,
             mapping,
-            prepared: OnceLock::new(),
+            holdings,
+            held: OnceLock::new(),
         }
     }
 
-    /// The prepared calls, prepared now if no call has yet, or why they cannot be.
-    pub(crate) fn prepared(&self) -> Result<&PreparedCalls, &str> {
-        if let Some(prepared) = self.prepared.get() {
-            return prepared.as_ref().map_err(String::as_str);
-        }
-        let Some(_mapped) = self.mapping.hold() else {
-            return Err("the binary its description lies in has closed");
+    /// Runs `call` with the prepared calls, prepared now if no call has yet; why not when they cannot be prepared or the
+    /// binary's unload released them.
+    pub(crate) fn with_prepared<T>(
+        &self,
+        call: impl FnOnce(&PreparedCalls) -> T,
+    ) -> Result<T, String> {
+        let held = match self.held.get() {
+            Some(held) => held,
+            None => {
+                let Some(_mapped) = self.mapping.hold() else {
+                    return Err("the binary its description lies in has closed".to_owned());
+                };
+                self.held.get_or_init(|| self.prepare())
+            }
         };
-        self.prepared
-            // SAFETY: the description was checked before it was bound, and its binary is held mapped across this.
-            .get_or_init(|| unsafe { PreparedCalls::make(self.description, self.mapping.clone()) })
-            .as_ref()
-            .map_err(String::as_str)
+        let held = held.as_ref().map_err(Clone::clone)?;
+        held.with(call)
+    }
+
+    fn prepare(&self) -> Result<Arc<HeldCalls>, String> {
+        // SAFETY: the description was checked before it was bound, and its binary is held mapped across this.
+        let prepared = unsafe { PreparedCalls::make(self.description, self.mapping.clone()) }?;
+        let held = Arc::new(HeldCalls {
+            state: Mutex::new(HeldState {
+                prepared: Some(prepared),
+                users: 0,
+                released: false,
+            }),
+        });
+        let releasable: Arc<dyn Held> = held.clone();
+        self.holdings.hold(&releasable);
+        Ok(held)
+    }
+
+    /// Whether calls were prepared and the binary's unload has released them since.
+    #[cfg(test)]
+    pub(crate) fn released(&self) -> bool {
+        self.held
+            .get()
+            .and_then(|held| held.as_ref().ok())
+            .is_some_and(|held| locked(&held.state).released)
+    }
+}
+
+/// Prepared calls among a binary's holdings: released at its unload, or by the last call through them still running
+/// then.
+struct HeldCalls {
+    state: Mutex<HeldState>,
+}
+
+struct HeldState {
+    prepared: Option<PreparedCalls>,
+    users: usize,
+    released: bool,
+}
+
+fn locked(state: &Mutex<HeldState>) -> MutexGuard<'_, HeldState> {
+    state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+impl HeldCalls {
+    fn with<T>(&self, call: impl FnOnce(&PreparedCalls) -> T) -> Result<T, String> {
+        let prepared = {
+            let mut state = locked(&self.state);
+            let Some(prepared) = state.prepared.as_ref().filter(|_| !state.released) else {
+                return Err("the binary its description lies in was unloaded".to_owned());
+            };
+            let prepared: *const PreparedCalls = prepared;
+            state.users += 1;
+            prepared
+        };
+        // SAFETY: the prepared calls are taken out only once released with no user left, and this call is a user.
+        let answered = call(unsafe { &*prepared });
+        let freeing = {
+            let mut state = locked(&self.state);
+            state.users -= 1;
+            if state.released && state.users == 0 {
+                state.prepared.take()
+            } else {
+                None
+            }
+        };
+        drop(freeing);
+        Ok(answered)
+    }
+}
+
+impl Held for HeldCalls {
+    fn release(&self) {
+        let freeing = {
+            let mut state = locked(&self.state);
+            state.released = true;
+            if state.users == 0 {
+                state.prepared.take()
+            } else {
+                None
+            }
+        };
+        drop(freeing);
     }
 }
 
 /// One description's calls the standard prepared, freed when it drops, after every call through it has returned.
 ///
-/// @implNote `weivel_standard_calls_release` reads the description, so the calls are freed only while the binary the
-/// description lies in is still mapped; calls outliving their binary's close, as a bound definition its holder keeps
-/// past the unload does, stay allocated, since nothing can free them safely then.
+/// @implNote `weivel_standard_calls_release` reads the description, so the calls are dropped at their binary's unload
+/// while it is still mapped (`HeldCalls`), and the release is skipped only where no hold of the binary can be had,
+/// which no unload reaches.
 pub(crate) struct PreparedCalls {
     prepared: *mut c_void,
     functions: Arc<CallFunctions>,
