@@ -420,9 +420,11 @@ weivel_rust::export_entry!(stash_calling_entry, StashCalling);
 weivel_rust::export_entry!(cursoring_entry, Cursoring::default());
 
 static TREE_STASH: Mutex<Option<BoundDefinition>> = Mutex::new(None);
+static TREE_CURSORS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
 /// Stashes the bound definition its action `stash` is handed in a value tree, so it outlives the call that handed it,
-/// and calls it from `call_stashed`, answering what the call answered as text.
+/// and calls it from `call_stashed`, answering what the call answered as text; `open_through_stashed` keeps a cursor
+/// the stashed walker opens, and `serve_counter` answers a counter it lays out from methods of its own.
 #[derive(Default)]
 pub struct TreeStashing;
 
@@ -449,8 +451,52 @@ impl Entry for TreeStashing {
                     stashed.call("negate", &inputs)
                 ))))
             })
+            .with("open_through_stashed", |_| {
+                let stashed = TREE_STASH.lock().unwrap().clone();
+                let stashed = stashed.ok_or_else(|| "nothing is stashed".to_owned())?;
+                let inputs: Inputs = [("label".to_owned(), Value::Text(Some("walk".to_owned())))]
+                    .into_iter()
+                    .collect();
+                match stashed.call("open", &inputs) {
+                    Ok(weivel_rust::host::DescribedAnswer::Answered(answers)) => {
+                        TREE_CURSORS
+                            .lock()
+                            .unwrap()
+                            .extend(answers.value().cloned());
+                        Ok(None)
+                    }
+                    other => Err(format!("open answered {other:?}")),
+                }
+            })
+            .with("serve_counter", |_| {
+                let stashed = TREE_STASH.lock().unwrap().clone();
+                let stashed = stashed.ok_or_else(|| "nothing is stashed".to_owned())?;
+                let counter = weivel_rust::host::Methods::new()
+                    .with("add", |arguments| {
+                        let amount = match arguments {
+                            Some(Tree::Record(members)) => members
+                                .iter()
+                                .find_map(|(name, value)| match (name.as_str(), value) {
+                                    ("amount", Tree::Number(amount)) => Some(*amount),
+                                    _ => None,
+                                })
+                                .unwrap_or(0.0),
+                            _ => 0.0,
+                        };
+                        Ok(Some(Tree::Record(vec![(
+                            "total".to_owned(),
+                            Tree::Number(1000.0 + amount),
+                        )])))
+                    })
+                    .with("release_refusal", |_| Ok(None));
+                let handed = stashed
+                    .serve_nested("described_counter", counter)
+                    .map_err(|refused| refused.to_string())?;
+                Ok(Some(Tree::Definition(TreeDefinition::Handed(handed))))
+            })
             .with("forget_stashed", |_| {
                 TREE_STASH.lock().unwrap().take();
+                TREE_CURSORS.lock().unwrap().clear();
                 Ok(None)
             })
     }
