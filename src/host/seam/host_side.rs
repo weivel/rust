@@ -884,8 +884,9 @@ impl ContextBox {
     }
 
     /// Binds the C definition the plugin offers at `address` from its description at `description`, checked by the
-    /// host's own description check, as one crossing of it the plugin counted: the binding holds the plugin's entry and
-    /// lets go of that crossing once dropped, as a definition a value tree carried does.
+    /// host's own description check, as one crossing of it the plugin counted, counted on the entry's one stand-in of
+    /// that address as a value tree's crossing is. The binding answered keeps that stand-in, and with it the plugin's
+    /// entry, and has a close gate of its own, so releasing one plugin of the entry closes only what it provided.
     fn bind_offered(&self, address: usize, description: usize) -> Result<Object, Answer> {
         let registry = self.registry.upgrade().ok_or(Answer::Destroyed)?;
         let check = registry.description_check.as_ref().ok_or_else(|| {
@@ -896,13 +897,15 @@ impl ContextBox {
             )
         })?;
         check.check_alone(&DescribedDefinition::pair(description, address))?;
+        // SAFETY: the check passed the description, and the plugin keeps the definition and its description until the
+        // host lets go of the crossing the stand-in counts.
+        let candidate = unsafe { bound_crossing(address, description) }.map_err(Answer::Mistake)?;
         let mapping = Arc::new(ProvidedMapping {
             released: AtomicBool::new(false),
             holdings: Holdings::of_a_library(),
         });
-        // SAFETY: the check passed the description, and the plugin keeps the definition and its description until the
-        // host lets go of the crossing this binding holds, which also holds the plugin's library open.
-        let bound = unsafe {
+        // SAFETY: as above; the binding keeps the stand-in, so the crossing and the plugin's entry outlive it.
+        let gated = unsafe {
             BoundDefinition::bind_remote(
                 address,
                 description,
@@ -915,16 +918,18 @@ impl ContextBox {
         let stand_in = self
             .entry
             .stand_ins
-            .arrived(address, release, |count| {
-                Ok(TreeDefinition::Bound(bound.keeping(count)))
+            .arrived(address, release, |count| match candidate {
+                TreeDefinition::Bound(bound) => Ok(TreeDefinition::Bound(bound.keeping(count))),
+                other => Ok(other),
             })
             .map_err(Answer::Mistake)?;
-        locked(&self.provided_mappings).push(mapping);
-        let TreeDefinition::Bound(bound) = stand_in else {
+        let TreeDefinition::Bound(stand_in) = stand_in else {
             return Err(Answer::Mistake(
                 "the plugin offered as a C definition what it had crossed as methods".to_owned(),
             ));
         };
+        locked(&self.provided_mappings).push(mapping);
+        let bound = gated.keeping(Arc::new(stand_in));
         Ok(Arc::new(bound))
     }
 

@@ -367,3 +367,60 @@ fn a_definition_a_plugin_made_in_rust_and_provided_answers_unloaded_once_its_plu
     drop(listener);
     host.destroy().wait();
 }
+
+#[test]
+fn releasing_one_plugin_of_an_entry_leaves_what_another_plugin_of_it_provided_callable() {
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (host, _) = kept_host(
+        HostScheduler::NoClock,
+        HostOptions {
+            description_check: Some(Arc::new(crate::support::standard_descriptions())),
+            ..HostOptions::default()
+        },
+    );
+    let entry = host
+        .load_entry(
+            &shared_library("weivel_test_plugins"),
+            Some("c_probe_entry"),
+        )
+        .expect("the providing plugin loads");
+    let plugins: Vec<Handle> = ["alpha", "beta"]
+        .into_iter()
+        .map(|name| {
+            let plugin = host
+                .register(
+                    Manifest {
+                        import_name: name.to_owned(),
+                        capabilities_provided: vec!["probe".to_owned()],
+                        ..Manifest::default()
+                    },
+                    entry.clone(),
+                )
+                .expect("the plugin registers");
+            let activation = host
+                .activate(&[plugin], EdgeSource::CAPABILITIES)
+                .expect("the plan is drawn");
+            assert_eq!(activation.outcomes[0].wait().state, ActivationState::Active);
+            plugin
+        })
+        .collect();
+    let provided_by = |plugin: Handle| {
+        host.implementation_provided_by(plugin, "probe")
+            .and_then(|object| object.downcast_ref::<BoundDefinition>().cloned())
+            .expect("the plugin's probe is bound")
+    };
+    let (alpha, beta) = (provided_by(plugins[0]), provided_by(plugins[1]));
+    assert_eq!(host.release(plugins[0]).wait(), Ok(true));
+    assert!(matches!(
+        beta.call("scalars", &probe_scalars()),
+        Ok(DescribedAnswer::Answered(_))
+    ));
+    let refused = alpha
+        .call("scalars", &probe_scalars())
+        .expect_err("the released plugin's probe is refused");
+    assert_eq!(refused.status, CallStatus::Unloaded);
+    drop((alpha, beta));
+    host.destroy().wait();
+}
