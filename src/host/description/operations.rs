@@ -669,6 +669,7 @@ mod tests {
             operations: Vec::new(),
             blocking: Vec::new(),
             cancelled: Vec::new(),
+            cancelling: Vec::new(),
             definitions: Vec::new(),
         })
         .expect("an empty description lays out");

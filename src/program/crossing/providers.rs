@@ -41,11 +41,11 @@ pub(super) unsafe extern "C" fn on_serve(
         .get(&token)
         .and_then(|served| served.get(capability as usize))
         .cloned();
-    let cancelled = served
+    let in_a_cancel = served
         .as_ref()
-        .is_some_and(|served| served.contract.is_cancelled(operation));
-    if cancelled {
-        shared.changed(|state| state.serving_cancelled += 1);
+        .is_some_and(|served| served.contract.is_in_a_cancel(operation));
+    if in_a_cancel {
+        shared.changed(|state| state.serving_in_a_cancel += 1);
     }
     let status = match served {
         // SAFETY: a HOST_NATIVE SERVE's native arguments are one pointer per parameter, the engine's until answered.
@@ -66,8 +66,8 @@ pub(super) unsafe extern "C" fn on_serve(
              answer: outcome {outcome}"
         ));
     }
-    if cancelled {
-        shared.changed(|state| state.serving_cancelled -= 1);
+    if in_a_cancel {
+        shared.changed(|state| state.serving_in_a_cancel -= 1);
     }
 }
 
@@ -421,12 +421,13 @@ impl Crossing {
         self.awaits_cancelled_calls();
     }
 
-    /// Waits until every served call whose operation a cancel names has answered, once the run's connections ended:
-    /// each one's drop ran that cancel, which reaches the provider only while its plugin is still active, so the run
-    /// deactivates its plugins after. A call no cancel names is left to its plugin's deactivation to end.
+    /// Waits until every served call a cancel names has answered, the cancelled and the cancelling alike, once the run's
+    /// connections ended: each drop ran the cancel of each such call, which reaches the provider only while its plugin
+    /// is still active, so the run deactivates its plugins after. A call no cancel names is left to its plugin's
+    /// deactivation to end.
     fn awaits_cancelled_calls(&self) {
         let mut state = locked(&self.shared.state);
-        while state.serving_cancelled > 0 && locked(&self.shared.wire).is_some() {
+        while state.serving_in_a_cancel > 0 && locked(&self.shared.wire).is_some() {
             state = self
                 .shared
                 .changed

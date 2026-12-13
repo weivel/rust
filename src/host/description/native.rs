@@ -368,14 +368,13 @@ impl NativeContract {
         self.binding.description().operations.get(index as usize)
     }
 
-    /// Whether a cancel of the description names the operation at `index` as the one it cancels, so a dropped
-    /// connection cancels a call of it rather than waiting for it to end.
-    pub(crate) fn is_cancelled(&self, index: u32) -> bool {
+    /// Whether a cancel of the description names the operation at `index`, as the one it cancels or the one that
+    /// cancels, so a dropped connection ends a call of it soon rather than leaving it to its provider's end.
+    pub(crate) fn is_in_a_cancel(&self, index: u32) -> bool {
         self.operation(index).is_some_and(|operation| {
-            self.binding
-                .description()
-                .cancelled
-                .contains(&operation.name)
+            let description = self.binding.description();
+            description.cancelled.contains(&operation.name)
+                || description.cancelling.contains(&operation.name)
         })
     }
 
@@ -752,6 +751,7 @@ mod tests {
             }],
             blocking: Vec::new(),
             cancelled: Vec::new(),
+            cancelling: Vec::new(),
             definitions: Vec::new(),
         };
         NativeContract::of_binding(
@@ -822,6 +822,7 @@ mod tests {
             }],
             blocking: Vec::new(),
             cancelled: Vec::new(),
+            cancelling: Vec::new(),
             definitions: Vec::new(),
         };
         NativeContract::of_binding(

@@ -211,6 +211,11 @@ pub(crate) unsafe fn read(address: usize) -> Result<Description, Unreadable> {
             // SAFETY: as for `member_of`.
             .map(|cancel| unsafe { text(cancel.cancelled) })
             .collect::<Result<_, _>>()?,
+        cancelling: cancels
+            .iter()
+            // SAFETY: as for `member_of`.
+            .map(|cancel| unsafe { text(cancel.operation) })
+            .collect::<Result<_, _>>()?,
         definitions: definitions
             .iter()
             // SAFETY: the check checked every nested description as a whole one and refused a cycle.
