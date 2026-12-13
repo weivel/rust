@@ -107,8 +107,10 @@ made in Rust crossing as itself, and `Methods` laid out by that nested descripti
 provider's own are. An answered definition lives with the answer it lies in, as any answer does. The host watches each capability an export serves from its own context
 (`Host::host_context`), so a provider whose plugin leaves ACTIVE mid-run, quarantined or released, is withdrawn on the
 core's word that its implementation left. Before `stop` the program stops those watches, withdraws every
-provider and ends every connection its exports accepted, which fails each call waiting on one at once; it then
-releases the plan's plugins, whose deactivation ends what each still serves, and only then waits until each provider
+provider and ends every connection its exports accepted, which fails each call waiting on one at once and runs the
+cancel a description names (`@cancels`) for each call served on it; it waits until every served call some cancel names
+has answered, since a cancel reaches its provider only while its plugin is active, then releases the plan's plugins,
+whose deactivation ends what each still serves, and only then waits until each provider
 is idle, since a call served in flight ends only when its provider does. It then ends every import, waits until each
 ended and every mirror was forgotten, releases every mirror plugin still held and destroys the driver.
 
