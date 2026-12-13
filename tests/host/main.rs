@@ -4,6 +4,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod arity;
 mod carried;
 mod descriptions;
 mod json;

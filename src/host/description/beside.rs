@@ -129,7 +129,7 @@ impl UnboundDefinition {
         // SAFETY: the check passed the description, and its library is held mapped across the read.
         let read =
             unsafe { reader::read(inner.description) }.map_err(UnboundRefusal::Unbindable)?;
-        let bound = Binding::new(read)
+        let bound = Binding::new(read, &inner.environment.mapping)
             .and_then(|binding| binding.bind(inner.definition, inner.environment.clone()))
             .map_err(UnboundRefusal::Unbindable)?;
         if let Some(kept) = inner.keeper.get() {
@@ -373,8 +373,25 @@ mod tests {
         (echo as *const Echo).cast()
     }
 
+    /// Loads the built standard once, whose calls every bound definition is called through.
+    fn loads_the_standard() {
+        static LOADED: std::sync::Once = std::sync::Once::new();
+        LOADED.call_once(|| {
+            let standard = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("build")
+                .join("native")
+                .join(format!(
+                    "{}weivel_standard{}",
+                    std::env::consts::DLL_PREFIX,
+                    std::env::consts::DLL_SUFFIX
+                ));
+            crate::standard::StandardDescriptions::load(standard).expect("the standard loads");
+        });
+    }
+
     /// A holder answering `offers`, as `offer_count` of them; NULL for none.
     fn holder(offers: Option<Vec<Offer>>, offer_count: usize) -> BoundDefinition {
+        loads_the_standard();
         let offering: &'static Offering = Box::leak(Box::new(Offering {
             offers: offers.map_or(std::ptr::null(), leak),
             offer_count,

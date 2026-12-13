@@ -1,66 +1,11 @@
-//! The one native call an operation makes and the call of a release, typed at the call from the kinds its parameters
-//! hold, since Rust builds no function type at run time.
+//! The call of a release, whose one shape Rust types at the call, and the value one parameter is written as; an
+//! operation is called through the standard's calls (`calls.rs`).
 
-/// One parameter after the context, as the platform's C convention passes it: every integer and pointer in a 64-bit
-/// word, a `double` as itself.
+/// The value of one scalar parameter or member: every integer and pointer as a 64-bit word, a `double` as itself.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Slot {
     Word(u64),
     Float(f64),
-}
-
-/// The most parameters an operation may take, its context included: a description holding one that takes more is
-/// refused at the load.
-pub(crate) const MOST_PARAMETERS: usize = 7;
-
-/// Calls `$function` with the types gathered so far, or takes the next slot's type and gathers on, so each of the
-/// 2^n slot shapes of n parameters is one typed call.
-macro_rules! call_typed {
-    ($function:expr; [$($types:ty),*] [$($values:expr),*]; []) => {{
-        // SAFETY: the caller of `call_operation` promised the function takes exactly these types.
-        let typed = unsafe {
-            std::mem::transmute::<usize, unsafe extern "C" fn($($types),*) -> i32>($function)
-        };
-        // SAFETY: as above; every pointer among the values lives across the call.
-        unsafe { typed($($values),*) }
-    }};
-    ($function:expr; [$($types:ty),*] [$($values:expr),*]; [$head:expr $(, $rest:expr)*]) => {
-        match $head {
-            Slot::Word(word) => call_typed!($function; [$($types,)* u64] [$($values,)* word]; [$($rest),*]),
-            Slot::Float(float) => call_typed!($function; [$($types,)* f64] [$($values,)* float]; [$($rest),*]),
-        }
-    };
-}
-
-/// Calls the operation at `function` with its context and `slots`, answering the `weivel_status` it returned.
-///
-/// # Safety
-/// `function` is an operation of a definition whose binary stays mapped across the call, taking a `void *` context
-/// then exactly one parameter per slot, each a 64-bit integer or pointer where the slot is a word and a `double` where
-/// it is a float, and returning a `weivel_status`; every pointer a slot carries is valid for what the operation does
-/// with it. `slots` holds at most [`MOST_PARAMETERS`] minus one.
-pub(crate) unsafe fn call_operation(function: usize, context: usize, slots: &[Slot]) -> i32 {
-    let context = context as u64;
-    match *slots {
-        [] => call_typed!(function; [u64] [context]; []),
-        [first] => call_typed!(function; [u64] [context]; [first]),
-        [first, second] => call_typed!(function; [u64] [context]; [first, second]),
-        [first, second, third] => {
-            call_typed!(function; [u64] [context]; [first, second, third])
-        }
-        [first, second, third, fourth] => {
-            call_typed!(function; [u64] [context]; [first, second, third, fourth])
-        }
-        [first, second, third, fourth, fifth] => {
-            call_typed!(function; [u64] [context]; [first, second, third, fourth, fifth])
-        }
-        [first, second, third, fourth, fifth, sixth] => {
-            call_typed!(function; [u64] [context]; [first, second, third, fourth, fifth, sixth])
-        }
-        _ => unreachable!(
-            "an operation of more than {MOST_PARAMETERS} parameters is refused at the load"
-        ),
-    }
 }
 
 /// Calls the release at `function` with its context and the one thing it frees.

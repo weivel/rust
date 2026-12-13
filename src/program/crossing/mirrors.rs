@@ -56,9 +56,17 @@ fn stand_ins(
             })??;
             let bound = shared
                 .host
-                .bind_by_contract(&library, &id, definition as usize)
-                .ok()?;
-            Some((id, bound))
+                .bind_by_contract(&library, &id, definition as usize);
+            match bound {
+                Ok(bound) => Some((id, bound)),
+                Err(answer) => {
+                    shared.log.error(format!(
+                        "The stand-in of {id} another program offers could not be bound, so no plugin of this one \
+                         reaches it: {answer}"
+                    ));
+                    None
+                }
+            }
         })
         .collect()
 }

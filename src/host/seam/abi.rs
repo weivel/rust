@@ -175,6 +175,12 @@ pub struct SeamContext {
     /// absent when it loaded none, so a plugin's own copy of the crate makes its definitions with them.
     pub(super) closures_make: Option<unsafe extern "C" fn()>,
     pub(super) closures_release: Option<unsafe extern "C" fn()>,
+    /// Appended: the standard's `weivel_standard_calls_make`, `weivel_standard_calls_invoke` and
+    /// `weivel_standard_calls_release` the host loaded, absent when it loaded none, so a plugin's own copy of the crate
+    /// calls the definitions it binds through them.
+    pub(super) calls_make: Option<unsafe extern "C" fn()>,
+    pub(super) calls_invoke: Option<unsafe extern "C" fn()>,
+    pub(super) calls_release: Option<unsafe extern "C" fn()>,
 }
 
 /// What the host hands an activate or a deactivate to finish it with: `data` the host's id for it, so a finish after
@@ -285,7 +291,15 @@ pub struct SeamObjects {
     pub(super) let_go: unsafe extern "C" fn(*const c_void, usize, u64),
     pub(super) hold: unsafe extern "C" fn(*const c_void, usize) -> u32,
     pub(super) unhold: unsafe extern "C" fn(*const c_void, usize),
+    /// Appended: writes the standard's functions the host loaded into the [`STANDARD_FUNCTIONS`] places handed, each
+    /// NULL for one it loaded none of: `weivel_standard_closures_make` and `weivel_standard_closures_release`, then
+    /// `weivel_standard_calls_make`, `weivel_standard_calls_invoke` and `weivel_standard_calls_release`, so a plugin's
+    /// own copy of the crate makes and calls a definition crossed to it before any context reached it.
+    pub(super) standard: Option<unsafe extern "C" fn(*mut *mut c_void)>,
 }
+
+/// How many functions the objects table's `standard` writes.
+pub(super) const STANDARD_FUNCTIONS: usize = 5;
 
 /// The objects table's `call`: the plugin side's data, the definition's address, the method's name, the arguments'
 /// bytes and their count, whether arguments were handed at all, and the caller's answer.
@@ -320,9 +334,11 @@ pub(super) const ENTRY_CALL_END: usize = first_shape!(SeamEntry, call);
 pub(super) const ENTRY_OBJECTS_END: usize = first_shape!(SeamEntry, objects);
 pub(super) const ENTRY_UNLOADING_END: usize = first_shape!(SeamEntry, unloading);
 pub(super) const OBJECTS_FIRST_SHAPE: usize = first_shape!(SeamObjects, unhold);
+pub(super) const OBJECTS_STANDARD_END: usize = first_shape!(SeamObjects, standard);
 pub(super) const CONTEXT_OFFER_METHODS_END: usize = first_shape!(SeamContext, offer_methods);
 pub(super) const CONTEXT_CAPABILITY_ENUMS_END: usize = first_shape!(SeamContext, capability_enums);
 pub(super) const CONTEXT_CLOSURES_END: usize = first_shape!(SeamContext, closures_release);
+pub(super) const CONTEXT_CALLS_END: usize = first_shape!(SeamContext, calls_release);
 
 /// Enums as the seam's texts carry them: each enum's name, its entry count, then each entry's name and number.
 pub(super) fn enum_texts(enums: &crate::context::DescribedEnums) -> Vec<String> {

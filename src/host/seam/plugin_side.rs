@@ -13,13 +13,16 @@ use super::abi::{
     EVENT_CAPABILITY_WITHDRAWN, EVENT_DEGRADED, EVENT_DESCRIPTION_END, EVENT_FIRST_SHAPE,
     EVENT_HOLDINGS_RELEASED, EVENT_LIBRARY_UNLOADING, EVENT_MAPPING_END, EVENT_REACH_REFUSED,
     EVENT_REVOKED, EVENT_WANT_SETTLED, EVENT_WATCH_REGISTERED, EVENT_WATCH_UNREGISTERED,
-    HOLD_CARRIER_ENDED, HOLD_CLOSED, HOLD_HELD, OBJECTS_FIRST_SHAPE, SeamAnswer, SeamAnswered,
-    SeamCapacity, SeamCompletion, SeamContext, SeamEntry, SeamEvent, SeamManifest, SeamNumber,
-    SeamObjects, SeamText, SeamTexts, SeamWantLimits, answered_by, carries, copy_table,
-    failure_kind_code, lend_answered, lend_numbers, lend_texts, read_answered, read_manifest,
-    read_numbers, read_refusal, size_of_table,
+    HOLD_CARRIER_ENDED, HOLD_CLOSED, HOLD_HELD, OBJECTS_FIRST_SHAPE, OBJECTS_STANDARD_END,
+    STANDARD_FUNCTIONS, SeamAnswer, SeamAnswered, SeamCapacity, SeamCompletion, SeamContext,
+    SeamEntry, SeamEvent, SeamManifest, SeamNumber, SeamObjects, SeamText, SeamTexts,
+    SeamWantLimits, answered_by, carries, copy_table, failure_kind_code, lend_answered,
+    lend_numbers, lend_texts, read_answered, read_manifest, read_numbers, read_refusal,
+    size_of_table,
 };
-use super::abi::{CONTEXT_CAPABILITY_ENUMS_END, CONTEXT_CLOSURES_END, enums_of_texts};
+use super::abi::{
+    CONTEXT_CALLS_END, CONTEXT_CAPABILITY_ENUMS_END, CONTEXT_CLOSURES_END, enums_of_texts,
+};
 use super::locked;
 use super::threads::PluginThreads;
 use super::trees::{
@@ -888,6 +891,7 @@ impl PluginSide {
         // SAFETY: the table reaches its first shape, and every field past it is an optional function.
         let table = unsafe { copy_table(table) };
         installs_closures(&table);
+        installs_calls(&table);
         let mut contexts = locked(&self.contexts);
         if let Some((_, context)) = contexts.get(&table.data) {
             return Ok(context.clone());
@@ -919,6 +923,65 @@ fn installs_closures(table: &SeamContext) {
             )
         };
         crate::host::description::closures::install(functions);
+    }
+}
+
+/// Makes the host's standard calls the ones this copy of the crate calls the definitions it binds through, when the host
+/// hands them.
+fn installs_calls(table: &SeamContext) {
+    if !carries(table.size, CONTEXT_CALLS_END) {
+        return;
+    }
+    if let (Some(make), Some(invoke), Some(release)) =
+        (table.calls_make, table.calls_invoke, table.calls_release)
+    {
+        let raw = [make, invoke, release].map(|function| function as *mut c_void);
+        // SAFETY: the host hands the standard's three call functions of the binary it keeps open while any plugin is
+        // loaded.
+        let functions =
+            unsafe { crate::host::description::calls::CallFunctions::new(raw, Arc::new(())) };
+        crate::host::description::calls::install(functions);
+    }
+}
+
+/// Makes the host's standard closures and calls the ones this copy of the crate makes and calls the definitions crossed
+/// to it with, those the host's objects table answers.
+fn installs_standard_of_objects(objects: &SeamObjects) {
+    if !carries(objects.size, OBJECTS_STANDARD_END) {
+        return;
+    }
+    let Some(standard) = objects.standard else {
+        return;
+    };
+    let mut raw = [std::ptr::null_mut(); STANDARD_FUNCTIONS];
+    // SAFETY: one place per function, written for the length of the call.
+    unsafe { standard(raw.as_mut_ptr()) };
+    let [
+        closures_make,
+        closures_release,
+        calls_make,
+        calls_invoke,
+        calls_release,
+    ] = raw;
+    if !closures_make.is_null() && !closures_release.is_null() {
+        // SAFETY: the host answers the standard's two closure functions of the binary it keeps open while any plugin
+        // is loaded.
+        let functions = unsafe {
+            crate::host::description::closures::ClosureFunctions::new(
+                closures_make,
+                closures_release,
+                Arc::new(()),
+            )
+        };
+        crate::host::description::closures::install(functions);
+    }
+    let calls = [calls_make, calls_invoke, calls_release];
+    if calls.iter().all(|function| !function.is_null()) {
+        // SAFETY: the host answers the standard's three call functions of the binary it keeps open while any plugin
+        // is loaded.
+        let functions =
+            unsafe { crate::host::description::calls::CallFunctions::new(calls, Arc::new(())) };
+        crate::host::description::calls::install(functions);
     }
 }
 
@@ -1298,6 +1361,7 @@ unsafe extern "C" fn plugin_objects(data: *const c_void, objects: *const SeamObj
         }
         // SAFETY: the table reaches its first shape, every field of which it carries.
         let objects = unsafe { copy_table(objects) };
+        installs_standard_of_objects(&objects);
         let _ = side_of(data).crossings.objects.set(objects);
     }));
 }

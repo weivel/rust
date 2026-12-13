@@ -17,10 +17,11 @@ use super::abi::{
     ENTRY_UNLOADING_END, EVENT_CAPABILITY_PROVIDED, EVENT_CAPABILITY_WITHDRAWN, EVENT_DEGRADED,
     EVENT_HOLDINGS_RELEASED, EVENT_LIBRARY_UNLOADING, EVENT_REACH_REFUSED, EVENT_REVOKED,
     EVENT_WANT_SETTLED, EVENT_WATCH_REGISTERED, EVENT_WATCH_UNREGISTERED, HOLD_CARRIER_ENDED,
-    HOLD_CLOSED, HOLD_HELD, LentManifest, SeamAnswer, SeamAnswered, SeamCapacity, SeamCompletion,
-    SeamContext, SeamEntry, SeamEvent, SeamNumber, SeamObjects, SeamText, SeamTexts,
-    SeamWantLimits, WANT_LIMITS_FIRST_SHAPE, answered_by, carries, copy_table, failure_kind_of,
-    lend_answered, lend_numbers, lend_refusal, lent, read_numbers, read_texts, size_of_table,
+    HOLD_CLOSED, HOLD_HELD, LentManifest, STANDARD_FUNCTIONS, SeamAnswer, SeamAnswered,
+    SeamCapacity, SeamCompletion, SeamContext, SeamEntry, SeamEvent, SeamNumber, SeamObjects,
+    SeamText, SeamTexts, SeamWantLimits, WANT_LIMITS_FIRST_SHAPE, answered_by, carries, copy_table,
+    failure_kind_of, lend_answered, lend_numbers, lend_refusal, lent, read_numbers, read_texts,
+    size_of_table,
 };
 use super::locked;
 use super::trees::{
@@ -632,7 +633,24 @@ static HOST_OBJECTS: SeamObjects = SeamObjects {
     let_go: objects_let_go,
     hold: objects_hold,
     unhold: objects_unhold,
+    standard: Some(objects_standard),
 };
+
+unsafe extern "C" fn objects_standard(places: *mut *mut c_void) {
+    let (closures_make, closures_release) = crate::host::description::closures::installed()
+        .unwrap_or((std::ptr::null_mut(), std::ptr::null_mut()));
+    let [calls_make, calls_invoke, calls_release] =
+        crate::host::description::calls::installed().unwrap_or([std::ptr::null_mut(); 3]);
+    let functions: [*mut c_void; STANDARD_FUNCTIONS] = [
+        closures_make,
+        closures_release,
+        calls_make,
+        calls_invoke,
+        calls_release,
+    ];
+    // SAFETY: the plugin's side hands one place per function.
+    unsafe { std::ptr::copy_nonoverlapping(functions.as_ptr(), places, STANDARD_FUNCTIONS) };
+}
 
 #[allow(clippy::too_many_arguments)]
 unsafe extern "C" fn objects_call(
@@ -957,7 +975,20 @@ fn context_table(boxed: &ContextBox) -> SeamContext {
         capability_enums: Some(context_capability_enums),
         closures_make: installed_closures().map(|(make, _)| make),
         closures_release: installed_closures().map(|(_, release)| release),
+        calls_make: installed_calls().map(|[make, _, _]| make),
+        calls_invoke: installed_calls().map(|[_, invoke, _]| invoke),
+        calls_release: installed_calls().map(|[_, _, release]| release),
     }
+}
+
+/// The standard's call functions this crate's copy installed, as the seam hands them across.
+fn installed_calls() -> Option<[unsafe extern "C" fn(); 3]> {
+    let raw = crate::host::description::calls::installed()?;
+    // SAFETY: all three are function pointers of the standard's binary, carried untyped across the seam and typed again
+    // by the plugin's copy of the crate.
+    Some(raw.map(|function| unsafe {
+        std::mem::transmute::<*mut c_void, unsafe extern "C" fn()>(function)
+    }))
 }
 
 /// The standard's closure functions this crate's copy installed, as the seam hands them across.

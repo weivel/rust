@@ -128,3 +128,69 @@ pub fn recorded_core(options: &CoreOptions) -> (Core, Heard, Arc<Told>) {
     let core = Core::create(&core_binary(), options, wrapping).expect("the core is created");
     (core, heard, told)
 }
+
+/// The description the function `symbol` of the shared library at `library` answers, the library loaded and kept
+/// loaded for the process; none when it exports no such symbol.
+pub fn description_of(library: &Path, symbol: &str) -> Option<*const std::ffi::c_void> {
+    let name = std::ffi::CString::new(symbol).expect("the name holds no NUL");
+    let function = loader::symbol(library, &name);
+    if function.is_null() {
+        return None;
+    }
+    // SAFETY: the symbol is the standard's describe output, a function answering its description.
+    let describe: unsafe extern "C" fn() -> *const std::ffi::c_void =
+        unsafe { std::mem::transmute(function) };
+    // SAFETY: as above.
+    Some(unsafe { describe() })
+}
+
+#[cfg(windows)]
+mod loader {
+    use std::ffi::{CStr, c_char, c_void};
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LoadLibraryW(file_name: *const u16) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
+
+    pub fn symbol(path: &std::path::Path, name: &CStr) -> *mut c_void {
+        use std::os::windows::ffi::OsStrExt;
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: a NUL-terminated wide path and a NUL-terminated name; the library stays loaded for the process.
+        unsafe {
+            let module = LoadLibraryW(wide.as_ptr());
+            if module.is_null() {
+                return module;
+            }
+            GetProcAddress(module, name.as_ptr())
+        }
+    }
+}
+
+#[cfg(unix)]
+mod loader {
+    use std::ffi::{CStr, CString, c_char, c_int, c_void};
+
+    const LOAD_NOW: c_int = 2;
+
+    unsafe extern "C" {
+        fn dlopen(file_name: *const c_char, flags: c_int) -> *mut c_void;
+        fn dlsym(module: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
+
+    pub fn symbol(path: &std::path::Path, name: &CStr) -> *mut c_void {
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
+            return std::ptr::null_mut();
+        };
+        // SAFETY: NUL-terminated texts; the library stays loaded for the process.
+        unsafe {
+            let module = dlopen(path.as_ptr(), LOAD_NOW);
+            if module.is_null() {
+                return module;
+            }
+            dlsym(module, name.as_ptr())
+        }
+    }
+}

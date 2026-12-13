@@ -250,6 +250,9 @@ fn host_context_table(size: u32) -> SeamContext {
         capability_enums: None,
         closures_make: None,
         closures_release: None,
+        calls_make: None,
+        calls_invoke: None,
+        calls_release: None,
     }
 }
 

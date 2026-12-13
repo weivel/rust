@@ -350,7 +350,10 @@ impl NativeContract {
         // SAFETY: as the caller promised.
         let read = unsafe { super::reader::read(description) }
             .map_err(|unreadable| format!("the contract cannot be read: {unreadable:?}"))?;
-        Ok(NativeContract::of_binding(Binding::new(read)?))
+        Ok(NativeContract::of_binding(Binding::new(
+            read,
+            &Mapping::Unowned,
+        )?))
     }
 
     /// The contract `binding` binds.
@@ -710,10 +713,12 @@ mod tests {
     use super::NativeContract;
     use crate::host::Methods;
     use crate::host::description::abi::{
-        KIND_CONTEXT, KIND_TEXT, RETURNS_STATUS, ROLE_ANSWER, ROLE_INPUT,
+        KIND_CONTEXT, KIND_F64, KIND_I64, KIND_SIZE, KIND_TEXT, KIND_U32, KIND_U64, RETURNS_STATUS,
+        ROLE_ANSWER, ROLE_INPUT,
     };
     use crate::host::description::definition::Binding;
     use crate::host::description::described::{Description, Operation, Parameter};
+    use crate::host::description::holdings::Mapping;
     use crate::host::description::value::Tree;
 
     fn parameter(name: &str, kind: u32, role: u32) -> Parameter {
@@ -749,7 +754,9 @@ mod tests {
             cancelled: Vec::new(),
             definitions: Vec::new(),
         };
-        NativeContract::of_binding(Binding::new(description).expect("the finder binds"))
+        NativeContract::of_binding(
+            Binding::new(description, &Mapping::Unowned).expect("the finder binds"),
+        )
     }
 
     /// Serves one `find` of `key`, answering where the text it found lies.
@@ -782,5 +789,104 @@ mod tests {
         assert_eq!(first, second);
         let written = contract.written.lock().expect("unpoisoned");
         assert_eq!(written.unreleased.len(), 1);
+    }
+
+    /// The wire probe's `scalars`, as its description lays it out: eleven parameters, the context included.
+    fn scalars_contract() -> NativeContract {
+        let scalars: Vec<Parameter> = [
+            ("context", KIND_CONTEXT, ROLE_INPUT),
+            ("flags", KIND_U32, ROLE_INPUT),
+            ("big", KIND_U64, ROLE_INPUT),
+            ("delta", KIND_I64, ROLE_INPUT),
+            ("ratio", KIND_F64, ROLE_INPUT),
+            ("amount", KIND_SIZE, ROLE_INPUT),
+            ("inverted", KIND_U32, ROLE_ANSWER),
+            ("doubled", KIND_U64, ROLE_ANSWER),
+            ("negated", KIND_I64, ROLE_ANSWER),
+            ("half", KIND_F64, ROLE_ANSWER),
+            ("grown", KIND_SIZE, ROLE_ANSWER),
+        ]
+        .into_iter()
+        .map(|(name, kind, role)| parameter(name, kind, role))
+        .collect();
+        let description = Description {
+            address: 0,
+            definition: "probe".to_owned(),
+            types: Vec::new(),
+            enums: Vec::new(),
+            operations: vec![Operation {
+                name: "scalars".to_owned(),
+                offset: 0,
+                returns: RETURNS_STATUS,
+                parameters: scalars,
+            }],
+            blocking: Vec::new(),
+            cancelled: Vec::new(),
+            definitions: Vec::new(),
+        };
+        NativeContract::of_binding(
+            Binding::new(description, &Mapping::Unowned)
+                .expect("an operation of eleven parameters binds"),
+        )
+    }
+
+    fn number(arguments: Option<&Tree>, name: &str) -> f64 {
+        let Some(Tree::Record(members)) = arguments else {
+            return f64::NAN;
+        };
+        match members.iter().find(|(member, _)| member == name) {
+            Some((_, Tree::Number(number))) => *number,
+            _ => f64::NAN,
+        }
+    }
+
+    #[test]
+    fn an_operation_of_eleven_parameters_is_served_each_input_and_answers_each() {
+        let contract = scalars_contract();
+        let methods = Methods::new().with("scalars", |arguments| {
+            let answered = [
+                ("inverted", f64::from(!(number(arguments, "flags") as u32))),
+                ("doubled", number(arguments, "big") * 2.0),
+                ("negated", -number(arguments, "delta")),
+                ("half", number(arguments, "ratio") / 2.0),
+                ("grown", number(arguments, "amount") + 1.0),
+            ];
+            Ok(Some(Tree::Record(
+                answered
+                    .into_iter()
+                    .map(|(name, value)| (name.to_owned(), Tree::Number(value)))
+                    .collect(),
+            )))
+        });
+        let (flags, big, delta, ratio, amount) =
+            (0x0F0F_0F0F_u32, 1024_u64, -12_i64, 5.5_f64, 41_usize);
+        let (mut inverted, mut doubled, mut negated, mut half, mut grown) =
+            (0_u32, 0_u64, 0_i64, 0_f64, 0_usize);
+        let answers = [
+            (&raw mut inverted).cast::<c_void>(),
+            (&raw mut doubled).cast::<c_void>(),
+            (&raw mut negated).cast::<c_void>(),
+            (&raw mut half).cast::<c_void>(),
+            (&raw mut grown).cast::<c_void>(),
+        ];
+        let native = [
+            (&raw const flags).cast_mut().cast::<c_void>(),
+            (&raw const big).cast_mut().cast::<c_void>(),
+            (&raw const delta).cast_mut().cast::<c_void>(),
+            (&raw const ratio).cast_mut().cast::<c_void>(),
+            (&raw const amount).cast_mut().cast::<c_void>(),
+            (&raw const answers[0]).cast_mut().cast::<c_void>(),
+            (&raw const answers[1]).cast_mut().cast::<c_void>(),
+            (&raw const answers[2]).cast_mut().cast::<c_void>(),
+            (&raw const answers[3]).cast_mut().cast::<c_void>(),
+            (&raw const answers[4]).cast_mut().cast::<c_void>(),
+        ];
+        // SAFETY: one pointer per parameter after the context, each at its value, as a SERVE record's.
+        let status = unsafe { contract.serve(&methods, 0, native.as_ptr()) };
+        assert_eq!(status, super::STATUS_OK);
+        assert_eq!(
+            (inverted, doubled, negated, half, grown),
+            (0xF0F0_F0F0, 2048, 12, 2.75, 42)
+        );
     }
 }

@@ -1,10 +1,11 @@
 //! Definitions bound from the description their C library answers, so a Rust plugin calls a library that ships no
 //! Rust source: every struct laid out by this platform's rules and held against the description at the load, one plan
-//! per operation built then, and each call made from those plans through the one native call it needs.
+//! per operation built then, and each call made from those plans through the standard's calls.
 
 #[forbid(unsafe_code)]
 pub(crate) mod abi;
 mod beside;
+pub(crate) mod calls;
 pub(crate) mod closures;
 mod definition;
 #[forbid(unsafe_code)]

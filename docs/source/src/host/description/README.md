@@ -1,15 +1,16 @@
-The described definitions of the `host` module: a C library's definition bound from the description it answers, its layouts and plans built at the load, and each call made from them. The memory walk, the native call, the closures of a handed or served definition and the reading of a description are the module's `unsafe`; every other file here forbids it. What it guarantees is [the descriptions doc](../../../../descriptions.md)'s.
+The described definitions of the `host` module: a C library's definition bound from the description it answers, its layouts and plans built at the load, and each call made from them. The memory walk, the standard's calls, the closures of a handed or served definition and the reading of a description are the module's `unsafe`; every other file here forbids it. What it guarantees is [the descriptions doc](../../../../descriptions.md)'s.
 
 <!-- generated: source-children -->
 - [abi.rs](../../../../../src/host/description/abi.rs) - `description.h` and `value.h`, declared by hand, and the kinds, roles and value kinds they number
 - [beside.rs](../../../../../src/host/description/beside.rs) - `UnboundDefinition`: a definition an answer carried beside its description, checked and bound only when its reader binds it
+- [calls.rs](../../../../../src/host/description/calls.rs) - a description's calls the standard prepares through libffi, and each operation of a definition it lays out called with one pointer per parameter
 - [closures.rs](../../../../../src/host/description/closures.rs) - a C definition the standard makes from its description, every operation a libffi closure handing its call to one callback
 - [definition.rs](../../../../../src/host/description/definition.rs) - a description bound once at the load, and `BoundDefinition`: a service's definition, a carried one, or one bound with no library
 - [described.rs](../../../../../src/host/description/described.rs) - a description as Rust values, read once at the load
 - [enums.rs](../../../../../src/host/description/enums.rs) - a description's enums by name, `weivel_status` beside them and refused when it is not `core.h`'s
 - [handed.rs](../../../../../src/host/description/handed.rs) - `HandedDefinition`: a definition made in Rust and handed to an operation as an input, each of its operations a closure the standard's closures call
 - [holdings.rs](../../../../../src/host/description/holdings.rs) - what outlives its call: a handle, an answer carrying a definition, the scope a carried definition lives in, and the holdings an unload releases
-- [invoke.rs](../../../../../src/host/description/invoke.rs) - the one native call an operation makes, typed at the call from its parameters' kinds, and the call of a release
+- [invoke.rs](../../../../../src/host/description/invoke.rs) - the call of a release, and the value one scalar parameter is written as
 - [layouts.rs](../../../../../src/host/description/layouts.rs) - every described struct laid out by this platform's C rules and held against the description
 - [members.rs](../../../../../src/host/description/members.rs) - `Members`: a struct's members by name in one allocation, each name shared with the description
 - [memory.rs](../../../../../src/host/description/memory.rs) - the blocks a call's inputs and answers live in, and the reads and writes every walk is built from

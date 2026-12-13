@@ -9,6 +9,7 @@ use std::sync::Arc;
 use crate::core::binary::SharedLibrary;
 use crate::core::{Answer, DescribedDefinition, LoadFailure, RefusalStatus};
 use crate::host::DescriptionCheck;
+use crate::host::description::calls::{self, CallFunctions};
 use crate::host::description::closures::{self, ClosureFunctions};
 
 const STATUS_OK: c_int = 0;
@@ -76,6 +77,20 @@ fn install_closures(path: &Path) -> Result<(), LoadFailure> {
     Ok(())
 }
 
+/// Makes the standard at `path` the one a described definition is called through, unless one already is.
+fn install_calls(path: &Path) -> Result<(), LoadFailure> {
+    let library = SharedLibrary::open(path).ok_or(LoadFailure::NotALibrary)?;
+    let raw = [
+        resolve(&library, c"weivel_standard_calls_make")?,
+        resolve(&library, c"weivel_standard_calls_invoke")?,
+        resolve(&library, c"weivel_standard_calls_release")?,
+    ];
+    // SAFETY: `calls.h` declares these symbols as the three functions, of the binary the library keeps open.
+    let functions = unsafe { CallFunctions::new(raw, Arc::new(library)) };
+    calls::install(functions);
+    Ok(())
+}
+
 impl StandardDescriptions {
     /// Opens the standard's shared binary at `path` and resolves the two checks and the refusal's release.
     pub fn load(path: impl AsRef<Path>) -> Result<StandardDescriptions, LoadFailure> {
@@ -93,6 +108,7 @@ impl StandardDescriptions {
             }
         };
         install_closures(path.as_ref())?;
+        install_calls(path.as_ref())?;
         Ok(StandardDescriptions {
             functions: Arc::new(functions),
         })

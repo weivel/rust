@@ -18,11 +18,15 @@ the binary closes and how a holder lets go is the same for a bound definition as
   laid out by this platform's C rules from its members in order, a definition's operations among its members by
   offset: every member's offset and size, and every struct's size, must be what the description states, or the load is
   refused as the caller's mistake naming the member. So is a kind above the last the binding knows, an element a
-  pointer or an array cannot hold, an operation of more than 7 parameters, one that takes no context first, a
+  pointer or an array cannot hold, an operation that takes no context first, a
   description listing a `weivel_status` that is not `core.h`'s, a name in the description that is not UTF-8, and a
   definition whose struct ends before its first shape.
 - **Plans are built at the load.** Each operation's steps, its answer and refusal blocks, its function, the
-  definition's context and every release are made once; a call looks up only its operation by name. The described
+  definition's context and every release are made once; a call looks up only its operation by name. The call itself
+  is the standard's (`weivel/calls.h`): the description's calls are prepared through libffi at its first call, and
+  each operation is invoked with one pointer per parameter, so no count of parameters or floating-point arguments
+  limits what Rust calls beyond libffi's own. They are freed while the binary the description lies in is mapped; calls
+  outliving their binary's close stay allocated, since freeing them reads the description. The described
   definition is registered awaiting releases as its `BoundDefinition`, whose `address` is the very address its
   definition's symbol answered, which is also the address it crosses the plugin seam as.
 
