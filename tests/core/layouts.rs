@@ -241,7 +241,8 @@ fn every_wire_struct_the_standard_prints_is_declared_or_never_crossed() {
         .keys()
         .filter(|name| name.starts_with("weivel_standard_wire_"))
         .filter(|name| {
-            !declared.contains(&name.as_str()) && !WIRE_STRUCTS_NEVER_CROSSED.contains(&name.as_str())
+            !declared.contains(&name.as_str())
+                && !WIRE_STRUCTS_NEVER_CROSSED.contains(&name.as_str())
         })
         .collect();
     assert!(

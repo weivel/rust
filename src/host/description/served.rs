@@ -76,8 +76,7 @@ unsafe extern "C" fn serve(
             unsafe {
                 state
                     .contract
-                    .serve(&state.methods, index, arguments.cast_const())
-                    as i32
+                    .serve(&state.methods, index, arguments.cast_const()) as i32
             }
         } else {
             let parameters = state.contract.parameters_after_context(index);

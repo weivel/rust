@@ -95,9 +95,10 @@ impl HandedDefinition {
         let description = binding.description();
         let definition = &description.definition;
         if let Some(unknown) = operations.operations.keys().find(|name| {
-            !description.operations.iter().any(|operation| {
-                &operation.name == *name && operation.returns == RETURNS_STATUS
-            })
+            !description
+                .operations
+                .iter()
+                .any(|operation| &operation.name == *name && operation.returns == RETURNS_STATUS)
         }) {
             return Err(format!("{definition} has no operation {unknown}"));
         }

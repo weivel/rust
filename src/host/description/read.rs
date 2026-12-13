@@ -177,7 +177,8 @@ impl<'a> Reader<'a> {
             value: PLACEHOLDER,
             parent: None,
         });
-        let mut members = Members::named_from(std::sync::Arc::from(vec![parameter.name.clone()]), 1);
+        let mut members =
+            Members::named_from(std::sync::Arc::from(vec![parameter.name.clone()]), 1);
         // SAFETY: as the caller promised.
         unsafe { walk.member(place, &member, 0, count, 0, 0, &mut members)? };
         walk.parts[0].value = Value::Struct(members);

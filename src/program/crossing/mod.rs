@@ -1,9 +1,9 @@
 //! What carries calls between host programs: the standard's driver (`weivel/wire_driver.h`) runs every thread and its
-//! engine (`weivel/wire_engine.h`) owns every byte, so this is glue around it, as the C language implementation's is. It hands in the
-//! contracts the loaded libraries publish, registers the plan's exports and connects its imports, provides each
-//! export's capabilities once their plugins are active, serves a Rust provider's calls HOST_NATIVE, registers a mirror
-//! plugin for each provider another program lists, and deactivates a provider's plugin only once the engine said
-//! nothing of it is held or in flight any more.
+//! engine (`weivel/wire_engine.h`) owns every byte, so this is glue around it, as the C language implementation's is.
+//! It hands in the contracts the loaded libraries publish, registers the plan's exports and connects its imports,
+//! provides each export's capabilities once their plugins are active, serves a Rust provider's calls HOST_NATIVE,
+//! registers a mirror plugin for each provider another program lists, and deactivates a provider's plugin only once the
+//! engine said nothing of it is held or in flight any more.
 
 mod mirrors;
 mod providers;

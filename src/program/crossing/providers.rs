@@ -235,7 +235,8 @@ impl Crossing {
             .iter()
             .map(|(capability, _)| capability.clone())
             .collect();
-        let implementations: Vec<Object> = provided.iter().map(|(_, object)| object.clone()).collect();
+        let implementations: Vec<Object> =
+            provided.iter().map(|(_, object)| object.clone()).collect();
         if let Some(definitions) = definitions {
             return Some((capabilities, implementations, Serving::Engine(definitions)));
         }

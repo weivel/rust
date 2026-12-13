@@ -9,10 +9,9 @@ use std::ffi::c_void;
 use std::sync::{Arc, Mutex};
 
 use super::abi::{
-    ValueTree,
     KIND_ARRAY, KIND_BYTES, KIND_DEFINITION, KIND_F64, KIND_HANDLE, KIND_I64, KIND_POINTER,
     KIND_SIZE, KIND_STRUCT, KIND_TEXT, KIND_TEXTS, KIND_U32, KIND_U64, KIND_VALUE, RETURNS_STATUS,
-    ROLE_ANSWER, ROLE_INPUT, ROLE_REFUSAL,
+    ROLE_ANSWER, ROLE_INPUT, ROLE_REFUSAL, ValueTree,
 };
 use super::definition::{Binding, Environment};
 use super::described::{Operation, Parameter};
@@ -640,11 +639,14 @@ impl NativeContract {
     fn filled_size(&self, parameter: &Parameter) -> usize {
         match parameter.kind {
             KIND_VALUE => size_of::<ValueTree>(),
-            KIND_POINTER | KIND_STRUCT if parameter.element == KIND_STRUCT || parameter.kind == KIND_STRUCT => self
-                .binding
-                .layouts()
-                .laid_out(parameter.type_name.as_deref())
-                .map_or(size_of::<usize>(), |laid_out| laid_out.described.size),
+            KIND_POINTER | KIND_STRUCT
+                if parameter.element == KIND_STRUCT || parameter.kind == KIND_STRUCT =>
+            {
+                self.binding
+                    .layouts()
+                    .laid_out(parameter.type_name.as_deref())
+                    .map_or(size_of::<usize>(), |laid_out| laid_out.described.size)
+            }
             _ => size_of::<usize>(),
         }
     }
