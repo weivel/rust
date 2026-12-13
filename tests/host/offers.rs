@@ -6,7 +6,8 @@ use std::sync::Arc;
 use weivel_rust::context::Object;
 use weivel_rust::core::{Answer, EdgeSource, Handle, Manifest, ServiceWant};
 use weivel_rust::host::{
-    Host, HostOptions, HostScheduler, LibraryContract, LibraryDeclaration, Methods,
+    ActivationState, BoundDefinition, DescribedAnswer, Host, HostOptions, HostScheduler, Inputs,
+    LibraryContract, LibraryDeclaration, Methods, Value,
 };
 
 use crate::support::shared_library;
@@ -197,5 +198,83 @@ fn a_provide_short_of_a_published_contract_is_refused_until_the_contract_is_unlo
         settle.settle(Ok(()));
     }
     activation.outcomes[0].wait();
+    host.destroy().wait();
+}
+
+#[test]
+fn a_c_definition_a_plugin_provides_across_the_seam_is_held_to_the_contract_and_answers() {
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (host, _) = kept_host(
+        HostScheduler::NoClock,
+        HostOptions {
+            description_check: Some(Arc::new(crate::support::standard_descriptions())),
+            ..HostOptions::default()
+        },
+    );
+    let probe_contract = LibraryDeclaration {
+        import_name: "wire-contracts".to_owned(),
+        version: "1.0.0".to_owned(),
+        release: None,
+        services: Vec::new(),
+        contracts: vec![LibraryContract {
+            capability: "probe".to_owned(),
+            description: "wire_probe_description".to_owned(),
+        }],
+    };
+    let _library = host
+        .load_library(
+            &shared_library("weivel_standard_wire_probe"),
+            &probe_contract,
+        )
+        .expect("the probe's contract loads");
+    let entry = host
+        .load_entry(
+            &shared_library("weivel_test_plugins"),
+            Some("c_probe_entry"),
+        )
+        .expect("the providing plugin loads");
+    let plugin = host
+        .register(
+            Manifest {
+                import_name: "alpha".to_owned(),
+                capabilities_provided: vec!["probe".to_owned()],
+                ..Manifest::default()
+            },
+            entry,
+        )
+        .expect("the plugin registers");
+    let activation = host
+        .activate(&[plugin], EdgeSource::CAPABILITIES)
+        .expect("the plan is drawn");
+    let outcome = activation.outcomes[0].wait();
+    assert_eq!(
+        outcome.state,
+        ActivationState::Active,
+        "{:?}",
+        outcome.refusal
+    );
+    let provided = host
+        .context(plugin)
+        .expect("the plugin has its context")
+        .implementations("probe")
+        .expect("the probe is provided");
+    let probe = provided
+        .iter()
+        .find_map(|object| object.downcast_ref::<BoundDefinition>().cloned())
+        .expect("the host bound the plugin's C probe from its description");
+    let inputs = Inputs::from([
+        ("flags".to_owned(), Value::U32(1)),
+        ("big".to_owned(), Value::U64(4)),
+        ("delta".to_owned(), Value::I64(-7)),
+        ("ratio".to_owned(), Value::F64(9.0)),
+        ("amount".to_owned(), Value::Size(2)),
+    ]);
+    let Ok(DescribedAnswer::Answered(answers)) = probe.call("scalars", &inputs) else {
+        panic!("scalars answered nothing through the host's binding");
+    };
+    assert_eq!(answers.values().get("half"), Some(&Value::F64(4.5)));
+    drop((probe, provided));
     host.destroy().wait();
 }

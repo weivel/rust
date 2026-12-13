@@ -115,7 +115,9 @@ alone, so one made while the plugin's context lived is let go of after the host 
 
 A plugin's object that is a `Methods` crosses with its names, told to the host through `offer_methods` before it is
 registered or provided, so the host's `ForeignObject` for it offers each, a call back across the seam to the plugin's
-object by its address through its context; the entry's actions cross the same way, the entry table answering their
+object by its address through its context. A `BoundDefinition` a plugin bound from C crosses with its description,
+told through `offer_definition` before it is provided, which the host checks with its own description check and binds,
+so the capability's contract holds it as any bound definition; the entry's actions cross the same way, the entry table answering their
 names and calling one. A method's arguments and its answer cross as a value tree in the seam's own encoding of bytes,
 never JSON, and a contract's refusal crosses whole, its capability and operation kept. A definition in a tree crosses as
 the addresses of its C struct and of its description, which the far side binds, both sides lying in one process, and

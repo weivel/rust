@@ -590,7 +590,25 @@ impl Entry for ContractEnumsReading {
     }
 }
 
+/// Provides the wire probe as a C definition it binds from the probe library `scripts/native` builds beside it.
+#[derive(Default)]
+pub struct CProbeProviding;
+
+impl Entry for CProbeProviding {
+    fn activate(&self, context: &Context) -> Pending<Finished> {
+        let library = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../build/native")
+            .join(format!(
+                "{}weivel_standard_wire_probe{}",
+                std::env::consts::DLL_PREFIX,
+                std::env::consts::DLL_SUFFIX
+            ));
+        finished(wire_probe::provide_c_probe(context, &library))
+    }
+}
+
 weivel_rust::export_entry!(contract_enums_entry, ContractEnumsReading::default());
+weivel_rust::export_entry!(c_probe_entry, CProbeProviding);
 weivel_rust::export_entry!(config_keeping_entry, ConfigKeeping::default());
 weivel_rust::export_entry!(methods_entry, MethodsProviding::default());
 weivel_rust::export_entry!(host_vector_entry, HostVectorPlugin::default());

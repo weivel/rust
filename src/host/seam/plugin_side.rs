@@ -21,7 +21,8 @@ use super::abi::{
     size_of_table,
 };
 use super::abi::{
-    CONTEXT_CALLS_END, CONTEXT_CAPABILITY_ENUMS_END, CONTEXT_CLOSURES_END, enums_of_texts,
+    CONTEXT_CALLS_END, CONTEXT_CAPABILITY_ENUMS_END, CONTEXT_CLOSURES_END,
+    CONTEXT_OFFER_DEFINITION_END, enums_of_texts,
 };
 use super::locked;
 use super::threads::PluginThreads;
@@ -124,6 +125,26 @@ impl HostTable {
 
     /// Tells the host which methods its object `object` offers by name, before it crosses, where the host's table
     /// carries that call; an object offering none, or a host that cannot hear it, is told nothing.
+    /// Tells the host the description a C definition this side bound is laid out by, so the host binds it too.
+    fn offer_definition_of(&self, object: &Object) -> Result<(), Answer> {
+        let Some(bound) = object.downcast_ref::<BoundDefinition>() else {
+            return Ok(());
+        };
+        let Some(offer_definition) = self
+            .table
+            .offer_definition
+            .filter(|_| carries(self.table.size, CONTEXT_OFFER_DEFINITION_END))
+        else {
+            return Ok(());
+        };
+        let (address, description) = (bound.address(), bound.description_address());
+        // SAFETY: the call takes only addresses and the caller's answer.
+        self.call(|table, answer| unsafe {
+            offer_definition(table.data, address, description, answer)
+        })
+        .map(|_| ())
+    }
+
     fn offer_methods_of(&self, object: &Object) -> Result<(), Answer> {
         let Some(methods) = methods_of(object) else {
             return Ok(());
@@ -752,11 +773,14 @@ impl SeamCalls for HostTable {
         let address = address_of(&implementation);
         let kept_by = self.keep(None, None, implementation.clone());
         // SAFETY: as above.
-        let provided = self.offer_methods_of(&implementation).and_then(|()| {
-            self.call(|table, answer| unsafe {
-                (table.provide)(table.data, SeamText::of(id), address, answer)
-            })
-        });
+        let provided = self
+            .offer_methods_of(&implementation)
+            .and_then(|()| self.offer_definition_of(&implementation))
+            .and_then(|()| {
+                self.call(|table, answer| unsafe {
+                    (table.provide)(table.data, SeamText::of(id), address, answer)
+                })
+            });
         if provided.is_err() {
             self.let_go(kept_by, None);
         }

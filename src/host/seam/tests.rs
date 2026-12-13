@@ -253,6 +253,7 @@ fn host_context_table(size: u32) -> SeamContext {
         calls_make: None,
         calls_invoke: None,
         calls_release: None,
+        offer_definition: None,
     }
 }
 

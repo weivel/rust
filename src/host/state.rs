@@ -159,7 +159,9 @@ impl Host {
                 system_scheduler: Mutex::new(system),
                 description_check: options.description_check.clone(),
                 records: Mutex::new(Records::default()),
-                seam: Arc::default(),
+                seam: Arc::new(super::seam::SeamRegistry::checking(
+                    options.description_check.clone(),
+                )),
                 offered: Mutex::new(HashMap::new()),
             }),
         })

@@ -252,14 +252,19 @@ fn provide_c(
         .map_err(|answer| format!("the C {capability} was not provided: {answer}"))
 }
 
-fn provide_c_providers(context: &Context, library: &Path) -> Result<(), String> {
+/// Provides the C probe this library makes, bound from the description the probe library at `library` answers.
+pub fn provide_c_probe(context: &Context, library: &Path) -> Result<(), String> {
     provide_c(
         context,
         library,
         PROBE_ID,
         c_probe_address(),
         "wire_probe_description",
-    )?;
+    )
+}
+
+fn provide_c_providers(context: &Context, library: &Path) -> Result<(), String> {
+    provide_c_probe(context, library)?;
     provide_c(
         context,
         library,

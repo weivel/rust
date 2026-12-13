@@ -181,6 +181,10 @@ pub struct SeamContext {
     pub(super) calls_make: Option<unsafe extern "C" fn()>,
     pub(super) calls_invoke: Option<unsafe extern "C" fn()>,
     pub(super) calls_release: Option<unsafe extern "C" fn()>,
+    /// Appended: tells the host that the plugin's object at the address is a C definition laid out by the checked
+    /// description at the second address, before it is provided, so the host checks and binds it from that description
+    /// and holds it to the capability's contract as any bound definition.
+    pub(super) offer_definition: Option<unsafe extern "C" fn(u64, usize, usize, *const SeamAnswer)>,
 }
 
 /// What the host hands an activate or a deactivate to finish it with: `data` the host's id for it, so a finish after
@@ -339,6 +343,7 @@ pub(super) const CONTEXT_OFFER_METHODS_END: usize = first_shape!(SeamContext, of
 pub(super) const CONTEXT_CAPABILITY_ENUMS_END: usize = first_shape!(SeamContext, capability_enums);
 pub(super) const CONTEXT_CLOSURES_END: usize = first_shape!(SeamContext, closures_release);
 pub(super) const CONTEXT_CALLS_END: usize = first_shape!(SeamContext, calls_release);
+pub(super) const CONTEXT_OFFER_DEFINITION_END: usize = first_shape!(SeamContext, offer_definition);
 
 /// Enums as the seam's texts carry them: each enum's name, its entry count, then each entry's name and number.
 pub(super) fn enum_texts(enums: &crate::context::DescribedEnums) -> Vec<String> {

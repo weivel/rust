@@ -120,9 +120,21 @@ pub(crate) struct SeamRegistry {
     completions: Mutex<BTreeMap<u64, Arc<CompletionRecord>>>,
     described: Mutex<BTreeMap<usize, (usize, u64)>>,
     mappings: Mutex<BTreeMap<u64, MappingRecord>>,
+    /// The host's description check, which a C definition a plugin provides with its description is held to.
+    description_check: Option<Arc<dyn crate::host::DescriptionCheck>>,
 }
 
 impl SeamRegistry {
+    /// A registry holding what plugins provide to `description_check`.
+    pub(crate) fn checking(
+        description_check: Option<Arc<dyn crate::host::DescriptionCheck>>,
+    ) -> SeamRegistry {
+        SeamRegistry {
+            description_check,
+            ..SeamRegistry::default()
+        }
+    }
+
     /// Records the description `described` pairs with its definition, in `binary`, so a plugin across the seam binds
     /// the very definition an in-process plugin is handed.
     pub(crate) fn remember_described(
@@ -778,6 +790,8 @@ struct ContextBox {
     forwarding: Mutex<Option<Listening>>,
     /// The methods the plugin said each of its objects offers, by the object's address.
     offered_methods: Mutex<HashMap<usize, Vec<String>>>,
+    /// The description the plugin said each of its C definitions is laid out by, by the definition's address.
+    offered_definitions: Mutex<HashMap<usize, usize>>,
 }
 
 impl ContextBox {
@@ -797,6 +811,29 @@ impl ContextBox {
 }
 
 impl ContextBox {
+    /// The host's object for what the plugin provides at `address`: a definition bound from the description the
+    /// plugin said lays it out, checked by the host's own description check, or [`ContextBox::foreign`].
+    fn provided(&self, address: usize) -> Result<Object, Answer> {
+        let Some(description) = locked(&self.offered_definitions).remove(&address) else {
+            return Ok(self.foreign(address));
+        };
+        let registry = self.registry.upgrade().ok_or(Answer::Destroyed)?;
+        let check = registry.description_check.as_ref().ok_or_else(|| {
+            Answer::Mistake(
+                "a plugin provided a C definition with its description, and the host was given no description check \
+                 to run on it: create it with HostOptions::description_check"
+                    .to_owned(),
+            )
+        })?;
+        check.check_alone(&DescribedDefinition::pair(description, address))?;
+        // SAFETY: the check passed the description, and the plugin bound the definition from it under the promise that
+        // both outlive everything bound of them, which this binding shares.
+        let bound = unsafe {
+            BoundDefinition::bind(address as *const c_void, description as *const c_void)
+        }?;
+        Ok(Arc::new(bound))
+    }
+
     fn description_of(&self, object: &Object) -> (usize, u64) {
         self.registry
             .upgrade()
@@ -930,6 +967,7 @@ impl SeamEntryOf {
                     revocations: Mutex::new(HashMap::new()),
                     forwarding: Mutex::new(None),
                     offered_methods: Mutex::new(HashMap::new()),
+                    offered_definitions: Mutex::new(HashMap::new()),
                 })
             })
             .clone();
@@ -940,6 +978,7 @@ impl SeamEntryOf {
             std::mem::take(&mut *locked(&boxed.watches)),
             std::mem::take(&mut *locked(&boxed.revocations)),
             std::mem::take(&mut *locked(&boxed.offered_methods)),
+            std::mem::take(&mut *locked(&boxed.offered_definitions)),
         );
         drop(ended);
         let forwarding = forward_events(&boxed);
@@ -978,6 +1017,7 @@ fn context_table(boxed: &ContextBox) -> SeamContext {
         calls_make: installed_calls().map(|[make, _, _]| make),
         calls_invoke: installed_calls().map(|[_, invoke, _]| invoke),
         calls_release: installed_calls().map(|[_, _, release]| release),
+        offer_definition: Some(context_offer_definition),
     }
 }
 
@@ -1606,7 +1646,7 @@ unsafe extern "C" fn context_provide(
         // SAFETY: the id is lent for the call.
         boxed
             .context
-            .provide(&unsafe { text(id) }, boxed.foreign(address))?;
+            .provide(&unsafe { text(id) }, boxed.provided(address)?)?;
         done()
     });
 }
@@ -1635,6 +1675,18 @@ unsafe extern "C" fn context_offer_methods(
         // SAFETY: the names are lent for the call.
         let names = unsafe { read_texts(names) };
         locked(&boxed.offered_methods).insert(address, names);
+        done()
+    });
+}
+
+unsafe extern "C" fn context_offer_definition(
+    data: u64,
+    address: usize,
+    description: usize,
+    answer: *const SeamAnswer,
+) {
+    answered(data, answer, |boxed| {
+        locked(&boxed.offered_definitions).insert(address, description);
         done()
     });
 }
