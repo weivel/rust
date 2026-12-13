@@ -1,4 +1,4 @@
-Calls between programs, carried through the standard's wire driver and engine: the glue around them, as `weivel/c`'s is, with no wire code of its own. What it guarantees is [the program doc](../../../../program.md)'s.
+Calls between programs, carried through the standard's wire driver and engine: the glue around them, as the C language implementation's is, with no wire code of its own. What it guarantees is [the program doc](../../../../program.md)'s.
 
 <!-- generated: source-children -->
 - [mirrors.rs](../../../../../src/program/crossing/mirrors.rs) - a mirror plugin per provider another program lists, its capabilities the engine's stand-ins bound by their contracts
