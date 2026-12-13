@@ -676,6 +676,14 @@ impl Entry for Lending {
                     Ok(Some(Tree::List(vec![twice(), twice()])))
                 }
             })
+            .with("lend_beside_too_deep", {
+                let lent = self.lent.clone();
+                move |_| {
+                    Ok(Some(beside_too_deep(Tree::Definition(
+                        TreeDefinition::Methods(lent.clone()),
+                    ))))
+                }
+            })
             .with("compare", |arguments| match arguments {
                 Some(Tree::List(items)) => match items.as_slice() {
                     [
@@ -901,4 +909,35 @@ fn what_the_host_crossed_to_a_plugin_is_forgotten_once_the_plugins_side_is_freed
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clear();
+}
+
+/// `definition` in a list beside a tree nested one level past the seam's limit, which no encoding crosses.
+fn beside_too_deep(definition: Tree) -> Tree {
+    let too_deep =
+        (0..super::trees::DEPTH_LIMIT).fold(Tree::Null, |inner, _| Tree::List(vec![inner]));
+    Tree::List(vec![definition, too_deep])
+}
+
+#[test]
+fn a_refused_encoding_undoes_the_crossings_it_counted_on_either_side() {
+    let lent = pinging("pong");
+    let (entry, side) = across(Lending { lent: lent.clone() });
+    let actions = entry.actions();
+    let held_by_the_entry = Arc::strong_count(&lent);
+    assert!(matches!(
+        actions.call("lend_beside_too_deep", None),
+        Some(Err(_))
+    ));
+    assert_eq!(
+        Arc::strong_count(&lent),
+        held_by_the_entry,
+        "the plugin undid the crossing its refused answer counted"
+    );
+    let handed = pinging("the host's pong");
+    let argument = beside_too_deep(Tree::Definition(TreeDefinition::Methods(handed.clone())));
+    assert!(matches!(
+        actions.call("call_back", Some(&argument)),
+        Some(Err(_))
+    ));
+    assert_eq!(crossings_out(side, Arc::as_ptr(&handed) as usize), 0);
 }

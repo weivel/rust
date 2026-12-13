@@ -527,6 +527,10 @@ impl SeamDefinitions for DefinitionsOfPlugin<'_> {
         Ok(crossed)
     }
 
+    fn uncross(&self, address: usize) {
+        let_go_crossed_out(self.entry.table.data as usize, address, 1);
+    }
+
     fn arrived(&self, crossed: CrossedDefinition) -> Result<TreeDefinition, String> {
         let address = crossed.address();
         let entry = self.entry.clone();
@@ -736,20 +740,26 @@ unsafe extern "C" fn objects_call(
 unsafe extern "C" fn objects_let_go(side: *const c_void, address: usize, crossings: u64) {
     let _call = CallFromAPlugin::enter();
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        let ended = {
-            let mut crossed = locked(&CROSSED_OUT);
-            let key = (side as usize, address);
-            match crossed.get_mut(&key) {
-                Some(record) if record.crossings > crossings => {
-                    record.crossings -= crossings;
-                    None
-                }
-                Some(_) => crossed.remove(&key),
-                None => None,
-            }
-        };
-        drop(ended);
+        let_go_crossed_out(side as usize, address, crossings);
     }));
+}
+
+/// Ends `crossings` crossings of the host's definition at `address` to the plugin whose side is `side`, forgetting it
+/// once the last has ended.
+fn let_go_crossed_out(side: usize, address: usize, crossings: u64) {
+    let ended = {
+        let mut crossed = locked(&CROSSED_OUT);
+        let key = (side, address);
+        match crossed.get_mut(&key) {
+            Some(record) if record.crossings > crossings => {
+                record.crossings -= crossings;
+                None
+            }
+            Some(_) => crossed.remove(&key),
+            None => None,
+        }
+    };
+    drop(ended);
 }
 
 unsafe extern "C" fn objects_hold(side: *const c_void, address: usize) -> u32 {

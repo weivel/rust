@@ -429,6 +429,10 @@ impl SeamDefinitions for Crossings {
                 ))),
             })
     }
+
+    fn uncross(&self, address: usize) {
+        drop(self.let_go(address, 1));
+    }
 }
 
 impl Crossings {

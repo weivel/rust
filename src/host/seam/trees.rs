@@ -50,6 +50,8 @@ impl CrossedDefinition {
 pub(super) trait SeamDefinitions {
     fn crossing(&self, definition: &TreeDefinition) -> Result<CrossedDefinition, String>;
     fn arrived(&self, crossed: CrossedDefinition) -> Result<TreeDefinition, String>;
+    /// Undoes one crossing of its own definition at `address` that never crossed, its tree's encoding having failed.
+    fn uncross(&self, address: usize);
 }
 
 /// A C definition as it crosses: a bound one or one made in Rust; none for methods, which cross by the address their
@@ -161,6 +163,8 @@ impl SeamDefinitions for NoDefinitions {
     fn arrived(&self, _: CrossedDefinition) -> Result<TreeDefinition, String> {
         Err(NO_DEFINITIONS.to_owned())
     }
+
+    fn uncross(&self, _: usize) {}
 }
 
 /// The deepest a tree crossing the seam may nest, the root its first level: the standard's JSON reader's own limit, so
@@ -172,11 +176,30 @@ fn too_deep() -> String {
     format!("a value tree crossing the seam nests deeper than {DEPTH_LIMIT} levels")
 }
 
-/// `tree` in the seam's encoding, refusing one nested deeper than the limit.
+/// `tree` in the seam's encoding, refusing one nested deeper than the limit; a refused tree crosses none of its
+/// definitions, each one counted before the refusal undone.
 pub(super) fn encode(tree: &Tree, definitions: &dyn SeamDefinitions) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::new();
-    encode_into(tree, &mut bytes, 1, definitions)?;
-    Ok(bytes)
+    let mut encoding = Encoding {
+        bytes: Vec::new(),
+        crossed: Vec::new(),
+        definitions,
+    };
+    match encoding.tree(tree, 1) {
+        Ok(()) => Ok(encoding.bytes),
+        Err(refused) => {
+            for address in encoding.crossed {
+                definitions.uncross(address);
+            }
+            Err(refused)
+        }
+    }
+}
+
+/// A tree being encoded: its bytes so far, and the address of each definition it counted a crossing of.
+struct Encoding<'a> {
+    bytes: Vec<u8>,
+    crossed: Vec<usize>,
+    definitions: &'a dyn SeamDefinitions,
 }
 
 fn encode_length(length: usize, bytes: &mut Vec<u8>) {
@@ -188,12 +211,54 @@ fn encode_text(text: &str, bytes: &mut Vec<u8>) {
     bytes.extend_from_slice(text.as_bytes());
 }
 
-fn encode_definition(
-    definition: &TreeDefinition,
-    bytes: &mut Vec<u8>,
-    definitions: &dyn SeamDefinitions,
-) -> Result<(), String> {
-    match definitions.crossing(definition)? {
+impl Encoding<'_> {
+    fn definition(&mut self, definition: &TreeDefinition) -> Result<(), String> {
+        let crossed = self.definitions.crossing(definition)?;
+        self.crossed.push(crossed.address());
+        encode_definition(crossed, &mut self.bytes);
+        Ok(())
+    }
+
+    fn tree(&mut self, tree: &Tree, depth: usize) -> Result<(), String> {
+        if depth > DEPTH_LIMIT {
+            return Err(too_deep());
+        }
+        let bytes = &mut self.bytes;
+        match tree {
+            Tree::Null => bytes.push(NULL),
+            Tree::Boolean(false) => bytes.push(FALSE),
+            Tree::Boolean(true) => bytes.push(TRUE),
+            Tree::Number(number) => {
+                bytes.push(NUMBER);
+                bytes.extend_from_slice(&number.to_le_bytes());
+            }
+            Tree::Text(text) => {
+                bytes.push(TEXT);
+                encode_text(text, bytes);
+            }
+            Tree::List(items) => {
+                bytes.push(LIST);
+                encode_length(items.len(), bytes);
+                for item in items {
+                    self.tree(item, depth + 1)?;
+                }
+            }
+            Tree::Record(entries) => {
+                bytes.push(RECORD);
+                encode_length(entries.len(), bytes);
+                for (key, value) in entries {
+                    encode_text(key, &mut self.bytes);
+                    self.tree(value, depth + 1)?;
+                }
+            }
+            Tree::Definition(definition) => self.definition(definition)?,
+        }
+        Ok(())
+    }
+}
+
+fn encode_definition(crossed: CrossedDefinition, bytes: &mut Vec<u8>) {
+    match crossed {
         CrossedDefinition::Struct {
             address,
             description,
@@ -209,48 +274,6 @@ fn encode_definition(
             names.iter().for_each(|name| encode_text(name, bytes));
         }
     }
-    Ok(())
-}
-
-fn encode_into(
-    tree: &Tree,
-    bytes: &mut Vec<u8>,
-    depth: usize,
-    definitions: &dyn SeamDefinitions,
-) -> Result<(), String> {
-    if depth > DEPTH_LIMIT {
-        return Err(too_deep());
-    }
-    match tree {
-        Tree::Null => bytes.push(NULL),
-        Tree::Boolean(false) => bytes.push(FALSE),
-        Tree::Boolean(true) => bytes.push(TRUE),
-        Tree::Number(number) => {
-            bytes.push(NUMBER);
-            bytes.extend_from_slice(&number.to_le_bytes());
-        }
-        Tree::Text(text) => {
-            bytes.push(TEXT);
-            encode_text(text, bytes);
-        }
-        Tree::List(items) => {
-            bytes.push(LIST);
-            encode_length(items.len(), bytes);
-            for item in items {
-                encode_into(item, bytes, depth + 1, definitions)?;
-            }
-        }
-        Tree::Record(entries) => {
-            bytes.push(RECORD);
-            encode_length(entries.len(), bytes);
-            for (key, value) in entries {
-                encode_text(key, bytes);
-                encode_into(value, bytes, depth + 1, definitions)?;
-            }
-        }
-        Tree::Definition(definition) => encode_definition(definition, bytes, definitions)?,
-    }
-    Ok(())
 }
 
 /// Reads one tree in the seam's encoding, refusing bytes that do not hold exactly one.
@@ -452,6 +475,8 @@ mod tests {
                 .push(format!("{address} {}", names.join(" ")));
             Ok(TreeDefinition::Methods(std::sync::Arc::default()))
         }
+
+        fn uncross(&self, _: usize) {}
     }
 
     #[test]
