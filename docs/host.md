@@ -120,12 +120,14 @@ names and calling one. A method's arguments and its answer cross as a value tree
 never JSON, and a contract's refusal crosses whole, its capability and operation kept. A definition in a tree crosses as
 the addresses of its C struct and of its description, which the far side binds, both sides lying in one process, and
 methods cross as the address their side keeps them at and their names, which the far side calls back. Each side keeps
-what it crossed, once per pointer and counted per crossing, until the far side let go of every stand-in it made of it,
-whatever became of the context it crossed through, so an entry's actions take and answer definitions too: the host
-tells a plugin through the entry table's `let_go`, and a plugin reaches the host's through the objects table the host
+what it crossed, once per pointer and counted per crossing, and the far side keeps one stand-in per address, counted
+per crossing it read, so a definition handed twice is the same stand-in; once that stand-in is dropped the far side
+tells how many crossings it stood for, through the entry table's `let_go` or the objects table's, and the keeping
+ends whatever became of the context it crossed through, so an entry's actions take and answer definitions too. A plugin reaches the host's through the objects table the host
 hands its entry at the load, which calls a host's methods, lets go of a crossing, and holds the binary a host's bound
 definition lies in for each call. A plugin's binding of a host's definition so answers unloaded once its library has
-closed, and a host's stand-in of a plugin's definition holds the plugin's entry, so its library stays open while the
+closed, and before it closes the host tells each plugin holding one through the entry table's `unloading`, so what that
+binding got is released while the binary is still mapped, and a host's stand-in of a plugin's definition holds the plugin's entry, so its library stays open while the
 host holds one.
 
 Each table is led by its `size`. A side refuses a table below its first shape, the fields it was first published with,
