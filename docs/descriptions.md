@@ -114,6 +114,10 @@ answer carrying a definition; an answer naming no release, as a text the provide
   across: a served call binds a definition handed in, and writes one answered as its own C struct, kept with the
   answer it lies in. Two nodes are equal only when they are the same definition, and none has a JSON form or a place
   in `value.h`'s tree.
+- **An answer with no release is kept once per distinct value.** When a `Methods` provider is served across, an
+  answer whose operation names no release, as a text the provider keeps, is written once and kept for as long as the
+  export is served, every equal answer handed the same copy. A provider answering a new value with no release on every
+  call so grows memory for as long as it is served: give such an answer a release.
 - **A counted pointer answered NULL beside a count is a fault.** An ARRAY, TEXTS or BYTES member of an answer that is
   NULL while the member counting it is above zero refuses the answer, released as any answer whose read failed; NULL
   beside a count of zero is empty.
