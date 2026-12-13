@@ -36,7 +36,7 @@ pub use definition::BoundDefinition;
 pub(crate) use definition::{bind_described, bind_described_carried, contract_of};
 pub use handed::{HandedDefinition, HandedOperation, HandedOperations};
 pub use holdings::DescribedHandle;
-pub(crate) use holdings::{CarriedScope, Holdings, Mapping, RemoteMapping, ScopeCall};
+pub(crate) use holdings::{CarriedScope, Holdings, Mapping, MappingHold, RemoteMapping, ScopeCall};
 pub(crate) use layouts::Layouts;
 pub(crate) use native::NativeContract;
 pub use value::{

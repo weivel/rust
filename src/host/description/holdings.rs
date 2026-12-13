@@ -42,6 +42,16 @@ pub(crate) struct MappingHold {
     remote: Option<Arc<dyn RemoteMapping>>,
 }
 
+impl MappingHold {
+    /// A hold of nothing, for what lies in memory its holder keeps.
+    pub(crate) fn unowned() -> MappingHold {
+        MappingHold {
+            _binary: None,
+            remote: None,
+        }
+    }
+}
+
 impl Drop for MappingHold {
     fn drop(&mut self) {
         if let Some(remote) = self.remote.take() {

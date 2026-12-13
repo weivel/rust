@@ -9,13 +9,15 @@ use super::abi::{
     ANSWERED_FIRST_SHAPE, Answering, CONTEXT_FIRST_SHAPE, ENTRY_FIRST_SHAPE, SeamAnswered,
     SeamCompletion, SeamContext, SeamEntry, SeamText, lend_answered, read_answered,
 };
-use super::host_side::entry_table_of;
+use super::host_side::{crossings_out, entry_of_table, entry_table_of};
 use super::seam_entry;
 use crate::context::{Context, Pending};
 use crate::core::{
     Answer, CoreBinary, EdgeSource, Handle, Manifest, Refusal, RefusalCode, RefusalStatus,
 };
-use crate::host::{Entry, Finished, Host, HostOptions, HostScheduler};
+use crate::host::{
+    Entry, Finished, Host, HostOptions, HostScheduler, MethodResult, Methods, Tree, TreeDefinition,
+};
 
 /// Reads back what `answered` lends, as the other side of the seam would.
 fn crossed(answered: Result<Answering, Answer>) -> Result<Answering, Answer> {
@@ -641,4 +643,97 @@ fn an_entrys_free_returns_only_after_the_thread_that_finished_its_deactivate_has
         LATE_THREAD_ENDED.load(std::sync::atomic::Ordering::SeqCst),
         "free returned while the plugin's own thread still ran its code"
     );
+}
+
+/// Answers the methods it holds from its action `lend` each time, and from `call_back` what the methods it is handed
+/// answer to `ping`.
+struct Lending {
+    lent: Arc<Methods>,
+}
+
+impl Entry for Lending {
+    fn activate(&self, _: &Context) -> Pending<Finished> {
+        Pending::settled(Ok(()))
+    }
+
+    fn actions(&self) -> Methods {
+        let lent = self.lent.clone();
+        Methods::new()
+            .with("lend", move |_| {
+                Ok(Some(Tree::Definition(TreeDefinition::Methods(
+                    lent.clone(),
+                ))))
+            })
+            .with("call_back", |arguments| match arguments {
+                Some(Tree::Definition(TreeDefinition::Methods(handed))) => handed
+                    .call("ping", None)
+                    .unwrap_or_else(|| Err("the handed methods offer no ping".to_owned())),
+                other => Err(format!("call_back was handed {other:?}")),
+            })
+    }
+}
+
+fn pinging(answer: &str) -> Arc<Methods> {
+    let answer = answer.to_owned();
+    Arc::new(Methods::new().with("ping", move |_| Ok(Some(Tree::Text(answer.clone())))))
+}
+
+/// The entry `entry` across the seam of this binary, and the address its plugin side's table answers as its data.
+fn across(entry: Lending) -> (Arc<dyn Entry>, usize) {
+    let table =
+        entry_table_of(seam_entry(|| Arc::new(entry)), "lending").expect("the table is whole");
+    let side = table.data as usize;
+    (entry_of_table(table), side)
+}
+
+fn lent_methods(answered: Option<MethodResult>) -> Arc<Methods> {
+    match answered {
+        Some(Ok(Some(Tree::Definition(TreeDefinition::Methods(methods))))) => methods,
+        other => panic!("lend answered {other:?}"),
+    }
+}
+
+#[test]
+fn a_plugin_lets_go_of_methods_its_action_answered_once_the_host_let_go_of_every_answer_of_them() {
+    let lent = pinging("pong");
+    let (entry, _) = across(Lending { lent: lent.clone() });
+    let actions = entry.actions();
+    let held_by_the_entry = Arc::strong_count(&lent);
+    let first = lent_methods(actions.call("lend", None));
+    let second = lent_methods(actions.call("lend", None));
+    assert_eq!(
+        first.call("ping", None),
+        Some(Ok(Some(Tree::Text("pong".to_owned()))))
+    );
+    assert_eq!(
+        Arc::strong_count(&lent),
+        held_by_the_entry + 1,
+        "one entry, counted per answer"
+    );
+    drop(first);
+    assert_eq!(
+        Arc::strong_count(&lent),
+        held_by_the_entry + 1,
+        "the second answer still holds it"
+    );
+    drop(second);
+    assert_eq!(
+        Arc::strong_count(&lent),
+        held_by_the_entry,
+        "the plugin let go of it"
+    );
+}
+
+#[test]
+fn a_plugin_calls_the_hosts_methods_handed_to_its_action_and_lets_go_of_them_after() {
+    let (entry, side) = across(Lending {
+        lent: pinging("pong"),
+    });
+    let handed = pinging("the host's pong");
+    let argument = Tree::Definition(TreeDefinition::Methods(handed.clone()));
+    assert_eq!(
+        entry.actions().call("call_back", Some(&argument)),
+        Some(Ok(Some(Tree::Text("the host's pong".to_owned()))))
+    );
+    assert_eq!(crossings_out(side, Arc::as_ptr(&handed) as usize), 0);
 }

@@ -10,7 +10,7 @@ use super::abi::{KIND_CONTEXT, KIND_DEFINITION, RETURNS_NOTHING, RETURNS_STATUS}
 use super::described::Description;
 use super::enums::enums_of;
 use super::handed::{HandedDefinition, HandedOperations};
-use super::holdings::{CarriedScope, Holdings, KeptAnswer, Mapping};
+use super::holdings::{CarriedScope, Holdings, KeptAnswer, Mapping, MappingHold};
 use super::invoke::ReleaseCall;
 use super::layouts::{LayoutRefusal, Layouts};
 use super::memory::{definition_size, definition_word};
@@ -305,6 +305,11 @@ impl BoundDefinition {
         }
     }
 
+    /// Holds the binary it lies in mapped, as each of its own calls does, or answers none once that binary has closed.
+    pub(crate) fn hold_binary(&self) -> Option<MappingHold> {
+        self.inner.environment.mapping.hold()
+    }
+
     /// The enums its description lists, with `weivel_status` beside them.
     pub fn enums(&self) -> &DescribedEnums {
         &self.inner.binding.enums
@@ -438,7 +443,7 @@ impl BoundDefinition {
 
     /// The same definition, keeping alive `lies_in`, what its struct lies in, for as long as it lives; only a definition
     /// just bound, of which no clone was made, is handed here.
-    pub(super) fn keeping(self, lies_in: Arc<dyn std::any::Any + Send + Sync>) -> BoundDefinition {
+    pub(crate) fn keeping(self, lies_in: Arc<dyn std::any::Any + Send + Sync>) -> BoundDefinition {
         let mut inner = self.inner;
         if let Some(inner) = Arc::get_mut(&mut inner) {
             inner.lies_in = Some(lies_in);

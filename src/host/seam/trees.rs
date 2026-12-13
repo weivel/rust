@@ -31,6 +31,16 @@ pub(super) enum CrossedDefinition {
     Methods { address: usize, names: Vec<String> },
 }
 
+impl CrossedDefinition {
+    /// The address its side keeps it by.
+    pub(super) fn address(&self) -> usize {
+        match self {
+            CrossedDefinition::Struct { address, .. }
+            | CrossedDefinition::Methods { address, .. } => *address,
+        }
+    }
+}
+
 /// What one side makes of the definitions a tree carries across the seam: how its own cross, kept alive as long as
 /// they must be, and what one crossing to it becomes.
 pub(super) trait SeamDefinitions {
@@ -38,7 +48,8 @@ pub(super) trait SeamDefinitions {
     fn arrived(&self, crossed: CrossedDefinition) -> Result<TreeDefinition, String>;
 }
 
-/// A C definition as it crosses: a bound one or one made in Rust; none for methods, which only a plugin's side keeps.
+/// A C definition as it crosses: a bound one or one made in Rust; none for methods, which cross by the address their
+/// side keeps them at.
 pub(super) fn struct_crossing(definition: &TreeDefinition) -> Option<CrossedDefinition> {
     match definition {
         TreeDefinition::Bound(bound) => Some(CrossedDefinition::Struct {
@@ -54,11 +65,14 @@ pub(super) fn struct_crossing(definition: &TreeDefinition) -> Option<CrossedDefi
 }
 
 /// A side that carries no definition across: every one is refused.
+#[cfg(test)]
 pub(super) struct NoDefinitions;
 
+#[cfg(test)]
 const NO_DEFINITIONS: &str =
     "a definition crosses the seam only in a call between a plugin's object and its host";
 
+#[cfg(test)]
 impl SeamDefinitions for NoDefinitions {
     fn crossing(&self, _: &TreeDefinition) -> Result<CrossedDefinition, String> {
         Err(NO_DEFINITIONS.to_owned())
