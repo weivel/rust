@@ -379,6 +379,7 @@ fn free_once_no_plugin_calls_in(retired: Retired) {
     while CALLS_FROM_PLUGINS.load(Ordering::Acquire) > 0 {
         std::thread::sleep(Duration::from_millis(1));
     }
+    forget_crossed_out(retired.table.data as usize);
     // SAFETY: nothing of the host holds the entry any more, so nothing calls the table after this.
     let _ = catch_unwind(|| unsafe { (retired.table.free)(retired.table.data) });
     drop(retired.library);
@@ -598,6 +599,11 @@ static CROSSED_OUT: Mutex<BTreeMap<(usize, usize), CrossedOut>> = Mutex::new(BTr
 fn cross_out(entry: &Arc<EntryHandle>, context: u64, address: usize, definition: &TreeDefinition) {
     let key = (entry.table.data as usize, address);
     let mut crossed = locked(&CROSSED_OUT);
+    let stale = crossed
+        .get(&key)
+        .is_some_and(|record| record.entry.strong_count() == 0)
+        .then(|| crossed.remove(&key))
+        .flatten();
     let record = crossed.entry(key).or_insert_with(|| CrossedOut {
         definition: definition.clone(),
         crossings: 0,
@@ -606,6 +612,22 @@ fn cross_out(entry: &Arc<EntryHandle>, context: u64, address: usize, definition:
         holds: Vec::new(),
     });
     record.crossings += 1;
+    drop(crossed);
+    drop(stale);
+}
+
+/// Forgets every definition of the host's crossed to the plugin whose side is `side`, as that side is about to be freed,
+/// so none is kept for the process's life and a side later made at the same address starts with none.
+fn forget_crossed_out(side: usize) {
+    let forgotten: Vec<CrossedOut> = {
+        let mut crossed = locked(&CROSSED_OUT);
+        let keys: Vec<(usize, usize)> = crossed
+            .range((side, 0)..=(side, usize::MAX))
+            .map(|(key, _)| *key)
+            .collect();
+        keys.iter().filter_map(|key| crossed.remove(key)).collect()
+    };
+    drop(forgotten);
 }
 
 /// How many crossings of the host's definition at `address` the plugin whose side is `side` has not let go of yet.

@@ -4,6 +4,7 @@
 use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use super::abi::{
     ANSWERED_FIRST_SHAPE, Answering, CONTEXT_FIRST_SHAPE, ENTRY_FIRST_SHAPE, SeamAnswered,
@@ -700,7 +701,7 @@ fn pinging(answer: &str) -> Arc<Methods> {
 }
 
 /// The entry `entry` across the seam of this binary, and the address its plugin side's table answers as its data.
-fn across(entry: Lending) -> (Arc<dyn Entry>, usize) {
+fn across(entry: impl Entry + 'static) -> (Arc<dyn Entry>, usize) {
     let table =
         entry_table_of(seam_entry(|| Arc::new(entry)), "lending").expect("the table is whole");
     let side = table.data as usize;
@@ -850,4 +851,54 @@ fn a_binarys_prepared_calls_are_released_at_its_unload_while_a_definition_of_it_
     drop(loaded);
     assert!(mirror.calls_released());
     host.destroy().wait();
+}
+
+/// What the plugin of [`Stashing`] stashed past its own free, as a plugin's static keeps what it was handed.
+static STASHED: Mutex<Vec<Tree>> = Mutex::new(Vec::new());
+
+/// Stashes in [`STASHED`] what its action `stash` is handed, and never lets go of it.
+struct Stashing;
+
+impl Entry for Stashing {
+    fn activate(&self, _: &Context) -> Pending<Finished> {
+        Pending::settled(Ok(()))
+    }
+
+    fn actions(&self) -> Methods {
+        Methods::new().with("stash", |arguments| {
+            STASHED
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .extend(arguments.cloned());
+            Ok(None)
+        })
+    }
+}
+
+#[test]
+fn what_the_host_crossed_to_a_plugin_is_forgotten_once_the_plugins_side_is_freed() {
+    let (entry, side) = across(Stashing);
+    let handed = pinging("the host's pong");
+    let address = Arc::as_ptr(&handed) as usize;
+    let argument = Tree::Definition(TreeDefinition::Methods(handed.clone()));
+    assert_eq!(
+        entry.actions().call("stash", Some(&argument)),
+        Some(Ok(None))
+    );
+    assert_eq!(crossings_out(side, address), 1);
+    drop(entry);
+    let freed_by = std::time::Instant::now() + Duration::from_secs(10);
+    while crossings_out(side, address) > 0 && std::time::Instant::now() < freed_by {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(crossings_out(side, address), 0);
+    assert_eq!(
+        Arc::strong_count(&handed),
+        2,
+        "the host let go of its own definition"
+    );
+    STASHED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
 }
