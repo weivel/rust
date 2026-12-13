@@ -41,3 +41,17 @@ each sample, which is what a line is set from. `cargo test --release --test benc
 measures that many times and judges nothing. Each sample is printed as a `weivel-benchmark-sample` line: a ratio
 gate's per-round median ratio, and a pair of identical cost's noise, the deviation from 1 of its second direct path
 over its first, beside its deviation, that of the path through weivel over the first.
+
+## The engine rows
+
+`cargo test --release --test benchmarks` also measures the engine rows, each a call of the standard's wire `probe`
+contract through the crate's host program, over the kit's C to C measure of the same call taken in the same run by the
+pinned kit's `weivel-benchmark-cross-process`. Each reports the fastest of five repetitions, as the kit's rows do, and
+its ratio to the kit's row; no row has a bound yet, so none is judged.
+
+| row | what is timed | over the kit's |
+|---|---|---|
+| `engine-stand-in` | `scalars` called by a plugin of the host on the stand-in the engine made of the kit's `serve-engine` probe | `engine-round-trip-64` |
+| `engine-run` | the kit's `call` mode calling `scalars` on the host's export of a C probe | `engine-round-trip-64` |
+| `engine-serve` | the kit's `call` mode calling `scalars` on the host's export of a probe served from `Methods` | `engine-round-trip-64` |
+| `engine-callback` | the kit's `call` mode handing the host's export of a C `takes` a listener it calls back | `engine-callback` |

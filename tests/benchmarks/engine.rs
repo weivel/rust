@@ -269,7 +269,8 @@ fn while_hosting<T>(
     let host = start(run);
     let measured = measure();
     let exit = host.stop().wait();
-    let measured = measured?;
+    let measured =
+        measured.map_err(|why| format!("{why}; the run's record: {:?}", run.record()))?;
     if exit != 0 {
         return Err(format!("the host exited {exit}: {:?}", run.record()));
     }
@@ -464,6 +465,7 @@ impl EngineRow {
 pub fn measure_engine_rows() -> Result<Vec<EngineRow>, String> {
     let kit = kit_rows()?;
     let run = called("run", &["probe", "takes"], "c")?;
+    let served = called("serve", &["probe"], "methods")?;
     let stand_in = stand_in()?;
     Ok(vec![
         EngineRow {
@@ -474,6 +476,11 @@ pub fn measure_engine_rows() -> Result<Vec<EngineRow>, String> {
         EngineRow {
             name: "engine-run",
             repetitions: row(&run, "call-round-trip-64")?,
+            over: kit.round_trip.clone(),
+        },
+        EngineRow {
+            name: "engine-serve",
+            repetitions: row(&served, "call-round-trip-64")?,
             over: kit.round_trip,
         },
         EngineRow {

@@ -1,5 +1,6 @@
 //! The standard's wire `probe` and `takes` contracts as the engine benchmarks provide and call them: C providers of
-//! both, and a C caller timing `scalars` through a stand-in, each chosen by a plugin's `probe` word.
+//! both, a `Methods` provider of the probe, and a C caller timing `scalars` through a stand-in, each chosen by a
+//! plugin's `probe` word.
 
 use std::ffi::{CString, c_char, c_void};
 use std::path::Path;
@@ -7,7 +8,7 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 use weivel_rust::context::Context;
-use weivel_rust::host::BoundDefinition;
+use weivel_rust::host::{BoundDefinition, Methods, Tree};
 use weivel_rust::standard::Json;
 
 pub const PROBE_ID: &str = "probe";
@@ -351,8 +352,57 @@ fn time_stand_in(context: &Context) -> Result<String, String> {
     Ok(line)
 }
 
-/// What the plugin's `probe` word asks of its activation: `c` provides both contracts, `standIn` times the stand-in and
-/// answers the line to log.
+fn number_in(arguments: Option<&Tree>, name: &str) -> f64 {
+    let Some(Tree::Record(members)) = arguments else {
+        return f64::NAN;
+    };
+    match members.iter().find(|(member, _)| member == name) {
+        Some((_, Tree::Number(number))) => *number,
+        _ => f64::NAN,
+    }
+}
+
+/// The probe's operations the benchmarks never call, which a provider must still offer.
+const NOT_MEASURED: [&str; 6] = ["reflect", "tree", "find", "open", "step", "outline"];
+const RELEASES: [&str; 5] = [
+    "release_reflection",
+    "release_tree",
+    "release_outline",
+    "release_cursor",
+    "release_refusal",
+];
+
+/// The probe served from `Methods`: `scalars` answers each scalar as the C provider does, every other operation is
+/// refused and every release frees nothing.
+fn methods_probe() -> Methods {
+    let refusing = NOT_MEASURED.iter().fold(Methods::new(), |methods, name| {
+        methods.with(*name, |_| Err("not measured".to_owned()))
+    });
+    let releasing = RELEASES
+        .iter()
+        .fold(refusing, |methods, name| methods.with(*name, |_| Ok(None)));
+    releasing.with("scalars", |arguments| {
+        let answered = [
+            (
+                "inverted",
+                f64::from(!(number_in(arguments, "flags") as u32)),
+            ),
+            ("doubled", number_in(arguments, "big") * 2.0),
+            ("negated", -number_in(arguments, "delta")),
+            ("half", number_in(arguments, "ratio") / 2.0),
+            ("grown", number_in(arguments, "amount") + 1.0),
+        ];
+        Ok(Some(Tree::Record(
+            answered
+                .into_iter()
+                .map(|(name, value)| (name.to_owned(), Tree::Number(value)))
+                .collect(),
+        )))
+    })
+}
+
+/// What the plugin's `probe` word asks of its activation: `c` provides both contracts, `methods` the probe from
+/// `Methods`, `standIn` times the stand-in and answers the line to log.
 pub fn wire_probe_activation(
     context: &Context,
     words: &std::collections::BTreeMap<String, Json>,
@@ -365,6 +415,10 @@ pub fn wire_probe_activation(
                 .ok_or("a C probe names no probeLibrary")?;
             provide_c_providers(context, Path::new(library)).map(|()| None)
         }
+        Some("methods") => context
+            .provide(PROBE_ID, std::sync::Arc::new(methods_probe()))
+            .map(|()| None)
+            .map_err(|answer| format!("the Methods probe was not provided: {answer}")),
         Some("standIn") => time_stand_in(context).map(Some),
         Some(other) => Err(format!("no probe word {other}")),
         None => Ok(None),
