@@ -23,7 +23,8 @@ use super::abi::{CONTEXT_CAPABILITY_ENUMS_END, CONTEXT_CLOSURES_END, enums_of_te
 use super::locked;
 use super::threads::PluginThreads;
 use super::trees::{
-    CrossedDefinition, SeamDefinitions, answering_of, decode, encode, result_of, struct_crossing,
+    CrossedDefinition, CrossingCount, SeamDefinitions, StandIns, answering_of, decode, encode,
+    result_of, struct_crossing,
 };
 use crate::context::{
     CapabilityWatcher, CapacityAnswerer, Context, ForeignObject, Object, PluginEvent, Revocation,
@@ -262,6 +263,9 @@ struct Crossings {
     side: OnceLock<usize>,
     kept: Mutex<HashMap<usize, (Object, u64)>>,
     objects: OnceLock<SeamObjects>,
+    stand_ins: StandIns,
+    /// What this side's binding of each host's C definition got, by its address, released at its library's unload.
+    holdings: Mutex<HashMap<usize, Arc<Holdings>>>,
 }
 
 impl Crossings {
@@ -271,6 +275,8 @@ impl Crossings {
             side: OnceLock::new(),
             kept: Mutex::default(),
             objects: OnceLock::new(),
+            stand_ins: StandIns::default(),
+            holdings: Mutex::default(),
         })
     }
 
@@ -287,18 +293,36 @@ impl Crossings {
         methods_of(&object)?.call(name, arguments)
     }
 
-    /// Ends one crossing of the definition at `address`, answering the definition once the host let go of its last,
-    /// for its caller to drop outside the lock.
-    fn let_go(&self, address: usize) -> Option<Object> {
+    /// Ends `ended` crossings of the definition at `address`, answering the definition once the host let go of its
+    /// last, for its caller to drop outside the lock.
+    fn let_go(&self, address: usize, ended: u64) -> Option<Object> {
         let mut kept = locked(&self.kept);
         match kept.get_mut(&address) {
-            Some((_, crossings)) if *crossings > 1 => {
-                *crossings -= 1;
+            Some((_, crossings)) if *crossings > ended => {
+                *crossings -= ended;
                 None
             }
             Some(_) => kept.remove(&address).map(|(object, _)| object),
             None => None,
         }
+    }
+
+    /// Releases what this side's binding of the host's definition at `address` got, while its binary is still mapped.
+    fn unloading(&self, address: usize) {
+        let holdings = locked(&self.holdings).remove(&address);
+        if let Some(holdings) = holdings {
+            holdings.release_all();
+        }
+    }
+
+    /// Tells the host this side let go of `crossings` crossings of its definition `host`, and forgets what the binding
+    /// of it got.
+    fn let_go_of_host(crossings: &Weak<Crossings>, host: &HostObject, ended: u64) {
+        if let Some(crossings) = crossings.upgrade() {
+            locked(&crossings.holdings).remove(&host.address);
+        }
+        // SAFETY: the call takes nothing but ids, and the host's objects table is static.
+        unsafe { (host.objects.let_go)(host.side as *const c_void, host.address, ended) };
     }
 
     fn host_object(&self, address: usize) -> Result<HostObject, String> {
@@ -335,34 +359,52 @@ impl SeamDefinitions for Crossings {
     }
 
     fn arrived(&self, crossed: CrossedDefinition) -> Result<TreeDefinition, String> {
-        let host = self.host_object(crossed.address())?;
-        match crossed {
-            CrossedDefinition::Struct {
+        let address = crossed.address();
+        let host = self.host_object(address)?;
+        let myself = self.myself.clone();
+        let released = host.clone();
+        let release = move |ended| Crossings::let_go_of_host(&myself, &released, ended);
+        self.stand_ins
+            .arrived(address, release, |count| match crossed {
+                CrossedDefinition::Struct {
+                    address,
+                    description,
+                } => self.bind_host_struct(host, address, description, count),
+                CrossedDefinition::Methods { names, .. } => Ok(TreeDefinition::Methods(Arc::new(
+                    methods_of_host(host, count, self.myself.clone(), names),
+                ))),
+            })
+    }
+}
+
+impl Crossings {
+    /// Binds the host's C definition at `address`, its binary held mapped through the host's objects table for each
+    /// call and release, and what it gets kept among holdings the host's unload of that binary releases.
+    fn bind_host_struct(
+        &self,
+        host: HostObject,
+        address: usize,
+        description: usize,
+        count: Arc<CrossingCount>,
+    ) -> Result<TreeDefinition, String> {
+        let mapping = Arc::new(HostObjectMapping {
+            host,
+            carrier_ended: AtomicBool::new(false),
+        });
+        let holdings = Holdings::of_a_library();
+        // SAFETY: the host, in this process, crossed a definition it keeps until this side let go of it, bound from a
+        // description the standard's check passed, and holds its binary mapped across this call.
+        let bound = unsafe {
+            BoundDefinition::bind_remote(
                 address,
                 description,
-            } => {
-                let mapping = Arc::new(HostObjectMapping {
-                    host: host.clone(),
-                    carrier_ended: AtomicBool::new(false),
-                });
-                let let_go = Arc::new(LetGoOfHost(host));
-                // SAFETY: the host, in this process, crossed a definition it keeps until this side let go of it, bound
-                // from a description the standard's check passed, and holds its binary mapped across this call.
-                unsafe {
-                    BoundDefinition::bind_remote(
-                        address,
-                        description,
-                        Mapping::Remote(mapping),
-                        Holdings::of_a_library(),
-                    )
-                }
-                .map(|bound| TreeDefinition::Bound(bound.keeping(let_go)))
-                .map_err(|refused| format!("a definition crossed the seam unbound: {refused:?}"))
-            }
-            CrossedDefinition::Methods { names, .. } => Ok(TreeDefinition::Methods(Arc::new(
-                methods_of_host(Arc::new(LetGoOfHost(host)), self.myself.clone(), names),
-            ))),
+                Mapping::Remote(mapping),
+                holdings.clone(),
+            )
         }
+        .map_err(|refused| format!("a definition crossed the seam unbound: {refused:?}"))?;
+        locked(&self.holdings).insert(address, holdings);
+        Ok(TreeDefinition::Bound(bound.keeping(count)))
     }
 }
 
@@ -378,30 +420,22 @@ struct HostObject {
     address: usize,
 }
 
-/// Tells the host this side let go of one crossing once the last part of its stand-in is dropped.
-struct LetGoOfHost(HostObject);
-
-impl Drop for LetGoOfHost {
-    fn drop(&mut self) {
-        let host = &self.0;
-        // SAFETY: the call takes nothing but ids, and the host's objects table is static.
-        unsafe { (host.objects.let_go)(host.side as *const c_void, host.address) };
-    }
-}
-
-/// Methods named by the host, each calling back across the seam to the host's methods it crossed, holding `let_go`
+/// Methods named by the host, each calling back across the seam to the host's methods it crossed, holding `count`
 /// while any of them lives.
 fn methods_of_host(
-    let_go: Arc<LetGoOfHost>,
+    host: HostObject,
+    count: Arc<CrossingCount>,
     crossings: Weak<Crossings>,
     names: Vec<String>,
 ) -> Methods {
     names.into_iter().fold(Methods::new(), |methods, name| {
-        let let_go = let_go.clone();
+        let host = host.clone();
+        let count = count.clone();
         let crossings = crossings.clone();
         let called = name.clone();
         methods.with(name, move |arguments| {
-            call_host(&let_go.0, &crossings, &called, arguments)
+            let _held = &count;
+            call_host(&host, &crossings, &called, arguments)
         })
     })
 }
@@ -890,6 +924,7 @@ pub fn seam_entry<E: Entry + 'static>(make: impl FnOnce() -> Arc<E>) -> *const S
             call: Some(plugin_call),
             let_go: Some(plugin_let_go),
             objects: Some(plugin_objects),
+            unloading: Some(plugin_unloading),
         },
         entry,
         contexts: Mutex::new(HashMap::new()),
@@ -1219,10 +1254,16 @@ unsafe extern "C" fn plugin_call(
     });
 }
 
-unsafe extern "C" fn plugin_let_go(data: *const c_void, address: usize) {
+unsafe extern "C" fn plugin_let_go(data: *const c_void, address: usize, crossings: u64) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        let ended = side_of(data).crossings.let_go(address);
+        let ended = side_of(data).crossings.let_go(address, crossings);
         drop(ended);
+    }));
+}
+
+unsafe extern "C" fn plugin_unloading(data: *const c_void, address: usize) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        side_of(data).crossings.unloading(address);
     }));
 }
 

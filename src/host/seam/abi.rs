@@ -263,23 +263,26 @@ pub struct SeamEntry {
     pub(super) action_names: Option<unsafe extern "C" fn(*const c_void, *const SeamAnswer)>,
     /// Appended.
     pub(super) call: Option<EntryCall>,
-    /// Appended: tells the plugin the host let go of one crossing of its definition at the address.
-    pub(super) let_go: Option<unsafe extern "C" fn(*const c_void, usize)>,
+    /// Appended: tells the plugin the host let go of as many crossings as the count of its definition at the address.
+    pub(super) let_go: Option<unsafe extern "C" fn(*const c_void, usize, u64)>,
     /// Appended: hands the plugin the host's objects table, which lives as long as the process.
     pub(super) objects: Option<unsafe extern "C" fn(*const c_void, *const SeamObjects)>,
+    /// Appended: tells the plugin the binary the host's definition at the address lies in is about to close, while it
+    /// is still mapped, so the plugin releases what its binding of that definition got.
+    pub(super) unloading: Option<unsafe extern "C" fn(*const c_void, usize)>,
 }
 
 /// The host's definitions a plugin was handed in a value tree, each kept by the host until the plugin let go of every
 /// crossing of it. Each function takes first the plugin side's own `data`, so the host tells apart the plugins it
 /// crossed one to, and the definition's address: `call` calls one method of a host's methods by name, as the entry's
-/// `call` does; `let_go` ends one crossing; `hold` holds the binary a host's bound definition lies in mapped for one
+/// `call` does; `let_go` ends as many crossings as its count; `hold` holds the binary a host's bound definition lies in mapped for one
 /// call or release, answering as the context's `hold` does, until the matching `unhold`.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SeamObjects {
     pub(super) size: u32,
     pub(super) call: ObjectCall,
-    pub(super) let_go: unsafe extern "C" fn(*const c_void, usize),
+    pub(super) let_go: unsafe extern "C" fn(*const c_void, usize, u64),
     pub(super) hold: unsafe extern "C" fn(*const c_void, usize) -> u32,
     pub(super) unhold: unsafe extern "C" fn(*const c_void, usize),
 }
@@ -315,6 +318,7 @@ macro_rules! first_shape {
 pub(super) const ENTRY_FIRST_SHAPE: usize = first_shape!(SeamEntry, free);
 pub(super) const ENTRY_CALL_END: usize = first_shape!(SeamEntry, call);
 pub(super) const ENTRY_OBJECTS_END: usize = first_shape!(SeamEntry, objects);
+pub(super) const ENTRY_UNLOADING_END: usize = first_shape!(SeamEntry, unloading);
 pub(super) const OBJECTS_FIRST_SHAPE: usize = first_shape!(SeamObjects, unhold);
 pub(super) const CONTEXT_OFFER_METHODS_END: usize = first_shape!(SeamContext, offer_methods);
 pub(super) const CONTEXT_CAPABILITY_ENUMS_END: usize = first_shape!(SeamContext, capability_enums);

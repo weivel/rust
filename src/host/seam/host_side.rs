@@ -14,17 +14,18 @@ use std::time::Duration;
 use super::abi::enum_texts;
 use super::abi::{
     ANSWER_FIRST_SHAPE, Answering, ENTRY_CALL_END, ENTRY_FIRST_SHAPE, ENTRY_OBJECTS_END,
-    EVENT_CAPABILITY_PROVIDED, EVENT_CAPABILITY_WITHDRAWN, EVENT_DEGRADED, EVENT_HOLDINGS_RELEASED,
-    EVENT_LIBRARY_UNLOADING, EVENT_REACH_REFUSED, EVENT_REVOKED, EVENT_WANT_SETTLED,
-    EVENT_WATCH_REGISTERED, EVENT_WATCH_UNREGISTERED, HOLD_CARRIER_ENDED, HOLD_CLOSED, HOLD_HELD,
-    LentManifest, SeamAnswer, SeamAnswered, SeamCapacity, SeamCompletion, SeamContext, SeamEntry,
-    SeamEvent, SeamNumber, SeamObjects, SeamText, SeamTexts, SeamWantLimits,
-    WANT_LIMITS_FIRST_SHAPE, answered_by, carries, copy_table, failure_kind_of, lend_answered,
-    lend_numbers, lend_refusal, lent, read_numbers, read_texts, size_of_table,
+    ENTRY_UNLOADING_END, EVENT_CAPABILITY_PROVIDED, EVENT_CAPABILITY_WITHDRAWN, EVENT_DEGRADED,
+    EVENT_HOLDINGS_RELEASED, EVENT_LIBRARY_UNLOADING, EVENT_REACH_REFUSED, EVENT_REVOKED,
+    EVENT_WANT_SETTLED, EVENT_WATCH_REGISTERED, EVENT_WATCH_UNREGISTERED, HOLD_CARRIER_ENDED,
+    HOLD_CLOSED, HOLD_HELD, LentManifest, SeamAnswer, SeamAnswered, SeamCapacity, SeamCompletion,
+    SeamContext, SeamEntry, SeamEvent, SeamNumber, SeamObjects, SeamText, SeamTexts,
+    SeamWantLimits, WANT_LIMITS_FIRST_SHAPE, answered_by, carries, copy_table, failure_kind_of,
+    lend_answered, lend_numbers, lend_refusal, lent, read_numbers, read_texts, size_of_table,
 };
 use super::locked;
 use super::trees::{
-    CrossedDefinition, SeamDefinitions, answering_of, decode, encode, result_of, struct_crossing,
+    CrossedDefinition, CrossingCount, SeamDefinitions, StandIns, answering_of, decode, encode,
+    result_of, struct_crossing,
 };
 use crate::context::{
     CapabilityWatcher, CapacityAnswerer, Context, ForeignObject, Listening, Object, Pending,
@@ -224,6 +225,7 @@ impl SeamRegistry {
             .map(|(id, _)| *id)
             .collect();
         let boxes: Vec<Arc<ContextBox>> = locked(&self.contexts).values().cloned().collect();
+        tell_crossed_out_unloading(binary);
         for mapping in mappings {
             for boxed in &boxes {
                 LentEvent {
@@ -318,6 +320,7 @@ pub(crate) struct PluginLibrary {
 struct EntryHandle {
     table: SeamEntry,
     library: Option<Arc<PluginLibrary>>,
+    stand_ins: StandIns,
 }
 
 // SAFETY: the table's `data` is the plugin's, whose every function may be called from any thread, as the seam's
@@ -379,6 +382,30 @@ impl EntryHandle {
     fn hear(&self, event: &SeamEvent) {
         // SAFETY: the event lives for the call; the plugin's side catches every panic.
         unsafe { (self.table.hear)(self.table.data, event) };
+    }
+
+    /// Tells the plugin the host let go of `crossings` crossings of its definition at `address`.
+    fn let_go(&self, address: usize, crossings: u64) {
+        if let Some(let_go) = self
+            .table
+            .let_go
+            .filter(|_| carries(self.table.size, ENTRY_OBJECTS_END))
+        {
+            // SAFETY: the entry is held, so its table is not freed; the plugin's side catches every panic.
+            unsafe { let_go(self.table.data, address, crossings) };
+        }
+    }
+
+    /// Tells the plugin the binary the host's definition at `address` lies in is about to close.
+    fn unloading(&self, address: usize) {
+        if let Some(unloading) = self
+            .table
+            .unloading
+            .filter(|_| carries(self.table.size, ENTRY_UNLOADING_END))
+        {
+            // SAFETY: as above.
+            unsafe { unloading(self.table.data, address) };
+        }
     }
 
     /// Whether the plugin's table takes the host's objects table and is told when the host lets go of a crossing.
@@ -457,8 +484,8 @@ pub(super) unsafe fn bound_crossing(
 }
 
 /// The definitions a call of a plugin's method carries: the host's cross as themselves, kept by the host until the
-/// plugin let go of each crossing, and the plugin's arrive as stand-ins that hold its entry, so its library is never
-/// closed while the host holds one, and that tell the plugin when they are let go of.
+/// plugin let go of each crossing, and the plugin's arrive as one stand-in per address, holding its entry, so its library
+/// is never closed while the host holds one, and telling the plugin how many crossings it stood for once let go of.
 struct DefinitionsOfPlugin<'a> {
     entry: &'a Arc<EntryHandle>,
     context: u64,
@@ -485,62 +512,49 @@ impl SeamDefinitions for DefinitionsOfPlugin<'_> {
     }
 
     fn arrived(&self, crossed: CrossedDefinition) -> Result<TreeDefinition, String> {
-        let let_go = Arc::new(LetGoOfPlugin {
-            entry: self.entry.clone(),
-            address: crossed.address(),
-        });
-        match crossed {
-            // SAFETY: the plugin's side, in this process, crossed a definition it keeps until the host let go of it,
-            // and `let_go` holds its library open while the binding lives.
-            CrossedDefinition::Struct {
-                address,
-                description,
-            } => unsafe { bound_crossing(address, description) }.map(|bound| match bound {
-                TreeDefinition::Bound(bound) => TreeDefinition::Bound(bound.keeping(let_go)),
-                other => other,
-            }),
-            CrossedDefinition::Methods { address, names } => Ok(TreeDefinition::Methods(Arc::new(
-                methods_across(self.entry, self.context, address, names, Some(let_go)),
-            ))),
-        }
-    }
-}
-
-/// A host's stand-in for one crossing of a plugin's definition: it holds the plugin's entry, and so its library, and
-/// tells the plugin it let go of that crossing once the last part of the stand-in is dropped.
-struct LetGoOfPlugin {
-    entry: Arc<EntryHandle>,
-    address: usize,
-}
-
-impl Drop for LetGoOfPlugin {
-    fn drop(&mut self) {
-        let table = &self.entry.table;
-        if let Some(let_go) = table
-            .let_go
-            .filter(|_| carries(table.size, ENTRY_OBJECTS_END))
-        {
-            // SAFETY: the entry is held, so its table is not freed; the plugin's side catches every panic.
-            unsafe { let_go(table.data, self.address) };
-        }
+        let address = crossed.address();
+        let entry = self.entry.clone();
+        let release = move |crossings| entry.let_go(address, crossings);
+        self.entry
+            .stand_ins
+            .arrived(address, release, |count| match crossed {
+                // SAFETY: the plugin's side, in this process, crossed a definition it keeps until the host let go of
+                // it, and `count` holds its entry, so its library is open while the binding lives.
+                CrossedDefinition::Struct {
+                    address,
+                    description,
+                } => unsafe { bound_crossing(address, description) }.map(|bound| match bound {
+                    TreeDefinition::Bound(bound) => TreeDefinition::Bound(bound.keeping(count)),
+                    other => other,
+                }),
+                CrossedDefinition::Methods { address, names } => {
+                    Ok(TreeDefinition::Methods(Arc::new(methods_across(
+                        self.entry,
+                        self.context,
+                        address,
+                        names,
+                        Some(count),
+                    ))))
+                }
+            })
     }
 }
 
 /// Methods named by the plugin, each calling back across the seam to the plugin's object at `address`, and holding
-/// `let_go`, for a definition the plugin answered, while any of them lives.
+/// `count`, for a definition the plugin answered, while any of them lives.
 fn methods_across(
     entry: &Arc<EntryHandle>,
     context: u64,
     address: usize,
     names: Vec<String>,
-    let_go: Option<Arc<LetGoOfPlugin>>,
+    count: Option<Arc<CrossingCount>>,
 ) -> Methods {
     names.into_iter().fold(Methods::new(), |methods, name| {
         let entry = entry.clone();
         let called = name.clone();
-        let let_go = let_go.clone();
+        let count = count.clone();
         methods.with(name, move |arguments| {
-            let _held = &let_go;
+            let _held = &count;
             entry.call(context, address, &called, arguments)
         })
     })
@@ -585,6 +599,30 @@ pub(super) fn crossings_out(side: usize, address: usize) -> u64 {
     locked(&CROSSED_OUT)
         .get(&(side, address))
         .map_or(0, |record| record.crossings)
+}
+
+/// Tells each plugin holding a crossing of a host's definition that lies in `binary` that it is about to close, while
+/// it is still mapped, so the plugin releases what its binding of that definition got.
+fn tell_crossed_out_unloading(binary: &Arc<LibraryBinary>) {
+    let told: Vec<(Weak<EntryHandle>, usize)> = locked(&CROSSED_OUT)
+        .iter()
+        .filter(|(_, record)| lies_in(&record.definition, binary))
+        .map(|((_, address), record)| (record.entry.clone(), *address))
+        .collect();
+    for (entry, address) in told {
+        if let Some(entry) = entry.upgrade() {
+            entry.unloading(address);
+        }
+    }
+}
+
+fn lies_in(definition: &TreeDefinition, binary: &Arc<LibraryBinary>) -> bool {
+    let TreeDefinition::Bound(bound) = definition else {
+        return false;
+    };
+    bound
+        .library()
+        .is_some_and(|library| Arc::ptr_eq(&library, binary))
 }
 
 /// The host's objects table, handed to every plugin whose entry table takes one.
@@ -641,15 +679,15 @@ unsafe extern "C" fn objects_call(
     });
 }
 
-unsafe extern "C" fn objects_let_go(side: *const c_void, address: usize) {
+unsafe extern "C" fn objects_let_go(side: *const c_void, address: usize, crossings: u64) {
     let _call = CallFromAPlugin::enter();
     let _ = catch_unwind(AssertUnwindSafe(|| {
         let ended = {
             let mut crossed = locked(&CROSSED_OUT);
             let key = (side as usize, address);
             match crossed.get_mut(&key) {
-                Some(record) if record.crossings > 1 => {
-                    record.crossings -= 1;
+                Some(record) if record.crossings > crossings => {
+                    record.crossings -= crossings;
                     None
                 }
                 Some(_) => crossed.remove(&key),
@@ -794,6 +832,7 @@ impl Host {
             entry: Arc::new(EntryHandle {
                 table,
                 library: Some(Arc::new(PluginLibrary { _library: library })),
+                stand_ins: StandIns::default(),
             }),
             registry: Arc::downgrade(&self.shared.seam),
             contexts: Mutex::new(HashMap::new()),
@@ -820,6 +859,7 @@ pub(super) fn entry_of_table(table: SeamEntry) -> Arc<dyn Entry> {
         entry: Arc::new(EntryHandle {
             table,
             library: None,
+            stand_ins: StandIns::default(),
         }),
         registry: Weak::new(),
         contexts: Mutex::new(HashMap::new()),

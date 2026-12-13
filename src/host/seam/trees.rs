@@ -4,10 +4,14 @@
 //! for methods a plugin answers as one, as the address of the object its side keeps and the methods' names. No JSON
 //! crosses the seam, as no JSON crosses a C boundary of weivel's.
 
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+
 use super::abi::Answering;
 use crate::core::Answer;
-use crate::host::description::{Tree, TreeDefinition};
-use crate::host::methods::MethodResult;
+use crate::host::description::{Tree, TreeDefinition, WeakBoundDefinition};
+use crate::host::methods::{MethodResult, Methods};
 
 const ANSWERED_NOTHING: u64 = 0;
 const ANSWERED_A_TREE: u64 = 1;
@@ -61,6 +65,82 @@ pub(super) fn struct_crossing(definition: &TreeDefinition) -> Option<CrossedDefi
             description: handed.description_address(),
         }),
         TreeDefinition::Methods(_) => None,
+    }
+}
+
+/// How many crossings of one definition a side's stand-in of it stands for, told to the side that crossed it, all at
+/// once, when the last part of the stand-in is dropped.
+pub(super) struct CrossingCount {
+    crossings: AtomicU64,
+    release: Box<dyn Fn(u64) + Send + Sync>,
+}
+
+impl Drop for CrossingCount {
+    fn drop(&mut self) {
+        (self.release)(self.crossings.load(Ordering::Acquire));
+    }
+}
+
+#[derive(Clone)]
+enum StandIn {
+    Bound(WeakBoundDefinition),
+    Methods(Weak<Methods>),
+}
+
+impl StandIn {
+    fn of(definition: &TreeDefinition) -> Option<StandIn> {
+        match definition {
+            TreeDefinition::Bound(bound) => Some(StandIn::Bound(bound.downgrade())),
+            TreeDefinition::Methods(methods) => Some(StandIn::Methods(Arc::downgrade(methods))),
+            TreeDefinition::Handed(_) => None,
+        }
+    }
+
+    fn upgrade(&self) -> Option<TreeDefinition> {
+        match self {
+            StandIn::Bound(bound) => bound.upgrade().map(TreeDefinition::Bound),
+            StandIn::Methods(methods) => methods.upgrade().map(TreeDefinition::Methods),
+        }
+    }
+}
+
+/// One stand-in per address the far side crossed, counting each crossing it read, as the wire keeps one per id (spec
+/// 9.3), so a definition handed twice is the same stand-in, and comparing or unsubscribing by it works as in one
+/// process. Once the stand-in is gone, the next crossing of that address makes a new one counted from 1.
+#[derive(Default)]
+pub(super) struct StandIns {
+    by_address: Mutex<HashMap<usize, (Weak<CrossingCount>, StandIn)>>,
+}
+
+impl StandIns {
+    /// The stand-in of the definition crossed at `address`: the one standing now, counted once more, or the one
+    /// `make` makes holding a count of 1 that `release` is told of; `release` is told of the crossing when `make` fails.
+    pub(super) fn arrived(
+        &self,
+        address: usize,
+        release: impl Fn(u64) + Send + Sync + 'static,
+        make: impl FnOnce(Arc<CrossingCount>) -> Result<TreeDefinition, String>,
+    ) -> Result<TreeDefinition, String> {
+        let mut standing = self
+            .by_address
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        standing.retain(|_, (count, _)| count.strong_count() > 0);
+        if let Some((count, stand_in)) = standing.get(&address)
+            && let (Some(count), Some(definition)) = (count.upgrade(), stand_in.upgrade())
+        {
+            count.crossings.fetch_add(1, Ordering::AcqRel);
+            return Ok(definition);
+        }
+        let count = Arc::new(CrossingCount {
+            crossings: AtomicU64::new(1),
+            release: Box::new(release),
+        });
+        let definition = make(count.clone())?;
+        if let Some(stand_in) = StandIn::of(&definition) {
+            standing.insert(address, (Arc::downgrade(&count), stand_in));
+        }
+        Ok(definition)
     }
 }
 

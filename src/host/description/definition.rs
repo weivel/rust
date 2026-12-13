@@ -451,9 +451,24 @@ impl BoundDefinition {
         BoundDefinition { inner }
     }
 
+    /// A reference to it that does not keep it alive.
+    pub(crate) fn downgrade(&self) -> WeakBoundDefinition {
+        WeakBoundDefinition(Arc::downgrade(&self.inner))
+    }
+
     /// Ties a carried definition to the answer that carried it, which then lives at least as long.
     pub(crate) fn kept_by(&self, kept: Arc<KeptAnswer>) {
         let _ = self.inner.keeper.set(kept);
+    }
+}
+
+/// A bound definition referred to without being kept alive.
+#[derive(Clone)]
+pub(crate) struct WeakBoundDefinition(std::sync::Weak<BoundInner>);
+
+impl WeakBoundDefinition {
+    pub(crate) fn upgrade(&self) -> Option<BoundDefinition> {
+        self.0.upgrade().map(|inner| BoundDefinition { inner })
     }
 }
 

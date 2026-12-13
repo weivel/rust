@@ -664,6 +664,23 @@ impl Entry for Lending {
                     lent.clone(),
                 ))))
             })
+            .with("lend_twice", {
+                let lent = self.lent.clone();
+                move |_| {
+                    let twice = || Tree::Definition(TreeDefinition::Methods(lent.clone()));
+                    Ok(Some(Tree::List(vec![twice(), twice()])))
+                }
+            })
+            .with("compare", |arguments| match arguments {
+                Some(Tree::List(items)) => match items.as_slice() {
+                    [
+                        Tree::Definition(TreeDefinition::Methods(first)),
+                        Tree::Definition(TreeDefinition::Methods(second)),
+                    ] => Ok(Some(Tree::Boolean(Arc::ptr_eq(first, second)))),
+                    other => Err(format!("compare was handed {other:?}")),
+                },
+                other => Err(format!("compare was handed {other:?}")),
+            })
             .with("call_back", |arguments| match arguments {
                 Some(Tree::Definition(TreeDefinition::Methods(handed))) => handed
                     .call("ping", None)
@@ -734,6 +751,41 @@ fn a_plugin_calls_the_hosts_methods_handed_to_its_action_and_lets_go_of_them_aft
     assert_eq!(
         entry.actions().call("call_back", Some(&argument)),
         Some(Ok(Some(Tree::Text("the host's pong".to_owned()))))
+    );
+    assert_eq!(crossings_out(side, Arc::as_ptr(&handed) as usize), 0);
+}
+
+#[test]
+fn a_definition_crossed_twice_is_one_stand_in_on_either_side_let_go_of_once_for_both() {
+    let lent = pinging("pong");
+    let (entry, side) = across(Lending { lent: lent.clone() });
+    let actions = entry.actions();
+    let held_by_the_entry = Arc::strong_count(&lent);
+    let answered = actions.call("lend_twice", None);
+    let Some(Ok(Some(Tree::List(items)))) = &answered else {
+        panic!("lend_twice answered {answered:?}");
+    };
+    let [
+        Tree::Definition(TreeDefinition::Methods(first)),
+        Tree::Definition(TreeDefinition::Methods(second)),
+    ] = items.as_slice()
+    else {
+        panic!("lend_twice answered {items:?}");
+    };
+    assert!(Arc::ptr_eq(first, second), "the host made one stand-in");
+    drop(answered);
+    assert_eq!(
+        Arc::strong_count(&lent),
+        held_by_the_entry,
+        "both crossings let go of"
+    );
+    let handed = pinging("the host's pong");
+    let twice = || Tree::Definition(TreeDefinition::Methods(handed.clone()));
+    let argument = Tree::List(vec![twice(), twice()]);
+    assert_eq!(
+        actions.call("compare", Some(&argument)),
+        Some(Ok(Some(Tree::Boolean(true)))),
+        "the plugin made one stand-in"
     );
     assert_eq!(crossings_out(side, Arc::as_ptr(&handed) as usize), 0);
 }
