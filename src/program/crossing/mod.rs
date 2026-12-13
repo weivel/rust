@@ -73,9 +73,12 @@ struct State {
     mirrors: BTreeMap<u64, Mirror>,
     accepted: Vec<u64>,
     next_token: u64,
-    /// How many calls into a HOST_NATIVE provider are being served whose operation a cancel names, as the cancelled or
-    /// the cancelling one.
-    serving_in_a_cancel: usize,
+    /// How many cancels are being served in a HOST_NATIVE provider now.
+    cancelling: usize,
+    /// How many cancels a HOST_NATIVE provider began to serve in the run so far.
+    cancels_begun: u64,
+    /// How many calls a cancel can end are being served in a HOST_NATIVE provider now.
+    cancellable: usize,
 }
 
 /// The driver and its engine, made once, which every thread the driver runs calls through.
