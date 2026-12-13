@@ -232,6 +232,11 @@ fn releases_and_forgets(shared: &Shared, id: u64) {
     if let Some(plugin) = releasing {
         let _ = shared.host.release(plugin).wait();
     }
+    forgets(shared, id);
+}
+
+/// Forgets the mirror of `id` in the engine, once.
+fn forgets(shared: &Shared, id: u64) {
     shared.changed(|state| {
         shared.with_wire(|wire| {
             // SAFETY: the mirror is the WITHDRAWN record's, forgotten once.
@@ -254,15 +259,28 @@ pub(super) enum MirrorJob {
     Withdrawn(u64),
 }
 
-/// Queues `job` for the mirror worker, or runs it here once the worker stopped at the run's end, when the driver's
-/// destroy is the only caller left.
+/// Queues `job` for the mirror worker, or refuses its crossing when no worker is left to run it, as when none could be
+/// started: the drain thread never blocks, so it never runs a mirror plugin's host work itself.
 fn hands_to_worker(shared: &Arc<Shared>, job: MirrorJob) {
     let refused = match &*locked(&shared.mirror_jobs) {
         Some(jobs) => jobs.send(job).err().map(|refused| refused.0),
         None => Some(job),
     };
     if let Some(job) = refused {
-        runs(shared, job);
+        refuses(shared, job);
+    }
+}
+
+/// Refuses the crossing of `job` with no host work: a mirror is reported refused, and a withdrawn one forgotten, its
+/// plugin left to the run's end to release.
+fn refuses(shared: &Arc<Shared>, job: MirrorJob) {
+    shared.log.error(
+        "A mirror plugin's crossing was refused: the thread mirror plugins run on has ended"
+            .to_owned(),
+    );
+    match job {
+        MirrorJob::Mirror { id, .. } => settles(shared, id, false),
+        MirrorJob::Withdrawn(id) => forgets(shared, id),
     }
 }
 
@@ -301,5 +319,65 @@ pub(super) fn release_every(shared: &Shared) {
     };
     for plugin in releasing {
         let _ = shared.host.release(plugin).wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::{Host, HostOptions, HostScheduler};
+
+    fn core_host() -> Host {
+        let library = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("build")
+            .join("native")
+            .join(format!(
+                "{}weivel_core{}",
+                std::env::consts::DLL_PREFIX,
+                std::env::consts::DLL_SUFFIX
+            ));
+        let core = crate::core::CoreBinary::load(&library)
+            .expect("the pinned core loads: run `cargo run -p native` first");
+        Host::create(
+            &core,
+            HostOptions {
+                scheduler: HostScheduler::NoClock,
+                ..HostOptions::default()
+            },
+        )
+        .expect("the host is made")
+    }
+
+    #[test]
+    fn a_mirror_handed_to_a_dead_worker_is_refused_and_never_registered_on_the_drain_thread() {
+        let shared = Shared::of_host(core_host());
+        let (jobs, received) = std::sync::mpsc::channel();
+        drop(received);
+        *locked(&shared.mirror_jobs) = Some(jobs);
+        shared.changed(|state| {
+            state.mirrors.insert(
+                7,
+                Mirror {
+                    connection: 1,
+                    plugin: None,
+                    settled: false,
+                    forgotten: false,
+                    released: false,
+                },
+            );
+        });
+        hands_to_worker(
+            &shared,
+            MirrorJob::Mirror {
+                id: 7,
+                import_name: "mirrored".to_owned(),
+                identity: "the-peer".to_owned(),
+                provided: Vec::new(),
+            },
+        );
+        let state = locked(&shared.state);
+        let mirror = &state.mirrors[&7];
+        assert!(mirror.plugin.is_none(), "no mirror plugin was registered");
+        assert!(mirror.settled, "the mirror was reported refused");
     }
 }

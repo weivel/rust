@@ -83,6 +83,12 @@ pub(super) struct ProgramLog {
 }
 
 impl ProgramLog {
+    /// A log that writes nothing.
+    #[cfg(test)]
+    pub(super) fn silent() -> ProgramLog {
+        ProgramLog { log: None }
+    }
+
     pub(super) fn of(options: &RunHostOptions) -> ProgramLog {
         ProgramLog {
             log: options.log.clone(),

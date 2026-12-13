@@ -159,6 +159,20 @@ fn refusal_text(
 }
 
 impl Shared {
+    /// What a crossing of `host` shares before its driver is made, logging nothing.
+    #[cfg(test)]
+    fn of_host(host: Host) -> Arc<Shared> {
+        Arc::new(Shared {
+            host,
+            log: ProgramLog::silent(),
+            wire: Mutex::new(None),
+            contracts: Mutex::new(BTreeMap::new()),
+            state: Mutex::new(State::default()),
+            changed: Condvar::new(),
+            mirror_jobs: Mutex::new(None),
+        })
+    }
+
     fn shared_of<'a>(context: *mut c_void) -> &'a Shared {
         // SAFETY: the context is the `Shared` the crossing keeps alive until the driver is destroyed.
         unsafe { &*context.cast::<Shared>() }
