@@ -360,9 +360,19 @@ fn gating_checks(budget: Result<LanguageBudget, String>) -> Vec<Check<'static>> 
     checks
 }
 
-/// Measures the engine rows and prints each, its repetitions and its ratio, judging none: no row has a bound yet.
+/// Measures the engine rows and prints each, its repetitions and its ratio, judging none: no row has a bound yet. A row
+/// that could not be measured is printed with why, and fails the check once every row was printed.
 fn report_engine_rows() -> Result<(), String> {
-    for row in engine::measure_engine_rows()? {
+    let mut failed = Vec::new();
+    for (name, measured) in engine::measure_engine_rows() {
+        let row = match measured {
+            Ok(row) => row,
+            Err(why) => {
+                println!("weivel-benchmark {name} runner={} failed: {why}", runner());
+                failed.push(name);
+                continue;
+            }
+        };
         let repetitions: Vec<String> = row
             .repetitions
             .iter()
@@ -383,7 +393,14 @@ fn report_engine_rows() -> Result<(), String> {
             row.ratio()
         );
     }
-    Ok(())
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "the engine rows {} were not measured",
+            failed.join(", ")
+        ))
+    }
 }
 
 fn engine_check() -> Check<'static> {

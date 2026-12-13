@@ -461,32 +461,66 @@ impl EngineRow {
     }
 }
 
-/// Measures the kit's rows, then each of the crate's, answering every row.
-pub fn measure_engine_rows() -> Result<Vec<EngineRow>, String> {
-    let kit = kit_rows()?;
-    let run = called("run", &["probe", "takes"], "c")?;
-    let served = called("serve", &["probe"], "methods")?;
-    let stand_in = stand_in()?;
-    Ok(vec![
-        EngineRow {
-            name: "engine-stand-in",
-            repetitions: stand_in,
-            over: kit.round_trip.clone(),
-        },
-        EngineRow {
-            name: "engine-run",
-            repetitions: row(&run, "call-round-trip-64")?,
-            over: kit.round_trip.clone(),
-        },
-        EngineRow {
-            name: "engine-serve",
-            repetitions: row(&served, "call-round-trip-64")?,
-            over: kit.round_trip,
-        },
-        EngineRow {
-            name: "engine-callback",
-            repetitions: row(&run, "call-callback")?,
-            over: kit.callback,
-        },
-    ])
+/// One engine row as measured, or why it could not be.
+pub type MeasuredRow = (&'static str, Result<EngineRow, String>);
+
+/// The row `name` of `repetitions` over `over`, or why either is missing.
+fn engine_row(
+    name: &'static str,
+    repetitions: Result<Repetitions, String>,
+    over: &Result<Repetitions, String>,
+) -> MeasuredRow {
+    let measured = over.clone().and_then(|over| {
+        repetitions.map(|repetitions| EngineRow {
+            name,
+            repetitions,
+            over,
+        })
+    });
+    (name, measured)
+}
+
+/// The row `row` a run of the kit's `call` mode printed, or why the run printed none.
+fn called_row(
+    run: &Result<BTreeMap<String, Repetitions>, String>,
+    row_name: &str,
+) -> Result<Repetitions, String> {
+    run.as_ref()
+        .map_err(Clone::clone)
+        .and_then(|rows| row(rows, row_name))
+}
+
+/// Measures the kit's rows, then each of the crate's on its own, answering every row, one that failed with why, so a
+/// failing row neither hides nor stops the others.
+pub fn measure_engine_rows() -> Vec<MeasuredRow> {
+    let kit = kit_rows();
+    let round_trip = kit
+        .as_ref()
+        .map(|kit| kit.round_trip.clone())
+        .map_err(Clone::clone);
+    let callback = kit
+        .as_ref()
+        .map(|kit| kit.callback.clone())
+        .map_err(Clone::clone);
+    let run = called("run", &["probe", "takes"], "c");
+    let served = called("serve", &["probe"], "methods");
+    let stand_in = stand_in();
+    vec![
+        engine_row("engine-stand-in", stand_in, &round_trip),
+        engine_row(
+            "engine-run",
+            called_row(&run, "call-round-trip-64"),
+            &round_trip,
+        ),
+        engine_row(
+            "engine-serve",
+            called_row(&served, "call-round-trip-64"),
+            &round_trip,
+        ),
+        engine_row(
+            "engine-callback",
+            called_row(&run, "call-callback"),
+            &callback,
+        ),
+    ]
 }
