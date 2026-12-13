@@ -71,12 +71,14 @@ pub(crate) fn installed() -> Option<[*mut c_void; 3]> {
 }
 
 /// The calls of one description, prepared through the standard at the first call and released at the unload of the
-/// binary the description lies in, through the holdings that unload releases while the binary is still mapped.
+/// binary the description lies in, through the holdings that unload releases while the binary is still mapped. A call
+/// made after that unload, while something still holds the binary mapped, prepares them again, and they are released
+/// once it returns.
 pub(crate) struct DescriptionCalls {
     description: usize,
     mapping: Mapping,
     holdings: Arc<Holdings>,
-    held: OnceLock<Result<Arc<HeldCalls>, String>>,
+    current: Mutex<Option<Arc<HeldCalls>>>,
 }
 
 impl DescriptionCalls {
@@ -91,50 +93,54 @@ impl DescriptionCalls {
             description,
             mapping,
             holdings,
-            held: OnceLock::new(),
+            current: Mutex::new(None),
         }
     }
 
-    /// Runs `call` with the prepared calls, prepared now if no call has yet; why not when they cannot be prepared or the
-    /// binary's unload released them.
+    /// Runs `call` with the prepared calls, preparing them when none are held; why not when they cannot be prepared.
     pub(crate) fn with_prepared<T>(
         &self,
         call: impl FnOnce(&PreparedCalls) -> T,
     ) -> Result<T, String> {
-        let held = match self.held.get() {
-            Some(held) => held,
-            None => {
-                let Some(_mapped) = self.mapping.hold() else {
-                    return Err("the binary its description lies in has closed".to_owned());
-                };
-                self.held.get_or_init(|| self.prepare())
-            }
-        };
-        let held = held.as_ref().map_err(Clone::clone)?;
-        held.with(call)
+        let held = self.held_for_a_call()?;
+        Ok(held.use_once(call))
     }
 
-    fn prepare(&self) -> Result<Arc<HeldCalls>, String> {
+    /// The calls held now, counted as used by one more call, prepared first when none are held or the unload released
+    /// the last ones.
+    fn held_for_a_call(&self) -> Result<Arc<HeldCalls>, String> {
+        let mut current = self
+            .current
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(held) = current.as_ref().filter(|held| held.take_a_use()) {
+            return Ok(held.clone());
+        }
+        let Some(_mapped) = self.mapping.hold() else {
+            return Err("the binary its description lies in has closed".to_owned());
+        };
         // SAFETY: the description was checked before it was bound, and its binary is held mapped across this.
         let prepared = unsafe { PreparedCalls::make(self.description, self.mapping.clone()) }?;
         let held = Arc::new(HeldCalls {
             state: Mutex::new(HeldState {
                 prepared: Some(prepared),
-                users: 0,
+                users: 1,
                 released: false,
             }),
         });
         let releasable: Arc<dyn Held> = held.clone();
         self.holdings.hold(&releasable);
+        *current = Some(held.clone());
         Ok(held)
     }
 
     /// Whether calls were prepared and the binary's unload has released them since.
     #[cfg(test)]
     pub(crate) fn released(&self) -> bool {
-        self.held
-            .get()
-            .and_then(|held| held.as_ref().ok())
+        self.current
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
             .is_some_and(|held| locked(&held.state).released)
     }
 }
@@ -158,17 +164,24 @@ fn locked(state: &Mutex<HeldState>) -> MutexGuard<'_, HeldState> {
 }
 
 impl HeldCalls {
-    fn with<T>(&self, call: impl FnOnce(&PreparedCalls) -> T) -> Result<T, String> {
-        let prepared = {
-            let mut state = locked(&self.state);
-            let Some(prepared) = state.prepared.as_ref().filter(|_| !state.released) else {
-                return Err("the binary its description lies in was unloaded".to_owned());
-            };
-            let prepared: *const PreparedCalls = prepared;
-            state.users += 1;
-            prepared
-        };
-        // SAFETY: the prepared calls are taken out only once released with no user left, and this call is a user.
+    /// Counts one more call using the calls, answering false once the unload released them.
+    fn take_a_use(&self) -> bool {
+        let mut state = locked(&self.state);
+        if state.released {
+            return false;
+        }
+        state.users += 1;
+        true
+    }
+
+    /// Runs `call` with the calls a use was taken of, then ends that use, freeing the calls when the unload released
+    /// them and no other call uses them.
+    fn use_once<T>(&self, call: impl FnOnce(&PreparedCalls) -> T) -> T {
+        let prepared: *const PreparedCalls = locked(&self.state)
+            .prepared
+            .as_ref()
+            .expect("calls in use are still held");
+        // SAFETY: the prepared calls are taken out only once no use of them is left, and this call holds one.
         let answered = call(unsafe { &*prepared });
         let freeing = {
             let mut state = locked(&self.state);
@@ -180,7 +193,7 @@ impl HeldCalls {
             }
         };
         drop(freeing);
-        Ok(answered)
+        answered
     }
 }
 
