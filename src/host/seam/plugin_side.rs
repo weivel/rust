@@ -315,11 +315,28 @@ impl Crossings {
         }
     }
 
-    /// Tells the host this side let go of `crossings` crossings of its definition `host`, and forgets what the binding
-    /// of it got.
-    fn let_go_of_host(crossings: &Weak<Crossings>, host: &HostObject, ended: u64) {
+    /// Forgets the holdings kept for `address` only when they are `holdings`, so a stand-in let go of while a newer one
+    /// of the same address was being made never takes the newer one's.
+    fn forget_holdings(&self, address: usize, holdings: &Arc<Holdings>) {
+        let mut kept = locked(&self.holdings);
+        if kept
+            .get(&address)
+            .is_some_and(|standing| Arc::ptr_eq(standing, holdings))
+        {
+            kept.remove(&address);
+        }
+    }
+
+    /// Tells the host this side let go of `crossings` crossings of its definition `host`, and forgets the holdings
+    /// `holdings` its binding got.
+    fn let_go_of_host(
+        crossings: &Weak<Crossings>,
+        host: &HostObject,
+        holdings: &Arc<Holdings>,
+        ended: u64,
+    ) {
         if let Some(crossings) = crossings.upgrade() {
-            locked(&crossings.holdings).remove(&host.address);
+            crossings.forget_holdings(host.address, holdings);
         }
         // SAFETY: the call takes nothing but ids, and the host's objects table is static.
         unsafe { (host.objects.let_go)(host.side as *const c_void, host.address, ended) };
@@ -363,13 +380,16 @@ impl SeamDefinitions for Crossings {
         let host = self.host_object(address)?;
         let myself = self.myself.clone();
         let released = host.clone();
-        let release = move |ended| Crossings::let_go_of_host(&myself, &released, ended);
+        let holdings = Holdings::of_a_library();
+        let its_holdings = holdings.clone();
+        let release =
+            move |ended| Crossings::let_go_of_host(&myself, &released, &its_holdings, ended);
         self.stand_ins
             .arrived(address, release, |count| match crossed {
                 CrossedDefinition::Struct {
                     address,
                     description,
-                } => self.bind_host_struct(host, address, description, count),
+                } => self.bind_host_struct(host, address, description, holdings, count),
                 CrossedDefinition::Methods { names, .. } => Ok(TreeDefinition::Methods(Arc::new(
                     methods_of_host(host, count, self.myself.clone(), names),
                 ))),
@@ -385,13 +405,13 @@ impl Crossings {
         host: HostObject,
         address: usize,
         description: usize,
+        holdings: Arc<Holdings>,
         count: Arc<CrossingCount>,
     ) -> Result<TreeDefinition, String> {
         let mapping = Arc::new(HostObjectMapping {
             host,
             carrier_ended: AtomicBool::new(false),
         });
-        let holdings = Holdings::of_a_library();
         // SAFETY: the host, in this process, crossed a definition it keeps until this side let go of it, bound from a
         // description the standard's check passed, and holds its binary mapped across this call.
         let bound = unsafe {
@@ -1303,4 +1323,25 @@ unsafe extern "C" fn plugin_free(data: *const c_void) {
         side.threads.join_all();
         drop(side);
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_old_stand_ins_release_forgets_only_its_own_holdings_and_never_a_newer_ones() {
+        let crossings = Crossings::new();
+        let older = Holdings::of_a_library();
+        let newer = Holdings::of_a_library();
+        locked(&crossings.holdings).insert(16, newer.clone());
+        crossings.forget_holdings(16, &older);
+        assert!(
+            locked(&crossings.holdings)
+                .get(&16)
+                .is_some_and(|kept| Arc::ptr_eq(kept, &newer))
+        );
+        crossings.forget_holdings(16, &newer);
+        assert!(locked(&crossings.holdings).is_empty());
+    }
 }
