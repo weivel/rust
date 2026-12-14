@@ -9,7 +9,7 @@ jobs:
   drift:
     uses: naula/workflows/.github/workflows/drift.yml@main
     with:
-      naula_ref: 93491b06791c361ff768f234658f532dec3922da
+      naula_ref: 712f4fa834b00e2d3d6119213e25d7ecf3e85a12
       kit_path: siblings/conformance
       role: rust
       language: rust
