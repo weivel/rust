@@ -217,8 +217,8 @@ fn the_crate_declares_every_struct_of_the_standard_it_reads_and_writes() {
 }
 
 /// The wire structs the crate never hands the standard nor reads from it: the engine's own bytes, which the driver
-/// carries for it, and the options of an engine the driver makes.
-const WIRE_STRUCTS_NEVER_CROSSED: [&str; 11] = [
+/// carries for it, the options of an engine the driver makes, and the pump and pool the driver is built on.
+const WIRE_STRUCTS_NEVER_CROSSED: [&str; 16] = [
     "weivel_standard_wire_header",
     "weivel_standard_wire_buffer",
     "weivel_standard_wire_limits",
@@ -230,6 +230,11 @@ const WIRE_STRUCTS_NEVER_CROSSED: [&str; 11] = [
     "weivel_standard_wire_engine_opening",
     "weivel_standard_wire_engine_adoption",
     "weivel_standard_wire_session",
+    "weivel_standard_wire_pump_functions",
+    "weivel_standard_wire_pump_options",
+    "weivel_standard_wire_pool_functions",
+    "weivel_standard_wire_pool_options",
+    "weivel_standard_wire_pool_job",
 ];
 
 #[test]

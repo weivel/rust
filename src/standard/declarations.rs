@@ -72,6 +72,7 @@ fn wire_layouts() -> Vec<StructLayout> {
             end as "end", adopt as "adopt", call as "call", invoke as "invoke", answer as "answer",
             release as "release", description as "description", stand_in as "stand_in",
             is_stand_in as "is_stand_in", run as "run", mirrored as "mirrored", forget as "forget",
+            enter_serve as "enter_serve", leave_serve as "leave_serve",
         }),
     ]
 }

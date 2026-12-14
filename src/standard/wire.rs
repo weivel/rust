@@ -11,7 +11,7 @@ use crate::core::LoadFailure;
 use crate::core::binary::SharedLibrary;
 
 /// `WEIVEL_STANDARD_WIRE_ENGINE_VERSION` this binding is built against.
-pub(crate) const ENGINE_VERSION: u32 = 8;
+pub(crate) const ENGINE_VERSION: u32 = 11;
 pub(crate) const ENGINE_DONE: u32 = 0;
 pub(crate) const SERVED_BY_HOST_NATIVE: u32 = 3;
 pub(crate) const MIRROR_ACTIVE: u32 = 1;
@@ -137,6 +137,8 @@ pub(crate) struct EngineFunctions {
     pub(crate) run: Unused,
     pub(crate) mirrored: unsafe extern "C" fn(*mut Engine, u64, u32) -> u32,
     pub(crate) forget: unsafe extern "C" fn(*mut Engine, u64) -> u32,
+    pub(crate) enter_serve: Unused,
+    pub(crate) leave_serve: Unused,
 }
 
 /// A driver, opaque.
