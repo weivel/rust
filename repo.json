@@ -25,8 +25,7 @@
       "at": [
         "github:1456093642"
       ],
-      "version": 13,
-      "pinned": "S-102"
+      "version": 15
     }
   ],
   "dependencies": [
@@ -43,7 +42,7 @@
       "at": [
         "github:1456093642"
       ],
-      "commit": "8254cf7c4e0db7e773fd23dca29a473e828f9418",
+      "commit": "8e0f593cd4c7a4f6e01c3dcd78f0325e02159f49",
       "path": "siblings/standard"
     },
     {
@@ -51,7 +50,7 @@
       "at": [
         "github:1426141679"
       ],
-      "commit": "d32f4a699a7c64aff1e412bca4849b85bfd6f242",
+      "commit": "1e74eb799eff3767f66fd149f8c7e04bb2cc8f8d",
       "path": "siblings/conformance"
     },
     {
