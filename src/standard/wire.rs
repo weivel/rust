@@ -137,6 +137,8 @@ pub(crate) struct EngineFunctions {
     pub(crate) run: Unused,
     pub(crate) mirrored: unsafe extern "C" fn(*mut Engine, u64, u32) -> u32,
     pub(crate) forget: unsafe extern "C" fn(*mut Engine, u64) -> u32,
+    pub(crate) enter_serve: Unused,
+    pub(crate) leave_serve: Unused,
 }
 
 /// A driver, opaque.
