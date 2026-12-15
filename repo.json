@@ -1,5 +1,5 @@
 {
-  "format": 2,
+  "format": 3,
   "name": "rust",
   "description": "The Rust language implementation of weivel: it loads the C core its caller names and decides nothing itself.",
   "topics": [
@@ -11,21 +11,36 @@
       "at": [
         "github:1426141679"
       ],
-      "version": 10
+      "standards": [
+        {
+          "name": "kit",
+          "version": 10
+        }
+      ]
     },
     {
       "id": "git:48f4f179323bba14d0bbde60183da7c9d50acdbb",
       "at": [
         "github:1455223370"
       ],
-      "version": 3
+      "standards": [
+        {
+          "name": "core",
+          "version": 3
+        }
+      ]
     },
     {
       "id": "git:d343862b1b1c21340122e4cc3c30793431ffad22",
       "at": [
         "github:1456093642"
       ],
-      "version": 15
+      "standards": [
+        {
+          "name": "standard",
+          "version": 15
+        }
+      ]
     }
   ],
   "dependencies": [
