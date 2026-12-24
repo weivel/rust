@@ -170,6 +170,25 @@ fn contracts_only() -> LibraryDeclaration {
 }
 
 #[test]
+fn a_service_kept_for_the_host_is_bound_for_it_and_registered_for_nobody() {
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let host = described_host();
+    let mut declared = described_declaration("described_walker_description");
+    declared.services[1].host_only = true;
+    let loaded = host
+        .load_library(&shared_library("weivel_standard_described"), &declared)
+        .expect("the described library loads");
+    assert!(loaded.described("described-walker").is_some());
+    let context = host.host_context().expect("the host has its own context");
+    let reached = |id| context.get(id);
+    assert!(matches!(reached("described-walker"), Err(Answer::Absent)));
+    assert!(reached("described-mirror").is_ok());
+    host.destroy().wait();
+}
+
+#[test]
 fn a_library_of_contracts_alone_loads_and_registers_nothing() {
     let _turn = ONE_AT_A_TIME
         .lock()

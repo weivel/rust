@@ -230,6 +230,8 @@ layer_vectors! {
     an_optional_service_nobody_offers_is_absent => "host/supports/an-optional-service-nobody-offers-is-absent",
     a_plugin_needing_a_host_only_service_is_refused => "host/supports/a-plugin-needing-a-host-only-service-is-refused",
     a_host_only_service_is_absent_for_a_plugin_wishing_for_it => "host/supports/a-host-only-service-is-absent-for-a-plugin-wishing-for-it",
+    a_host_only_service_loads_after_a_library_serving_plugins_its_id => "host/supports/a-host-only-service-loads-after-a-library-serving-plugins-its-id",
+    a_host_only_service_loads_before_a_library_serving_plugins_its_id => "host/supports/a-host-only-service-loads-before-a-library-serving-plugins-its-id",
     a_plugin_before_a_provider_that_lacks_its_own_need_is_refused => "host/supports/a-plugin-before-a-provider-that-lacks-its-own-need-is-refused",
     a_plugin_after_a_provider_that_lacks_its_own_need_is_refused => "host/supports/a-plugin-after-a-provider-that-lacks-its-own-need-is-refused",
     a_plugin_listed_twice_still_provides_what_another_needs => "host/supports/a-plugin-listed-twice-still-provides-what-another-needs",

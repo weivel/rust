@@ -495,6 +495,7 @@ impl Host {
                 .declaration()
                 .services
                 .iter()
+                .filter(|service| !library.is_withheld(&service.id))
                 .find(|service| records.is_taken(&service.id))
                 .map(|service| Answer::Mistake(taken_id_text(&service.id)))
         };
