@@ -49,7 +49,7 @@
       "at": [
         "github:1455223370"
       ],
-      "commit": "dc7b84d74466d0e0ff48c60a5e71d4e09423bbb2",
+      "commit": "d2f6ec1317478ad351ba0f7a87db28819f1e75dd",
       "path": "siblings/core"
     },
     {
@@ -57,7 +57,7 @@
       "at": [
         "github:1456093642"
       ],
-      "commit": "a3e526f540b9655695f1fcc0f3fda1cb1c142dfe",
+      "commit": "a319e449f0d0c32b59515aef2fd89b93d7154799",
       "path": "siblings/standard"
     },
     {
@@ -65,7 +65,7 @@
       "at": [
         "github:1426141679"
       ],
-      "commit": "a4854fd8deb1184f702fbf143e3c6e5756ca5a70",
+      "commit": "845372a05c57d8dfc1fa66e6e8656c3e895afde6",
       "path": "siblings/conformance"
     },
     {
