@@ -313,7 +313,6 @@ fn manifest_of(name: &str, plugin: &Members, in_order: &Tree, entry: &str) -> Tr
         services.push(("provides".to_owned(), Tree::List(provided)));
     }
     let mut manifest = vec![
-        ("contracts".to_owned(), contracts_of(in_order)),
         ("importName".to_owned(), Tree::Text(name.to_owned())),
         ("language".to_owned(), Tree::Text("rust".to_owned())),
         ("entry".to_owned(), Tree::Text(entry.to_owned())),
@@ -361,24 +360,48 @@ fn manifest_of(name: &str, plugin: &Members, in_order: &Tree, entry: &str) -> Tr
     if let Some(events) = events {
         manifest.push(("events".to_owned(), events.clone()));
     }
+    let contracts = contracts_of(&manifest, in_order);
+    manifest.push(("contracts".to_owned(), contracts));
     Tree::Record(manifest)
 }
 
-/// The manifest's contracts: the vector's, `{language}` written as Rust's own, or Rust's alone at revision 1.
-fn contracts_of(plugin: &Tree) -> Tree {
-    let Some(Tree::Record(contracts)) = tree_member(plugin, "contracts") else {
-        return Tree::Record(vec![(RUST_CONTRACT.to_owned(), Tree::Number(1.0))]);
-    };
-    let named = |id: &String| match id.as_str() {
-        "{language}" => RUST_CONTRACT.to_owned(),
-        other => other.to_owned(),
-    };
-    Tree::Record(
-        contracts
-            .iter()
-            .map(|(id, revision)| (named(id), revision.clone()))
-            .collect(),
-    )
+/// The contracts of `manifest`: Rust's own and every id it lists at revision 1, but for what the vector's `plugin` says
+/// otherwise or adds, `{language}` standing for Rust's own.
+fn contracts_of(manifest: &[(String, Tree)], plugin: &Tree) -> Tree {
+    let mut contracts = vec![(RUST_CONTRACT.to_owned(), Tree::Number(1.0))];
+    let mut state =
+        |id: &str, revision: Tree| match contracts.iter_mut().find(|(named, _)| named == id) {
+            Some((_, stated)) => *stated = revision,
+            None => contracts.push((id.to_owned(), revision)),
+        };
+    let listing = manifest
+        .iter()
+        .filter(|(part, _)| part == "services" || part == "capabilities");
+    for side in listing
+        .flat_map(|(_, declared)| ["provides", "consumes"].map(|side| tree_member(declared, side)))
+    {
+        let Some(Tree::List(entries)) = side else {
+            continue;
+        };
+        for entry in entries {
+            if let Tree::Text(id) = entry {
+                state(id, Tree::Number(1.0));
+            } else if let Some(Tree::Text(id)) = tree_member(entry, "id") {
+                state(id, Tree::Number(1.0));
+            }
+        }
+    }
+    if let Some(Tree::Record(stated)) = tree_member(plugin, "contracts") {
+        for (id, revision) in stated {
+            let id = if id == "{language}" {
+                RUST_CONTRACT
+            } else {
+                id
+            };
+            state(id, revision.clone());
+        }
+    }
+    Tree::Record(contracts)
 }
 
 /// What one run is laid out from.

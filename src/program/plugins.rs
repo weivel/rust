@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use super::compatibility::{judged, offers_of};
+use super::compatibility::{judged, offers_of, offers_of_plugins};
 use super::events::{OpenedEvents, RunEvents};
 use super::options::{ProgramLog, text_for_c};
 use super::scopes::{OpenedScope, PluginScopes, ScopeOpening};
@@ -52,6 +52,16 @@ fn answer_detail(answer: &Answer) -> String {
     }
 }
 
+/// The manifest at `path` as the standard read it, or why it could not be read.
+fn manifest_at(standard: &Standard, path: &str) -> Result<Manifest, String> {
+    let json = std::fs::read(path)
+        .map_err(|error| format!("its manifest {path} could not be read: {error}"))?;
+    standard
+        .load_manifest(&json)
+        .map(|loaded| loaded.manifest)
+        .map_err(|refused| format!("the standard refused its manifest {path}: {refused}"))
+}
+
 /// How an action the plan names is run: the method or action to call, or why there is none.
 pub(super) type Planned = Result<Box<dyn Fn(Option<&crate::host::Tree>) -> MethodResult>, String>;
 
@@ -65,11 +75,16 @@ pub(super) struct PluginRun {
     /// What every plugin is offered beside its own scope.
     offered: Vec<ContractRevision>,
     registered: Mutex<Vec<RunPlugin>>,
+    /// Every manifest of the plan, in its order, read before the first activation, or why it could not be read.
+    manifests: Vec<(String, Result<Manifest, String>)>,
+    /// The manifests whose plugins are refused or failed, so nothing they provide will come.
+    lost: Mutex<Vec<String>>,
 }
 
 impl PluginRun {
     /// The plugins of a run whose scopes are asked of the first of `libraries` that serves `weivel.scope`, and whose
-    /// events `events` carries.
+    /// events `events` carries. It reads every manifest of `planned` at once, since a plugin may need what a later one
+    /// provides.
     pub(super) fn new(
         host: Host,
         standard: Standard,
@@ -77,6 +92,7 @@ impl PluginRun {
         log: ProgramLog,
         libraries: &[LoadedLibrary],
         events: RunEvents,
+        planned: &[PlannedPlugin],
     ) -> PluginRun {
         let mut scopes = PluginScopes::new(
             host.clone(),
@@ -86,6 +102,15 @@ impl PluginRun {
         );
         scopes.ask_of(libraries);
         let offered = offers_of(&standard, libraries);
+        let manifests = planned
+            .iter()
+            .map(|plugin| {
+                (
+                    plugin.manifest.clone(),
+                    manifest_at(&standard, &plugin.manifest),
+                )
+            })
+            .collect();
         PluginRun {
             host,
             standard,
@@ -95,6 +120,8 @@ impl PluginRun {
             events,
             offered,
             registered: Mutex::new(Vec::new()),
+            manifests,
+            lost: Mutex::new(Vec::new()),
         }
     }
 
@@ -108,6 +135,20 @@ impl PluginRun {
     /// opened, then what it was built with compared, then its events offered, then its activation, each step only once the one before it passed. A plugin
     /// whose activation was not ACTIVATED has its events closed at once.
     pub(super) fn activate(&self, planned: &PlannedPlugin) -> HostOutcome {
+        let outcome = self.attempt(planned);
+        if outcome.state != plugin_states::ACTIVATED {
+            self.lost().push(planned.manifest.clone());
+        }
+        outcome
+    }
+
+    fn lost(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
+        self.lost
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn attempt(&self, planned: &PlannedPlugin) -> HostOutcome {
         let handle = match self.register(planned) {
             Ok(handle) => handle,
             Err(detail) => return refused(planned, &detail),
@@ -119,7 +160,7 @@ impl PluginRun {
             ScopeOpening::Opened(scope) => scope,
             ScopeOpening::Refused(detail) => return refused(planned, &detail),
         };
-        let judged = self.judged(handle, &scope);
+        let judged = self.judged(planned, handle, &scope);
         self.with_plugin(handle, |plugin| plugin.scope = Some(scope));
         match judged.and_then(|()| self.events.open(handle)) {
             Ok(events) => self.with_plugin(handle, |plugin| plugin.events = events),
@@ -141,15 +182,32 @@ impl PluginRun {
         outcome
     }
 
+    /// The manifests of the other plugins that may bring this run a service: those activated or still to come.
+    fn others_bringing(&self, planned: &PlannedPlugin) -> Vec<Manifest> {
+        let lost = self.lost();
+        self.manifests
+            .iter()
+            .filter(|(path, _)| *path != planned.manifest && !lost.contains(path))
+            .filter_map(|(_, manifest)| manifest.clone().ok())
+            .collect()
+    }
+
     /// Whether `handle` can be given what it was built with, offered `scope`'s definitions beside the rest.
-    fn judged(&self, handle: Handle, scope: &OpenedScope) -> Result<(), String> {
+    fn judged(
+        &self,
+        planned: &PlannedPlugin,
+        handle: Handle,
+        scope: &OpenedScope,
+    ) -> Result<(), String> {
         let manifest = self
             .registered()
             .iter()
             .find(|plugin| plugin.handle == handle)
             .map(|plugin| plugin.manifest.clone())
             .ok_or("the run holds no such plugin")?;
-        let contracts = [self.offered.as_slice(), scope.revisions()].concat();
+        let own = [self.offered.as_slice(), scope.revisions()].concat();
+        let brought = offers_of_plugins(self.others_bringing(planned).iter(), &own);
+        let contracts = [own, brought].concat();
         judged(&self.host, handle, &manifest, contracts, &self.log)
     }
 
@@ -193,22 +251,14 @@ impl PluginRun {
     }
 
     fn register(&self, planned: &PlannedPlugin) -> Result<Handle, String> {
-        let json = std::fs::read(&planned.manifest).map_err(|error| {
-            format!(
-                "its manifest {} could not be read: {error}",
-                planned.manifest
-            )
-        })?;
         let manifest = self
-            .standard
-            .load_manifest(&json)
-            .map_err(|refused| {
-                format!(
-                    "the standard refused its manifest {}: {refused}",
-                    planned.manifest
-                )
-            })?
-            .manifest;
+            .manifests
+            .iter()
+            .find(|(path, _)| *path == planned.manifest)
+            .map_or_else(
+                || manifest_at(&self.standard, &planned.manifest),
+                |(_, manifest)| manifest.clone(),
+            )?;
         let entry = self
             .host
             .entry_on_disk(Path::new(&planned.entry), self.entry_symbol.as_deref());

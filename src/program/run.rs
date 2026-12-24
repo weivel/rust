@@ -168,6 +168,7 @@ impl Run<'_> {
             self.log.clone(),
             &self.libraries,
             events,
+            &self.plan.plugins,
         ));
         self.plugins = Some(plugins.clone());
         self.crossing = Crossing::open(

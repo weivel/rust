@@ -111,7 +111,8 @@ fn a_manifest_loads_and_one_the_schema_refuses_is_answered_at_its_field() {
     let standard = standard();
     let loaded = standard
         .load_manifest(
-            br#"{"contracts": {"weivel.rust": 1}, "importName": "alpha", "language": "rust", "entry": "entry",
+            br#"{"contracts": {"weivel.rust": 1, "weivel.log": 1, "beta:feed": 1, "alpha:accounts": 1},
+                "importName": "alpha", "language": "rust", "entry": "entry",
                 "services": {"consumes": ["weivel.log", {"id": "beta:feed", "optional": true}], "provides": ["alpha:accounts"]}}"#,
         )
         .expect("the manifest loads");
@@ -144,9 +145,7 @@ fn a_manifest_naming_no_language_or_one_outside_the_grammar_is_refused_at_its_fi
         .expect_err("a language outside the grammar is refused");
     assert_eq!(spaced.path, "language", "{spaced:?}");
     let named = standard
-        .load_manifest(
-            br#"{"contracts": {"weivel.rust": 1}, "importName": "alpha", "language": "c"}"#,
-        )
+        .load_manifest(br#"{"contracts": {"weivel.c": 1}, "importName": "alpha", "language": "c"}"#)
         .expect("a manifest naming another implementation loads");
     assert_eq!(named.language, "c");
 }

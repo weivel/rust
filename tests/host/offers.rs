@@ -75,6 +75,21 @@ fn a_service_withheld_from_one_plugin_is_absent_to_it_alone() {
     ));
 }
 
+#[test]
+fn a_want_of_a_withheld_service_ends_absent_and_not_with_the_cores_refusal() {
+    let (host, _) = kept_host(HostScheduler::System, HostOptions::default());
+    let plugins = activated(&host, &["built-later", "other"], "shared.config");
+    host.withhold_from_plugin(plugins[0], "shared.config")
+        .expect("the host holds the plugin");
+    let settled = |plugin| {
+        let context = host.context(plugin).expect("the plugin has its context");
+        let want = context.want("shared.config", WantLimits::timeout(20));
+        want.settlement().wait()
+    };
+    assert!(matches!(settled(plugins[0]), Err(Answer::Absent)));
+    assert!(matches!(settled(plugins[1]), Err(Answer::Refused { .. })));
+}
+
 /// Tells every change it hears.
 struct Changes(Arc<Mutex<Vec<&'static str>>>);
 
