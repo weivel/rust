@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::options::ProgramLog;
 use crate::context::Object;
-use crate::core::Handle;
+use crate::core::{ContractRevision, Handle};
 use crate::host::{BoundDefinition, DescriptionCheck, Host, LoadedLibrary, PluginOffer};
 use crate::standard::{Scope, ScopeService, Scopes, StandardServiceIds};
 
@@ -37,6 +37,8 @@ impl HandedBack for Scope {
 pub(super) struct OpenedScope<Offer = PluginOffer, Answered = Scope> {
     offers: Vec<Offer>,
     scope: Option<Answered>,
+    /// Each definition offered, by id, at the revision its provider was built with, one that states none left out.
+    revisions: Vec<ContractRevision>,
 }
 
 impl<Offer, Answered> Default for OpenedScope<Offer, Answered> {
@@ -44,7 +46,14 @@ impl<Offer, Answered> Default for OpenedScope<Offer, Answered> {
         OpenedScope {
             offers: Vec::new(),
             scope: None,
+            revisions: Vec::new(),
         }
+    }
+}
+
+impl<Offer, Answered> OpenedScope<Offer, Answered> {
+    pub(super) fn revisions(&self) -> &[ContractRevision] {
+        &self.revisions
     }
 }
 
@@ -75,6 +84,17 @@ pub(super) enum ScopeOpening {
 struct ScopeMember {
     id: Option<String>,
     definition: Option<BoundDefinition>,
+}
+
+fn revisions_of(members: &[ScopeMember]) -> Vec<ContractRevision> {
+    members
+        .iter()
+        .filter_map(|member| {
+            let revision = member.definition.as_ref()?.revision();
+            let id = member.id.clone()?;
+            (revision > 0).then_some(ContractRevision { id, revision })
+        })
+        .collect()
 }
 
 pub(super) struct PluginScopes {
@@ -189,10 +209,12 @@ impl PluginScopes {
         let mut opened = OpenedScope {
             offers: Vec::new(),
             scope: None,
+            revisions: Vec::new(),
         };
-        let refused = self
-            .members_of(&scope, others)
-            .and_then(|members| self.offer_each(plugin, &members, &mut opened.offers));
+        let refused = self.members_of(&scope, others).and_then(|members| {
+            opened.revisions = revisions_of(&members);
+            self.offer_each(plugin, &members, &mut opened.offers)
+        });
         opened.scope = Some(scope);
         match refused {
             Ok(()) => ScopeOpening::Opened(opened),
@@ -389,6 +411,7 @@ mod tests {
         let mut opened = OpenedScope {
             offers: vec![recorded('w'), recorded('w')],
             scope: Some(recorded('r')),
+            revisions: Vec::new(),
         };
         let failures = opened.release();
         assert_eq!(*steps.lock().expect("the steps"), "wwr");

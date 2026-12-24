@@ -33,6 +33,8 @@ pub struct LibraryServiceDeclaration {
     pub functions: Vec<LibraryFunction>,
     /// The symbol answering its definition described, for a definition's service that declares one.
     pub description: Option<String>,
+    /// The revision of its contract the library serves, from 1.
+    pub revision: u32,
 }
 
 /// A description the library publishes for plugins to implement under a capability.
@@ -42,6 +44,8 @@ pub struct LibraryContract {
     pub capability: String,
     /// The symbol answering the description.
     pub description: String,
+    /// The revision of the contract the library publishes, from 1.
+    pub revision: u32,
 }
 
 /// A C library's declaration, as the standard reads it or the caller builds it. It names no path: the caller hands

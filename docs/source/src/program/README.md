@@ -3,6 +3,7 @@ The `program` module: the host program, which carries out the standard's `weivel
 <!-- generated: source-children -->
 - [bin.rs](../../../../src/program/bin.rs) - the `weivel-host` binary, which runs the command line
 - [command_line.rs](../../../../src/program/command_line.rs) - the command line: its words read into a run's options, the core and the standard beside the binary, the terminate signals hooked
+- [compatibility.rs](../../../../src/program/compatibility.rs) - what a plugin is offered compared with what it was built with, and the optional services withheld from it
 - [crossing/](crossing/) - calls between programs: the standard's driver made from the plan, its mirrors and its providers
 - [events.rs](../../../../src/program/events.rs) - the run's event bus: each plugin's own `weivel.events` offered when it declares any, closed, forgotten, and the deliveries the program makes
 - [mod.rs](../../../../src/program/mod.rs) - the module's public surface

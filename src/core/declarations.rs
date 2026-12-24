@@ -93,13 +93,16 @@ fn declaration_layouts() -> Vec<StructLayout> {
         layout!(abi::CapabilityDeclarations as "weivel_capability_declarations" { provides, consumes }),
         layout!(abi::ServiceDeclarations as "weivel_service_declarations" { provides, consumes }),
         layout!(abi::EventDeclarations as "weivel_event_declarations" { publishes, subscribes }),
+        layout!(abi::Contract as "weivel_contract" { size, id, revision }),
+        layout!(abi::Contracts as "weivel_contracts" { items, count }),
+        layout!(abi::Offers as "weivel_offers" { size, contracts, complete }),
         layout!(abi::Manifest as "weivel_manifest" {
-            size, import_name, api, entry, targets, capabilities, services, permissions, identity, events,
+            size, import_name, entry, targets, capabilities, services, permissions, identity, events, contracts,
         }),
         layout!(abi::ConstraintEntry as "weivel_constraint_entry" { size, constraint_name, attribute_name, bound }),
         layout!(abi::ConstraintVocabulary as "weivel_constraint_vocabulary" { items, count }),
         layout!(abi::CoreOptions as "weivel_core_options" {
-            size, initial_event_capacity, minimum_log_level, api, applications, well_known_services,
+            size, initial_event_capacity, minimum_log_level, applications, well_known_services,
             constraint_vocabulary,
         }),
         layout!(abi::PluginOptions as "weivel_plugin_options" { size, payload }),
@@ -113,7 +116,10 @@ fn declaration_layouts() -> Vec<StructLayout> {
 
 fn answer_layouts() -> Vec<StructLayout> {
     vec![
-        layout!(abi::Support as "weivel_support" { size, supported, axis, refusal, storage, subject, has_fix }),
+        layout!(abi::Shortfall as "weivel_shortfall" { size, id, built_with, offered }),
+        layout!(abi::Support as "weivel_support" {
+            size, supported, axis, refusal, storage, subject, has_fix, shortfalls, shortfall_count,
+        }),
         layout!(abi::Edge as "weivel_edge" { provider, consumer }),
         layout!(abi::Cycle as "weivel_cycle" { members, count }),
         layout!(abi::PluginRefusal as "weivel_plugin_refusal" { plugin, refusal }),

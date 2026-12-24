@@ -111,7 +111,7 @@ fn a_manifest_loads_and_one_the_schema_refuses_is_answered_at_its_field() {
     let standard = standard();
     let loaded = standard
         .load_manifest(
-            br#"{"api": 1, "importName": "alpha", "language": "rust", "entry": "entry",
+            br#"{"contracts": {"weivel.rust": 1}, "importName": "alpha", "language": "rust", "entry": "entry",
                 "services": {"consumes": ["weivel.log", {"id": "beta:feed", "optional": true}], "provides": ["alpha:accounts"]}}"#,
         )
         .expect("the manifest loads");
@@ -127,24 +127,26 @@ fn a_manifest_loads_and_one_the_schema_refuses_is_answered_at_its_field() {
     assert_eq!(consumed, [("weivel.log", None), ("beta:feed", Some(true))]);
     assert_eq!(manifest.services_provided[0].id, "alpha:accounts");
     let refused = standard
-        .load_manifest(br#"{"api": "one", "importName": "alpha", "language": "rust"}"#)
-        .expect_err("an api that is not a number is refused");
-    assert_eq!(refused.path, "api", "{refused:?}");
+        .load_manifest(br#"{"contracts": "one", "importName": "alpha", "language": "rust"}"#)
+        .expect_err("contracts that are no object are refused");
+    assert_eq!(refused.path, "contracts", "{refused:?}");
 }
 
 #[test]
 fn a_manifest_naming_no_language_or_one_outside_the_grammar_is_refused_at_its_field() {
     let standard = standard();
     let missing = standard
-        .load_manifest(br#"{"api": 1, "importName": "alpha"}"#)
+        .load_manifest(br#"{"contracts": {"weivel.rust": 1}, "importName": "alpha"}"#)
         .expect_err("a manifest without a language is refused");
     assert_eq!(missing.path, "language", "{missing:?}");
     let spaced = standard
-        .load_manifest(br#"{"api": 1, "importName": "alpha", "language": "Type Script"}"#)
+        .load_manifest(br#"{"contracts": {"weivel.rust": 1}, "importName": "alpha", "language": "Type Script"}"#)
         .expect_err("a language outside the grammar is refused");
     assert_eq!(spaced.path, "language", "{spaced:?}");
     let named = standard
-        .load_manifest(br#"{"api": 1, "importName": "alpha", "language": "c"}"#)
+        .load_manifest(
+            br#"{"contracts": {"weivel.rust": 1}, "importName": "alpha", "language": "c"}"#,
+        )
         .expect("a manifest naming another implementation loads");
     assert_eq!(named.language, "c");
 }

@@ -15,7 +15,7 @@ use std::sync::{Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
 use super::shapes::{self, DriverFailure, Members};
-use crate::context::{HostLog, LogRecord};
+use crate::context::{HostLog, LogRecord, RUST_CONTRACT};
 use crate::host::Tree;
 use crate::program::{RunHostOptions, RunningHost, StopRequest, start_host};
 use crate::standard::Json;
@@ -298,11 +298,9 @@ const SUBSCRIPTIONS_ID: &str = "wire.subscriptions";
 /// its `implements`, and declaring its `events` as written.
 fn manifest_of(name: &str, plugin: &Members, in_order: &Tree, entry: &str) -> Tree {
     let events = tree_member(in_order, "events");
-    let consumes = match plugin.get("consumes").and_then(Json::as_array) {
-        Some(ids) => ids
-            .iter()
-            .filter_map(|id| id.as_text().map(|id| Tree::Text(id.to_owned())))
-            .collect(),
+    let consumes = match tree_member(in_order, "consumes") {
+        Some(Tree::List(ids)) => ids.clone(),
+        Some(_) => Vec::new(),
         None => CONSUMED_BY_DEFAULT
             .iter()
             .chain(events.map(|_| &EVENTS_ID))
@@ -315,7 +313,7 @@ fn manifest_of(name: &str, plugin: &Members, in_order: &Tree, entry: &str) -> Tr
         services.push(("provides".to_owned(), Tree::List(provided)));
     }
     let mut manifest = vec![
-        ("api".to_owned(), Tree::Number(1.0)),
+        ("contracts".to_owned(), contracts_of(in_order)),
         ("importName".to_owned(), Tree::Text(name.to_owned())),
         ("language".to_owned(), Tree::Text("rust".to_owned())),
         ("entry".to_owned(), Tree::Text(entry.to_owned())),
@@ -364,6 +362,23 @@ fn manifest_of(name: &str, plugin: &Members, in_order: &Tree, entry: &str) -> Tr
         manifest.push(("events".to_owned(), events.clone()));
     }
     Tree::Record(manifest)
+}
+
+/// The manifest's contracts: the vector's, `{language}` written as Rust's own, or Rust's alone at revision 1.
+fn contracts_of(plugin: &Tree) -> Tree {
+    let Some(Tree::Record(contracts)) = tree_member(plugin, "contracts") else {
+        return Tree::Record(vec![(RUST_CONTRACT.to_owned(), Tree::Number(1.0))]);
+    };
+    let named = |id: &String| match id.as_str() {
+        "{language}" => RUST_CONTRACT.to_owned(),
+        other => other.to_owned(),
+    };
+    Tree::Record(
+        contracts
+            .iter()
+            .map(|(id, revision)| (named(id), revision.clone()))
+            .collect(),
+    )
 }
 
 /// What one run is laid out from.

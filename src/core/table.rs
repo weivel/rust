@@ -47,7 +47,7 @@ core_functions! {
     weivel_event_release(*mut abi::Event);
     weivel_next_deadline(CorePointer, *mut i64, *mut u32);
     weivel_advance(CorePointer, i64, *mut u32);
-    weivel_supports(CorePointer, *const abi::Manifest, *mut abi::Support, *mut u32);
+    weivel_supports(CorePointer, *const abi::Manifest, *const abi::Offers, *mut abi::Support, *mut u32);
     weivel_support_release(*mut abi::Support);
     weivel_register_manifest(CorePointer, *const abi::Manifest, *mut u64, *mut u32);
     weivel_plan_activation(CorePointer, *const u64, u32, u32, *const abi::Strings, *mut abi::ActivationPlan, *mut u32);

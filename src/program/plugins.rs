@@ -5,18 +5,19 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use super::compatibility::{judged, offers_of};
 use super::events::{OpenedEvents, RunEvents};
 use super::options::{ProgramLog, text_for_c};
 use super::scopes::{OpenedScope, PluginScopes, ScopeOpening};
 use crate::context::Object;
-use crate::core::{Answer, EdgeSource, Handle, Refusal};
+use crate::core::{Answer, ContractRevision, EdgeSource, Handle, Manifest, Refusal};
 use crate::host::{ActivationState, Entry, Host, LoadedLibrary, MethodResult, Outcome, methods_of};
 use crate::standard::{HostOutcome, PlannedPlugin, Standard, plugin_states};
 
 /// One plugin of the plan the core registered.
 struct RunPlugin {
     planned: PlannedPlugin,
-    import_name: String,
+    manifest: Manifest,
     handle: Handle,
     entry: Arc<dyn Entry>,
     scope: Option<OpenedScope>,
@@ -61,6 +62,8 @@ pub(super) struct PluginRun {
     log: ProgramLog,
     scopes: PluginScopes,
     events: RunEvents,
+    /// What every plugin is offered beside its own scope.
+    offered: Vec<ContractRevision>,
     registered: Mutex<Vec<RunPlugin>>,
 }
 
@@ -82,6 +85,7 @@ impl PluginRun {
             log.clone(),
         );
         scopes.ask_of(libraries);
+        let offered = offers_of(&standard, libraries);
         PluginRun {
             host,
             standard,
@@ -89,6 +93,7 @@ impl PluginRun {
             log,
             scopes,
             events,
+            offered,
             registered: Mutex::new(Vec::new()),
         }
     }
@@ -100,7 +105,7 @@ impl PluginRun {
     }
 
     /// Activates one plugin of the plan and answers what became of it: its manifest read and checked, then its scope
-    /// opened, then its events offered, then its activation, each step only once the one before it passed. A plugin
+    /// opened, then what it was built with compared, then its events offered, then its activation, each step only once the one before it passed. A plugin
     /// whose activation was not ACTIVATED has its events closed at once.
     pub(super) fn activate(&self, planned: &PlannedPlugin) -> HostOutcome {
         let handle = match self.register(planned) {
@@ -114,8 +119,9 @@ impl PluginRun {
             ScopeOpening::Opened(scope) => scope,
             ScopeOpening::Refused(detail) => return refused(planned, &detail),
         };
+        let judged = self.judged(handle, &scope);
         self.with_plugin(handle, |plugin| plugin.scope = Some(scope));
-        match self.events.open(handle) {
+        match judged.and_then(|()| self.events.open(handle)) {
             Ok(events) => self.with_plugin(handle, |plugin| plugin.events = events),
             Err(detail) => {
                 self.release_scope_of(handle);
@@ -135,12 +141,24 @@ impl PluginRun {
         outcome
     }
 
+    /// Whether `handle` can be given what it was built with, offered `scope`'s definitions beside the rest.
+    fn judged(&self, handle: Handle, scope: &OpenedScope) -> Result<(), String> {
+        let manifest = self
+            .registered()
+            .iter()
+            .find(|plugin| plugin.handle == handle)
+            .map(|plugin| plugin.manifest.clone())
+            .ok_or("the run holds no such plugin")?;
+        let contracts = [self.offered.as_slice(), scope.revisions()].concat();
+        judged(&self.host, handle, &manifest, contracts, &self.log)
+    }
+
     /// Delivers on the run's thread what the event bus holds.
     pub(super) fn deliver(&self) {
         self.events.deliver();
     }
 
-    /// Releases the scope of `handle`, whose events could not be offered.
+    /// Releases the scope of `handle`, which was refused what it was built with or its events.
     fn release_scope_of(&self, handle: Handle) {
         let scope = self
             .registered()
@@ -191,13 +209,12 @@ impl PluginRun {
                 )
             })?
             .manifest;
-        let import_name = manifest.import_name.clone();
         let entry = self
             .host
             .entry_on_disk(Path::new(&planned.entry), self.entry_symbol.as_deref());
         let handle = self
             .host
-            .register(manifest, entry.clone())
+            .register(manifest.clone(), entry.clone())
             .map_err(|answer| {
                 format!(
                     "the core refused to register it: {}",
@@ -206,7 +223,7 @@ impl PluginRun {
             })?;
         self.registered().push(RunPlugin {
             planned: planned.clone(),
-            import_name,
+            manifest,
             handle,
             entry,
             scope: None,
@@ -326,7 +343,7 @@ impl PluginRun {
         let handle = self
             .registered()
             .iter()
-            .find(|plugin| plugin.import_name == import_name)
+            .find(|plugin| plugin.manifest.import_name == import_name)
             .map(|plugin| plugin.handle);
         handle.is_some_and(|handle| self.host.release(handle).wait().is_ok())
     }
@@ -336,7 +353,7 @@ impl PluginRun {
         let handle = self
             .registered()
             .iter()
-            .find(|plugin| plugin.import_name == import_name)
+            .find(|plugin| plugin.manifest.import_name == import_name)
             .map(|plugin| plugin.handle)?;
         self.host.service_registered_by(handle, id)
     }
@@ -346,7 +363,7 @@ impl PluginRun {
         self.registered()
             .iter()
             .filter(|plugin| plugin.activated)
-            .map(|plugin| (plugin.handle, plugin.import_name.clone()))
+            .map(|plugin| (plugin.handle, plugin.manifest.import_name.clone()))
             .collect()
     }
 

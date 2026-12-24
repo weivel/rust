@@ -7,8 +7,8 @@ use std::ffi::c_void;
 use std::mem::offset_of;
 
 use crate::core::{
-    Answer, FailureKind, Manifest, Number, Refusal, RefusalCode, RefusalStatus, ServiceOffer,
-    ServiceWant,
+    Answer, ContractRevision, FailureKind, Manifest, Number, Refusal, RefusalCode, RefusalStatus,
+    ServiceOffer, ServiceWant,
 };
 
 /// A text lent for the length of one call: UTF-8, not NUL-terminated, of any length.
@@ -106,6 +106,13 @@ pub struct SeamWant {
     pub(super) constraint_count: usize,
 }
 
+/// A contract a manifest names, and the revision the plugin was built with.
+#[repr(C)]
+pub struct SeamContract {
+    pub(super) id: SeamText,
+    pub(super) revision: u32,
+}
+
 /// A list of texts.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -118,7 +125,6 @@ pub struct SeamTexts {
 #[repr(C)]
 pub struct SeamManifest {
     pub(super) size: u32,
-    pub(super) api: u32,
     pub(super) has_entry: u32,
     pub(super) has_identity: u32,
     pub(super) import_name: SeamText,
@@ -134,6 +140,8 @@ pub struct SeamManifest {
     pub(super) services_consumed_count: usize,
     pub(super) events_published: SeamTexts,
     pub(super) events_subscribed: SeamTexts,
+    pub(super) contracts: *const SeamContract,
+    pub(super) contract_count: usize,
 }
 
 /// The host's context table of one plugin. `data` is the host's own id for it, never an address, so a call made after
@@ -385,6 +393,7 @@ pub(super) const ANSWER_FIRST_SHAPE: usize = first_shape!(SeamAnswer, take);
 pub(super) const ANSWERED_FIRST_SHAPE: usize = first_shape!(SeamAnswered, kind);
 pub(super) const MANIFEST_FIRST_SHAPE: usize = first_shape!(SeamManifest, services_consumed_count);
 pub(super) const MANIFEST_EVENTS_END: usize = first_shape!(SeamManifest, events_subscribed);
+pub(super) const MANIFEST_CONTRACTS_END: usize = first_shape!(SeamManifest, contract_count);
 pub(super) const WANT_LIMITS_FIRST_SHAPE: usize = first_shape!(SeamWantLimits, poll_millis);
 pub(super) const CAPACITY_FIRST_SHAPE: usize = first_shape!(SeamCapacity, take);
 
@@ -780,6 +789,7 @@ pub(super) struct LentManifest<'a> {
     constraints: Vec<Vec<SeamNumber>>,
     offers: Vec<SeamOffer>,
     wants: Vec<SeamWant>,
+    contracts: Vec<SeamContract>,
 }
 
 fn flag(value: Option<bool>) -> u32 {
@@ -820,6 +830,14 @@ impl<'a> LentManifest<'a> {
                 .collect(),
             offers: Vec::new(),
             wants: Vec::new(),
+            contracts: manifest
+                .contracts
+                .iter()
+                .map(|contract| SeamContract {
+                    id: SeamText::of(&contract.id),
+                    revision: contract.revision,
+                })
+                .collect(),
         };
         lent.offers = manifest
             .services_provided
@@ -855,7 +873,6 @@ impl<'a> LentManifest<'a> {
         };
         SeamManifest {
             size: size_of_table::<SeamManifest>(),
-            api: self.manifest.api,
             has_entry: u32::from(self.manifest.entry.is_some()),
             has_identity: u32::from(self.manifest.identity.is_some()),
             import_name: SeamText::of(&self.manifest.import_name),
@@ -871,6 +888,8 @@ impl<'a> LentManifest<'a> {
             services_consumed_count: self.wants.len(),
             events_published: texts(&self.events_published),
             events_subscribed: texts(&self.events_subscribed),
+            contracts: self.contracts.as_ptr(),
+            contract_count: self.contracts.len(),
         }
     }
 }
@@ -887,7 +906,6 @@ pub(super) unsafe fn read_manifest(manifest: &SeamManifest) -> Option<Manifest> 
     unsafe {
         Some(Manifest {
             import_name: manifest.import_name.read(),
-            api: manifest.api,
             entry: (manifest.has_entry != 0).then(|| manifest.entry.read()),
             targets: read_texts(manifest.targets),
             capabilities_provided: read_texts(manifest.capabilities_provided),
@@ -913,6 +931,7 @@ pub(super) unsafe fn read_manifest(manifest: &SeamManifest) -> Option<Manifest> 
             identity: (manifest.has_identity != 0).then(|| manifest.identity.read()),
             events_published: events_of(manifest, |lent| lent.events_published),
             events_subscribed: events_of(manifest, |lent| lent.events_subscribed),
+            contracts: contracts_of(manifest),
         })
     }
 }
@@ -927,6 +946,26 @@ unsafe fn events_of(manifest: &SeamManifest, list: fn(&SeamManifest) -> SeamText
     }
     // SAFETY: the manifest's size covers its events, which live for the call, as the caller promised.
     unsafe { read_texts(list(manifest)) }
+}
+
+/// The contracts a lent manifest names, none from a side whose manifest ends before them.
+///
+/// # Safety
+/// As for [`read_manifest`].
+unsafe fn contracts_of(manifest: &SeamManifest) -> Vec<ContractRevision> {
+    if !carries(manifest.size, MANIFEST_CONTRACTS_END) {
+        return Vec::new();
+    }
+    // SAFETY: the manifest's size covers its contracts, which live for the call, as the caller promised.
+    unsafe {
+        lent(manifest.contracts, manifest.contract_count)
+            .iter()
+            .map(|contract| ContractRevision {
+                id: contract.id.read(),
+                revision: contract.revision,
+            })
+            .collect()
+    }
 }
 
 /// The number every kind of failure travels as; a code this build does not know is read as a plugin's callback.

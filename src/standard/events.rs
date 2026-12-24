@@ -155,6 +155,15 @@ impl StandardEvents {
         })
     }
 
+    /// The revision of `weivel.events` the standard's bus serves, as its description states it; 0 when none is read.
+    pub(crate) fn revision(&self) -> u32 {
+        if !self.functions.description_checked {
+            return 0;
+        }
+        // SAFETY: the check passed the description, which lives as long as the binary the functions hold.
+        unsafe { crate::host::revision_at(self.functions.description) }
+    }
+
     /// Makes a bus whose subscriptions each hold `queue_capacity` events, 0 meaning the standard's default, and which
     /// calls `wake`, from whichever thread published, when a queue goes from empty to holding an event.
     pub fn bus(

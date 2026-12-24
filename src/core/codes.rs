@@ -141,8 +141,8 @@ numbered! {
         NONE = 0,
         /// The applications the host hosts.
         APPLICATION = 1,
-        /// The api level.
-        API = 2,
+        /// A contract that is not offered, or not at the revision the plugin was built with.
+        CONTRACT = 3,
     }
 }
 

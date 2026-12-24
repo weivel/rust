@@ -32,6 +32,7 @@ fn definition_service(
     description: Option<&str>,
 ) -> LibraryServiceDeclaration {
     LibraryServiceDeclaration {
+        revision: 1,
         id: id.to_owned(),
         functions: vec![function("definition", symbol, FunctionKind::Definition)],
         description: description.map(str::to_owned),
@@ -160,6 +161,7 @@ fn a_description_on_a_host_given_no_check_fails_the_load() {
 fn contracts_only() -> LibraryDeclaration {
     let mut contracts_only = declaration("described", Vec::new());
     contracts_only.contracts = vec![LibraryContract {
+        revision: 1,
         capability: "described.mirroring".to_owned(),
         description: "described_mirror_description".to_owned(),
     }];
@@ -211,6 +213,7 @@ fn echo_bytes() -> LibraryDeclaration {
         ..declaration(
             "echo",
             vec![LibraryServiceDeclaration {
+                revision: 1,
                 id: "echo-bytes".to_owned(),
                 functions: vec![function("echo", "echo_echo", FunctionKind::Bytes)],
                 description: None,

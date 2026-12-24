@@ -138,6 +138,7 @@ pub(crate) struct Description {
     pub(crate) borrowing_count: usize,
     pub(crate) cancels: *const DescribedCancel,
     pub(crate) cancel_count: usize,
+    pub(crate) revision: u32,
 }
 
 /// `weivel_standard_value`, one node of a value tree.

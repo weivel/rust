@@ -52,6 +52,15 @@ REFUSED, and an activation that failed is FAILED, its detail the reason the core
 activation was not ACTIVATED has its events withdrawn and closed at once, so its subscriptions hear nothing more.
 `started` is told every outcome in the plan's order.
 
+Between its scope and its events the core is asked whether the plugin can be given the `contracts` its manifest names
+(`Host::supports`, in `compatibility.rs`): it is offered `weivel.rust` at `RUST_CONTRACT_REVISION`, every service a
+loaded library offers plugins at the revision its declaration states, `weivel.events`, and what its own scope answers,
+each definition at the revision its description states, so the one its provider was built with. A plugin the core
+refuses is told as REFUSED with the core's detail and its scope released. An optional service offered at an earlier
+revision is withheld from that plugin alone (`Host::withhold_from_plugin`), its get answering `Absent`, and a warning
+says so. A capability another plugin provides is not compared yet, since no provider's revision is known before it
+activates.
+
 The program delivers what the bus holds on its own thread, each delivery hearing only what was queued when it began:
 after each plugin's activation, before the next scope and before `started`; after an action ran, before `finished`;
 before each tick; and, while it serves, whenever the bus wakes it, a tick that is due going first. The bus's wake, which

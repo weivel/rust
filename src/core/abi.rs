@@ -247,10 +247,41 @@ pub(crate) struct EventDeclarations {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub(crate) struct Contract {
+    pub(crate) size: u32,
+    pub(crate) id: *const c_char,
+    pub(crate) revision: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct Contracts {
+    pub(crate) items: *const Contract,
+    pub(crate) count: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct Offers {
+    pub(crate) size: u32,
+    pub(crate) contracts: Contracts,
+    pub(crate) complete: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct Shortfall {
+    pub(crate) size: u32,
+    pub(crate) id: *const c_char,
+    pub(crate) built_with: u32,
+    pub(crate) offered: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub(crate) struct Manifest {
     pub(crate) size: u32,
     pub(crate) import_name: *const c_char,
-    pub(crate) api: u32,
     pub(crate) entry: *const c_char,
     pub(crate) targets: Strings,
     pub(crate) capabilities: CapabilityDeclarations,
@@ -258,6 +289,7 @@ pub(crate) struct Manifest {
     pub(crate) permissions: Strings,
     pub(crate) identity: *const c_char,
     pub(crate) events: EventDeclarations,
+    pub(crate) contracts: Contracts,
 }
 
 #[repr(C)]
@@ -282,7 +314,6 @@ pub(crate) struct CoreOptions {
     pub(crate) size: u32,
     pub(crate) initial_event_capacity: u32,
     pub(crate) minimum_log_level: u32,
-    pub(crate) api: u32,
     pub(crate) applications: Strings,
     pub(crate) well_known_services: Strings,
     pub(crate) constraint_vocabulary: ConstraintVocabulary,
@@ -298,6 +329,8 @@ pub(crate) struct Support {
     pub(crate) storage: *mut c_void,
     pub(crate) subject: *const c_char,
     pub(crate) has_fix: u32,
+    pub(crate) shortfalls: *const Shortfall,
+    pub(crate) shortfall_count: u32,
 }
 
 #[repr(C)]
@@ -469,6 +502,8 @@ unsafe impl SizePrefixed for LedgerRow {}
 unsafe impl SizePrefixed for DeclarationRefusal {}
 unsafe impl SizePrefixed for LedgerSnapshot {}
 unsafe impl SizePrefixed for ServiceOffer {}
+unsafe impl SizePrefixed for Contract {}
+unsafe impl SizePrefixed for Shortfall {}
 unsafe impl SizePrefixed for ServiceWant {}
 
 /// A struct the core fills and frees, zeroed but for its `size`, which the core reads first.

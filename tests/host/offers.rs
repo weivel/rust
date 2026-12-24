@@ -51,6 +51,27 @@ fn got(host: &Host, plugin: Handle, id: &str) -> Result<Object, Answer> {
 }
 
 #[test]
+fn a_service_withheld_from_one_plugin_is_absent_to_it_alone() {
+    let (host, _) = kept_host(HostScheduler::NoClock, HostOptions::default());
+    let plugins = activated(&host, &["built-later", "other"], "shared.config");
+    let shared: Object = Arc::new(7_u32);
+    host.register_host_service("shared.config", shared.clone())
+        .expect("the host registers it for every plugin");
+    host.withhold_from_plugin(plugins[0], "shared.config")
+        .expect("the host holds the plugin");
+    assert!(matches!(
+        got(&host, plugins[0], "shared.config"),
+        Err(Answer::Absent)
+    ));
+    let reached = got(&host, plugins[1], "shared.config").expect("the other plugin reaches it");
+    assert!(Arc::ptr_eq(&reached, &shared));
+    assert!(matches!(
+        host.withhold_from_plugin(Handle(0), "shared.config"),
+        Err(Answer::Mistake(_))
+    ));
+}
+
+#[test]
 fn a_service_offered_to_one_plugin_reaches_it_alone_until_it_is_withdrawn() {
     let (host, _) = kept_host(HostScheduler::NoClock, HostOptions::default());
     let plugins = activated(&host, &["alpha", "beta"], "shared.config");
@@ -112,6 +133,7 @@ fn contract_of(capability: &str) -> LibraryDeclaration {
         release: None,
         services: Vec::new(),
         contracts: vec![LibraryContract {
+            revision: 1,
             capability: capability.to_owned(),
             description: "described_mirror_description".to_owned(),
         }],
@@ -219,6 +241,7 @@ fn a_c_definition_a_plugin_provides_across_the_seam_is_held_to_the_contract_and_
         release: None,
         services: Vec::new(),
         contracts: vec![LibraryContract {
+            revision: 1,
             capability: "probe".to_owned(),
             description: "wire_probe_description".to_owned(),
         }],

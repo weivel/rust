@@ -81,7 +81,6 @@ fn two_open_plugins(core: &Core) -> (Handle, Handle) {
     let provider = core
         .register_manifest(&Manifest {
             import_name: "p".to_owned(),
-            api: 1,
             services_provided: vec![ServiceOffer {
                 id: "p:a".to_owned(),
                 attributes: Vec::new(),
@@ -92,7 +91,6 @@ fn two_open_plugins(core: &Core) -> (Handle, Handle) {
     let consumer = core
         .register_manifest(&Manifest {
             import_name: "c".to_owned(),
-            api: 1,
             services_consumed: vec![ServiceWant {
                 id: "p:a".to_owned(),
                 ..ServiceWant::default()

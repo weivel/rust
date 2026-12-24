@@ -284,6 +284,11 @@ impl BoundDefinition {
         self.inner.address
     }
 
+    /// The revision of its contract its provider was built with, as its description states it; 0 for none stated.
+    pub fn revision(&self) -> u32 {
+        self.inner.binding.description.revision
+    }
+
     /// Every operation's name, in the struct's order, those its provider does not offer included.
     pub fn operation_names(&self) -> Vec<&str> {
         self.inner
@@ -559,11 +564,26 @@ pub(crate) fn bind_described_carried(
     Ok((bound, scope))
 }
 
-/// The operations a contract's description asks of an implementation, in the order it lists them: every operation
-/// but its releases, a release being one that answers nothing; and the enums it lists.
-pub(crate) fn contract_of(
-    described: &DescribedDefinition,
-) -> Result<(Vec<String>, DescribedEnums), String> {
+/// The revision the description at `address` states, 0 for none or one that cannot be read.
+///
+/// # Safety
+/// As for [`reader::read`].
+pub(crate) unsafe fn revision_at(address: usize) -> u32 {
+    // SAFETY: as the caller promised.
+    unsafe { reader::read(address) }.map_or(0, |description| description.revision)
+}
+
+/// What a contract's description asks: the operations of its first shape an implementation offers, in the
+/// description's order, its releases left out, since a later revision added the rest; the enums it lists; and the
+/// revision it states.
+pub(crate) struct ReadContract {
+    pub(crate) operations: Vec<String>,
+    pub(crate) enums: DescribedEnums,
+    pub(crate) revision: u32,
+}
+
+/// Reads the contract `described` describes.
+pub(crate) fn contract_of(described: &DescribedDefinition) -> Result<ReadContract, String> {
     // SAFETY: the host's description check passed the description, from a library it holds open across this read.
     let description =
         unsafe { reader::read(described.description_address()) }.map_err(|unreadable| {
@@ -571,11 +591,18 @@ pub(crate) fn contract_of(
         })?;
     let enums = enums_of(&description)
         .map_err(|refused| format!("the contract's description cannot be bound: {refused}"))?;
+    let first_shape = description
+        .type_named(&description.definition)
+        .map_or(0, |described| described.first_shape);
     let operations = description
         .operations
         .iter()
-        .filter(|operation| operation.returns == RETURNS_STATUS)
+        .filter(|operation| operation.returns == RETURNS_STATUS && operation.offset < first_shape)
         .map(|operation| operation.name.clone())
         .collect();
-    Ok((operations, enums))
+    Ok(ReadContract {
+        operations,
+        enums,
+        revision: description.revision,
+    })
 }

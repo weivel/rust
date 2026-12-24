@@ -35,7 +35,7 @@ mod write;
 pub use beside::{UnboundDefinition, UnboundRefusal};
 pub use definition::BoundDefinition;
 pub(crate) use definition::{
-    WeakBoundDefinition, bind_described, bind_described_carried, contract_of,
+    WeakBoundDefinition, bind_described, bind_described_carried, contract_of, revision_at,
 };
 pub use handed::{HandedDefinition, HandedOperation, HandedOperations};
 pub use holdings::DescribedHandle;

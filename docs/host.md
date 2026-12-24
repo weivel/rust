@@ -79,6 +79,9 @@ and `Context::capability_enums` answers them by name, as `Context::enums_of` ans
 plugin in process or across the seam alike. A contract published for a capability another live library publishes one for
 refuses the load.
 
+A service or a contract declared at another `revision` than its description states refuses the load, and a provide owes
+the operations of its contract's first shape alone, since a later revision added the rest.
+
 `Host::unload_library` releases every handle its bound definitions answered and every answer carrying a definition
 that nobody released, while the binary is still mapped, closes the library to calls at once, so a later call through its bytes service answers
 `Unloaded`, and unregisters every service, which revokes each definition to its holders. A holder hears the

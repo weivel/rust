@@ -155,15 +155,15 @@ pub(crate) const EVERY_KIND_CROSSES_TO_A_RUST_PROVIDER: &str = r#"{
 pub(crate) const LIBRARY_PUBLISHES_SUBSCRIPTIONS: &str = r#"{
   "importName": "wire-contracts",
   "version": "1.0.0",
-  "contracts": [{ "capability": "wire.subscriptions", "description": "wire_subscriptions_description" }]
+  "contracts": [{ "capability": "wire.subscriptions", "revision": 1, "description": "wire_subscriptions_description" }]
 }"#;
 
 pub(crate) const LIBRARY_PUBLISHES_THE_MIRROR: &str = r#"{
   "importName": "described-contracts",
   "version": "1.0.0",
   "contracts": [
-    { "capability": "described.mirroring", "description": "described_mirror_description" },
-    { "capability": "described.walking", "description": "described_walker_description" }
+    { "capability": "described.mirroring", "revision": 1, "description": "described_mirror_description" },
+    { "capability": "described.walking", "revision": 1, "description": "described_walker_description" }
   ]
 }"#;
 
@@ -171,8 +171,8 @@ pub(crate) const LIBRARY_PUBLISHES_TWO_RELAYS: &str = r#"{
   "importName": "stub-host-relay",
   "version": "1.0.0",
   "contracts": [
-    { "capability": "stub-host.relay", "description": "stub_host_relay_description" },
-    { "capability": "stub-host.relay-second", "description": "stub_host_relay_description" }
+    { "capability": "stub-host.relay", "revision": 1, "description": "stub_host_relay_description" },
+    { "capability": "stub-host.relay-second", "revision": 1, "description": "stub_host_relay_description" }
   ]
 }"#;
 

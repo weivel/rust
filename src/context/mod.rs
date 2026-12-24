@@ -18,6 +18,12 @@ mod routing;
 mod services;
 mod state;
 
+/// The contract between a Rust plugin and what loads it: the crate's plugin seam and the [`Context`] it is handed.
+pub const RUST_CONTRACT: &str = "weivel.rust";
+
+/// The revision of [`RUST_CONTRACT`] this crate offers, which a plugin's build writes in its manifest.
+pub const RUST_CONTRACT_REVISION: u32 = 1;
+
 pub use contexts::{Contexts, Verification};
 pub use enums::DescribedEnums;
 pub(crate) use link::SeamCalls;

@@ -51,6 +51,7 @@ pub(crate) struct DeclaredService {
     pub(crate) id: *const c_char,
     pub(crate) functions: *const DeclaredFunction,
     pub(crate) function_count: usize,
+    pub(crate) revision: u32,
 }
 
 /// `weivel_standard_library_contract`, declared by hand from `library.h`.
@@ -58,6 +59,7 @@ pub(crate) struct DeclaredService {
 pub(crate) struct DeclaredContract {
     pub(crate) capability: *const c_char,
     pub(crate) description: *const c_char,
+    pub(crate) revision: u32,
 }
 
 /// `weivel_standard_library`, declared by hand from `library.h`.
@@ -437,6 +439,7 @@ unsafe fn declaration_of(declared: &DeclaredLibrary) -> LibraryDeclaration {
                 description: descriptions
                     .get(index)
                     .and_then(|symbol| optional_text_at(*symbol)),
+                revision: service.revision,
             })
             .collect(),
         // SAFETY: as above.
@@ -445,6 +448,7 @@ unsafe fn declaration_of(declared: &DeclaredLibrary) -> LibraryDeclaration {
             .map(|contract| LibraryContract {
                 capability: text_at(contract.capability),
                 description: text_at(contract.description),
+                revision: contract.revision,
             })
             .collect(),
     }

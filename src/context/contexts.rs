@@ -54,6 +54,7 @@ impl Contexts {
             host_log,
             releases: Releases::default(),
             contracts: Default::default(),
+            withheld: Default::default(),
         });
         let routed: Weak<ContextState> = Arc::downgrade(&state);
         let routing = core.add_listener(Arc::new(move |_: &Core, event: &Event| {
@@ -148,6 +149,17 @@ impl Contexts {
         }
         contracts.insert(capability.to_owned(), Contract { operations, enums });
         Ok(())
+    }
+
+    /// Answers `plugin` nothing under the service `id` from now on, whoever registers it.
+    pub fn withhold(&self, plugin: Handle, id: &str) {
+        self.state
+            .withheld
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .entry(plugin)
+            .or_default()
+            .insert(id.to_owned());
     }
 
     /// Withdraws the contract of `capability`, so a provide of it is checked against none.

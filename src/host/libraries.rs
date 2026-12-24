@@ -244,6 +244,17 @@ impl LoadedLibrary {
     }
 }
 
+/// Refuses `id` declared at another revision than its description states, since a plugin is told what it is offered from
+/// the declaration.
+fn stated_alike(id: &str, declared: u32, described: u32) -> Result<(), Answer> {
+    if declared == described {
+        return Ok(());
+    }
+    Err(Answer::Mistake(format!(
+        "{id} is declared at revision {declared}, and its description says {described}"
+    )))
+}
+
 fn taken_id_text(id: &str) -> String {
     format!(
         "the service id {id} is registered under this host already, and a registration under WEIVEL_HOST would \
@@ -397,10 +408,13 @@ impl Host {
             };
             let described = binary.described(&contract.description, 0)?;
             check.check_alone(&described)?;
-            let (operations, enums) = contract_of(&described).map_err(Answer::Mistake)?;
-            self.shared
-                .contexts
-                .publish_contract(&contract.capability, operations, enums)?;
+            let read = contract_of(&described).map_err(Answer::Mistake)?;
+            stated_alike(&contract.capability, contract.revision, read.revision)?;
+            self.shared.contexts.publish_contract(
+                &contract.capability,
+                read.operations,
+                read.enums,
+            )?;
             locked(&library.inner.contracts).push(contract.capability.clone());
         }
         Ok(())
@@ -454,6 +468,7 @@ impl Host {
             let mapping = Mapping::Library(Arc::downgrade(binary));
             let bound =
                 bind_described(&described, mapping, holdings.clone()).map_err(Answer::Mistake)?;
+            stated_alike(&service.id, service.revision, bound.revision())?;
             return Ok(Arc::new(bound));
         }
         Ok(Arc::new(ForeignObject::at(address)))

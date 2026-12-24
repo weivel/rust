@@ -7,7 +7,8 @@ use super::entry::{Entry, HostOptions, HostScheduler, Outcome};
 use super::libraries::LoadedLibrary;
 use crate::context::{Context, Contexts, HostLog, LogRecord, Pending, Settle, pending_settled_by};
 use crate::core::{
-    Answer, Core, CoreBinary, Failure, FailureKind, Handle, LedgerRow, Manifest, Wrapping,
+    Answer, Core, CoreBinary, Failure, FailureKind, Handle, LedgerRow, Manifest, Offers, Support,
+    Wrapping,
 };
 use crate::timer::{CoreTimer, Scheduler, SystemScheduler};
 
@@ -221,6 +222,16 @@ impl Host {
             return Err(Answer::Destroyed);
         }
         Ok(self.shared.contexts.host_context())
+    }
+
+    /// Whether a plugin of `manifest` can be given what it was built with, compared with `offers`, as the core answers
+    /// it: a host asks for every plugin before it activates it, and gives it none of the answer's shortfalls
+    /// ([`Host::withhold_from_plugin`]). Answers [`Answer::Destroyed`] once the destroy has been called.
+    pub fn supports(&self, manifest: &Manifest, offers: &Offers) -> Result<Support, Answer> {
+        if self.shared.is_destroy_called() {
+            return Err(Answer::Destroyed);
+        }
+        self.shared.core.supports(manifest, Some(offers))
     }
 
     /// Every plugin's row of the core's ledger.
