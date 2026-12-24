@@ -32,8 +32,16 @@ jobs:
       cargo_test: 'test --release --test benchmarks'
       cargo_args: '--locked'
 
+  neutral:
+    uses: intisy/workflows/.github/workflows/neutral-core.yml@2cff5b6ff50ace20e2143018ae30b6351d8cb8cd
+    with:
+      commit: 2cff5b6ff50ace20e2143018ae30b6351d8cb8cd
+
   promote:
-    needs: [test, benchmarks]
+    needs: [test, benchmarks, neutral]
     uses: intisy/workflows/.github/workflows/promote.yml@main
+    with:
+      neutral: true
     permissions:
       contents: write
+      statuses: write
