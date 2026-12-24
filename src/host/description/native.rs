@@ -726,6 +726,7 @@ mod tests {
     /// A contract of one `find(context, key, found)` answering a text no release ends.
     fn finder() -> NativeContract {
         let description = Description {
+            revision: 0,
             address: 0,
             definition: "finder".to_owned(),
             types: Vec::new(),
@@ -802,6 +803,7 @@ mod tests {
         .map(|(name, kind, role)| parameter(name, kind, role))
         .collect();
         let description = Description {
+            revision: 0,
             address: 0,
             definition: "probe".to_owned(),
             types: Vec::new(),

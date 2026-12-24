@@ -1,10 +1,11 @@
 //! Services the host offers each plugin on its own, the object a plugin registered answered by name, and a provide
 //! held to the contract a loaded library publishes, in process.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
-use weivel_rust::context::Object;
-use weivel_rust::core::{Answer, EdgeSource, Handle, Manifest, ServiceWant};
+use weivel_rust::context::{Object, PluginEvent, ServiceWatcher, WantLimits};
+use weivel_rust::core::{Answer, EdgeSource, Handle, Manifest, ServiceOffer, ServiceWant};
 use weivel_rust::host::{
     ActivationState, BoundDefinition, CallStatus, DescribedAnswer, Host, HostOptions,
     HostScheduler, Inputs, LibraryContract, LibraryDeclaration, Methods, Value,
@@ -48,6 +49,105 @@ fn got(host: &Host, plugin: Handle, id: &str) -> Result<Object, Answer> {
     host.context(plugin)
         .expect("the plugin has its context")
         .get(id)
+}
+
+#[test]
+fn a_service_withheld_from_one_plugin_is_absent_to_it_alone() {
+    let (host, _) = kept_host(HostScheduler::NoClock, HostOptions::default());
+    let plugins = activated(&host, &["built-later", "other"], "shared.config");
+    let shared: Object = Arc::new(7_u32);
+    host.register_host_service("shared.config", shared.clone())
+        .expect("the host registers it for every plugin");
+    host.withhold_from_plugin(plugins[0], "shared.config")
+        .expect("the host holds the plugin");
+    assert!(matches!(
+        got(&host, plugins[0], "shared.config"),
+        Err(Answer::Absent)
+    ));
+    let listed = |plugin| host.context(plugin).unwrap().ids().unwrap();
+    assert!(!listed(plugins[0]).contains(&"shared.config".to_owned()));
+    assert!(listed(plugins[1]).contains(&"shared.config".to_owned()));
+    let reached = got(&host, plugins[1], "shared.config").expect("the other plugin reaches it");
+    assert!(Arc::ptr_eq(&reached, &shared));
+    assert!(matches!(
+        host.withhold_from_plugin(Handle(0), "shared.config"),
+        Err(Answer::Mistake(_))
+    ));
+}
+
+#[test]
+fn a_want_of_a_withheld_service_ends_absent_and_not_with_the_cores_refusal() {
+    let (host, _) = kept_host(HostScheduler::System, HostOptions::default());
+    let plugins = activated(&host, &["built-later", "other"], "shared.config");
+    host.withhold_from_plugin(plugins[0], "shared.config")
+        .expect("the host holds the plugin");
+    let settled = |plugin| {
+        let context = host.context(plugin).expect("the plugin has its context");
+        let want = context.want("shared.config", WantLimits::timeout(20));
+        want.settlement().wait()
+    };
+    assert!(matches!(settled(plugins[0]), Err(Answer::Absent)));
+    assert!(matches!(settled(plugins[1]), Err(Answer::Refused { .. })));
+}
+
+/// Tells every change it hears.
+struct Changes(Arc<Mutex<Vec<&'static str>>>);
+
+impl ServiceWatcher for Changes {
+    fn registered(&self, _service: &Object) {
+        self.0.lock().unwrap().push("registered");
+    }
+
+    fn unregistered(&self) {
+        self.0.lock().unwrap().push("unregistered");
+    }
+}
+
+#[test]
+fn an_owner_awaiting_releases_waits_for_no_plugin_its_service_was_withheld_from() {
+    let (host, _) = kept_host(HostScheduler::NoClock, HostOptions::default());
+    let consumer = activated(&host, &["consumer"], "owner:feed")[0];
+    let manifest = Manifest {
+        import_name: "owner".to_owned(),
+        services_provided: vec![ServiceOffer {
+            id: "owner:feed".to_owned(),
+            attributes: Vec::new(),
+        }],
+        ..Manifest::default()
+    };
+    let owner = host
+        .register(manifest, Arc::new(Settles))
+        .expect("the owner registers");
+    let activation = host
+        .activate(&[owner], EdgeSource::SERVICES)
+        .expect("the plan is drawn");
+    activation.outcomes[0].wait();
+    let owning = host.context(owner).expect("the owner has its context");
+    let released = Arc::new(AtomicBool::new(false));
+    let hearing = released.clone();
+    let _listening = owning.listen(move |event| {
+        if matches!(event, PluginEvent::HoldingsReleased { .. }) {
+            hearing.store(true, Ordering::SeqCst);
+        }
+    });
+    let registration = owning
+        .register_awaiting_releases("owner:feed", Arc::new(7_u32))
+        .expect("the service registers");
+    host.withhold_from_plugin(consumer, "owner:feed")
+        .expect("the host holds the consumer");
+    let reaching = host
+        .context(consumer)
+        .expect("the consumer has its context");
+    let changes = Arc::new(Mutex::new(Vec::new()));
+    let _watching = reaching
+        .watch("owner:feed", Arc::new(Changes(changes.clone())))
+        .expect("the watch is made");
+    assert!(matches!(reaching.get("owner:feed"), Err(Answer::Absent)));
+    let want = reaching.want("owner:feed", WantLimits::default());
+    assert!(matches!(want.settlement().wait(), Err(Answer::Absent)));
+    registration.unregister().expect("the owner unregisters it");
+    assert!(released.load(Ordering::SeqCst));
+    assert!(changes.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -112,6 +212,7 @@ fn contract_of(capability: &str) -> LibraryDeclaration {
         release: None,
         services: Vec::new(),
         contracts: vec![LibraryContract {
+            revision: 1,
             capability: capability.to_owned(),
             description: "described_mirror_description".to_owned(),
         }],
@@ -219,6 +320,7 @@ fn a_c_definition_a_plugin_provides_across_the_seam_is_held_to_the_contract_and_
         release: None,
         services: Vec::new(),
         contracts: vec![LibraryContract {
+            revision: 1,
             capability: "probe".to_owned(),
             description: "wire_probe_description".to_owned(),
         }],

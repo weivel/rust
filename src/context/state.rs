@@ -3,7 +3,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::log::HostLog;
 use super::plugin::ContextInner;
@@ -26,6 +26,8 @@ pub(crate) struct ContextState {
     pub(crate) releases: Releases,
     /// Each published contract, by its capability id.
     pub(crate) contracts: Mutex<BTreeMap<String, Contract>>,
+    /// The service ids withheld from a plugin, which is offered nothing under them.
+    pub(crate) withheld: Mutex<BTreeMap<Handle, BTreeSet<String>>>,
 }
 
 /// A contract a loaded library publishes: the operations it asks of an implementation and the enums it lists.
@@ -38,7 +40,7 @@ pub(crate) struct Contract {
 pub(crate) enum Reached {
     /// The object.
     Object(Object),
-    /// A service the host offers each plugin on its own, offered this plugin nothing.
+    /// A service the host offers each plugin on its own, offered this plugin nothing, or one withheld from it.
     NotOffered,
     /// No object the layer holds.
     Unknown,
@@ -77,19 +79,25 @@ impl ContextState {
             .map(|entry| entry.record)
     }
 
-    pub(crate) fn object_of_registration(&self, registration: Handle) -> Option<super::Object> {
-        match self.record_of(registration, HandleKind::ServiceRegistration) {
-            Some(Record::Service { object, .. }) => Some(object),
-            _ => None,
-        }
+    pub(crate) fn withholds(&self, plugin: Handle, id: &str) -> bool {
+        self.withheld
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&plugin)
+            .is_some_and(|ids| ids.contains(id))
     }
 
     /// What the registration `registration` reaches for `plugin`: its object, or the one offered to `plugin` alone
-    /// where the host offers the service to each plugin on its own.
+    /// where the host offers the service to each plugin on its own, and nothing under an id withheld from `plugin`.
     pub(crate) fn reached_by(&self, plugin: Handle, registration: Handle) -> Reached {
-        let Some(object) = self.object_of_registration(registration) else {
+        let Some(Record::Service { id, object, .. }) =
+            self.record_of(registration, HandleKind::ServiceRegistration)
+        else {
             return Reached::Unknown;
         };
+        if self.withholds(plugin, &id) {
+            return Reached::NotOffered;
+        }
         let Some(offered) = object.downcast_ref::<OfferedToEach>() else {
             return Reached::Object(object);
         };

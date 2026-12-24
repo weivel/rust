@@ -26,6 +26,13 @@ pub(crate) struct Strings {
     pub(crate) count: u32,
 }
 
+/// `weivel_standard_validation_options`, declared by hand from `standard.h`.
+#[repr(C)]
+pub(crate) struct ValidationOptions {
+    pub(crate) size: u32,
+    pub(crate) well_known_services: *const Strings,
+}
+
 /// `weivel_standard_validation`, declared by hand from `standard.h`.
 #[repr(C)]
 pub(crate) struct Validation {
@@ -51,6 +58,8 @@ pub(crate) struct DeclaredService {
     pub(crate) id: *const c_char,
     pub(crate) functions: *const DeclaredFunction,
     pub(crate) function_count: usize,
+    pub(crate) revision: u32,
+    pub(crate) host_only: u32,
 }
 
 /// `weivel_standard_library_contract`, declared by hand from `library.h`.
@@ -58,6 +67,7 @@ pub(crate) struct DeclaredService {
 pub(crate) struct DeclaredContract {
     pub(crate) capability: *const c_char,
     pub(crate) description: *const c_char,
+    pub(crate) revision: u32,
 }
 
 /// `weivel_standard_library`, declared by hand from `library.h`.
@@ -78,7 +88,7 @@ pub(crate) struct DeclaredLibrary {
 type LoadManifest = unsafe extern "C" fn(
     *const c_char,
     usize,
-    *const c_void,
+    *const ValidationOptions,
     *mut *mut c_void,
     *mut Validation,
 ) -> c_int;
@@ -328,8 +338,17 @@ impl Standard {
 
     /// Validates a JSON manifest by the standard's schema and its rules, and reads it only when it is valid, as
     /// `weivel_standard_load_manifest` does, with the language it names beside it; answers the first field that is
-    /// wrong, or the reader's refusal.
+    /// wrong, or the reader's refusal. No service id is well known, so a manifest providing one outside its own
+    /// namespace is refused, by rule V2.
     pub fn load_manifest(&self, json: &[u8]) -> Result<LoadedManifest, StandardRefused> {
+        let no_well_known = Strings {
+            items: std::ptr::null(),
+            count: 0,
+        };
+        let options = ValidationOptions {
+            size: size_of::<ValidationOptions>() as u32,
+            well_known_services: &no_well_known,
+        };
         let mut validation = Validation {
             size: size_of::<Validation>() as u32,
             valid: 0,
@@ -347,7 +366,7 @@ impl Standard {
             (functions.load_manifest)(
                 json.as_ptr().cast(),
                 json.len(),
-                std::ptr::null(),
+                &options,
                 &mut loaded,
                 &mut validation,
             )
@@ -437,6 +456,8 @@ unsafe fn declaration_of(declared: &DeclaredLibrary) -> LibraryDeclaration {
                 description: descriptions
                     .get(index)
                     .and_then(|symbol| optional_text_at(*symbol)),
+                revision: service.revision,
+                host_only: service.host_only != 0,
             })
             .collect(),
         // SAFETY: as above.
@@ -445,6 +466,7 @@ unsafe fn declaration_of(declared: &DeclaredLibrary) -> LibraryDeclaration {
             .map(|contract| LibraryContract {
                 capability: text_at(contract.capability),
                 description: text_at(contract.description),
+                revision: contract.revision,
             })
             .collect(),
     }

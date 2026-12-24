@@ -172,10 +172,15 @@ pub(crate) fn declaration_of(
         .into_iter()
         .map(|contract| {
             let contract_place = format!("{place}'s contract");
-            shapes::refuse_unknown_keys(&contract_place, contract, &["capability", "description"])?;
+            shapes::refuse_unknown_keys(
+                &contract_place,
+                contract,
+                &["capability", "revision", "description"],
+            )?;
             Ok(LibraryContract {
                 capability: shapes::text(&contract_place, contract, "capability")?,
                 description: shapes::text(&contract_place, contract, "description")?,
+                revision: revision_of(&contract_place, contract)?,
             })
         })
         .collect::<Result<Vec<_>, DriverFailure>>()?;
@@ -190,7 +195,11 @@ pub(crate) fn declaration_of(
 
 fn service_of(place: &str, service: &Members) -> Result<LibraryServiceDeclaration, DriverFailure> {
     let place = format!("{place}'s service");
-    shapes::refuse_unknown_keys(&place, service, &["id", "description", "functions"])?;
+    shapes::refuse_unknown_keys(
+        &place,
+        service,
+        &["id", "revision", "description", "functions"],
+    )?;
     let functions = shapes::objects(&place, service, "functions")?
         .into_iter()
         .map(|function| {
@@ -207,7 +216,17 @@ fn service_of(place: &str, service: &Members) -> Result<LibraryServiceDeclaratio
         id: shapes::text(&place, service, "id")?,
         functions,
         description: optional_text(&place, service, "description")?,
+        revision: revision_of(&place, service)?,
+        host_only: false,
     })
+}
+
+fn revision_of(place: &str, declared: &Members) -> Result<u32, DriverFailure> {
+    declared
+        .get("revision")
+        .and_then(Json::as_number)
+        .map(|revision| revision as u32)
+        .ok_or_else(|| format!("{place} states no revision"))
 }
 
 fn kind_of(place: &str, kind: &str) -> Result<FunctionKind, DriverFailure> {

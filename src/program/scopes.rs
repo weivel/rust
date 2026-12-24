@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::options::ProgramLog;
 use crate::context::Object;
-use crate::core::Handle;
+use crate::core::{ContractRevision, Handle};
 use crate::host::{BoundDefinition, DescriptionCheck, Host, LoadedLibrary, PluginOffer};
 use crate::standard::{Scope, ScopeService, Scopes, StandardServiceIds};
 
@@ -37,6 +37,8 @@ impl HandedBack for Scope {
 pub(super) struct OpenedScope<Offer = PluginOffer, Answered = Scope> {
     offers: Vec<Offer>,
     scope: Option<Answered>,
+    /// Each definition offered, by id, at the revision its provider was built with.
+    revisions: Vec<ContractRevision>,
 }
 
 impl<Offer, Answered> Default for OpenedScope<Offer, Answered> {
@@ -44,7 +46,14 @@ impl<Offer, Answered> Default for OpenedScope<Offer, Answered> {
         OpenedScope {
             offers: Vec::new(),
             scope: None,
+            revisions: Vec::new(),
         }
+    }
+}
+
+impl<Offer, Answered> OpenedScope<Offer, Answered> {
+    pub(super) fn revisions(&self) -> &[ContractRevision] {
+        &self.revisions
     }
 }
 
@@ -77,6 +86,21 @@ struct ScopeMember {
     definition: Option<BoundDefinition>,
 }
 
+/// Each member at the revision its provider was built with, or why the plugin is refused: one whose description states
+/// none leaves nothing to judge the plugin by. A member of no id or no definition is refused as it is offered.
+fn revisions_of(members: &[ScopeMember]) -> Result<Vec<ContractRevision>, String> {
+    members
+        .iter()
+        .filter_map(|member| Some((member.id.clone()?, member.definition.as_ref()?.revision())))
+        .map(|(id, revision)| match revision {
+            0 => Err(format!(
+                "its scope answers {id} with a description that states no revision"
+            )),
+            revision => Ok(ContractRevision { id, revision }),
+        })
+        .collect()
+}
+
 pub(super) struct PluginScopes {
     host: Host,
     ids: StandardServiceIds,
@@ -104,9 +128,9 @@ fn is_standard_id(ids: &StandardServiceIds, id: &str) -> bool {
 }
 
 /// One further service judged before anything is offered, its definition bound through the description beside it once
-/// `check` alone passed that description, or why its plugin is refused; `provided_elsewhere` answers whether another
-/// plugin registered an id. A NULL or empty id, a NULL definition, an id given twice and an id a loaded library
-/// declares are each refused as the service is offered, so none is judged twice here.
+/// `check` alone passed that description, or why its plugin is refused; `provided_elsewhere` answers whether the
+/// manifest of another plugin provides an id. A NULL or empty id, a NULL definition, an id given twice and an id a
+/// loaded library declares are each refused as the service is offered, so none is judged twice here.
 fn judged_further_service(
     ids: &StandardServiceIds,
     service: &ScopeService,
@@ -166,11 +190,16 @@ impl PluginScopes {
 
     /// Opens the scope of `plugin`, whose manifest the plan names `manifest`, and offers each definition it answers
     /// to that plugin alone: the four under the standard's id for each, then each further service under its own id
-    /// once the standard's check alone passed its description; with no provider, it offers nothing. `others` are the
-    /// run's other plugins, an id one of them registered being refused. A scope refused, or one whose definitions
-    /// cannot be offered, answers why; one offered in part has every offer withdrawn and is freed again before it
-    /// answers.
-    pub(super) fn open(&self, plugin: Handle, manifest: &str, others: &[Handle]) -> ScopeOpening {
+    /// once the standard's check alone passed its description; with no provider, it offers nothing. An id
+    /// `provided_elsewhere` answers another plugin's manifest provides is refused. A scope refused, or one whose
+    /// definitions cannot be offered, answers why; one offered in part has every offer withdrawn and is freed again
+    /// before it answers.
+    pub(super) fn open(
+        &self,
+        plugin: Handle,
+        manifest: &str,
+        provided_elsewhere: &dyn Fn(&str) -> bool,
+    ) -> ScopeOpening {
         let Some(provider) = &self.provider else {
             return ScopeOpening::Opened(OpenedScope::default());
         };
@@ -189,10 +218,14 @@ impl PluginScopes {
         let mut opened = OpenedScope {
             offers: Vec::new(),
             scope: None,
+            revisions: Vec::new(),
         };
         let refused = self
-            .members_of(&scope, others)
-            .and_then(|members| self.offer_each(plugin, &members, &mut opened.offers));
+            .members_of(&scope, provided_elsewhere)
+            .and_then(|members| {
+                opened.revisions = revisions_of(&members)?;
+                self.offer_each(plugin, &members, &mut opened.offers)
+            });
         opened.scope = Some(scope);
         match refused {
             Ok(()) => ScopeOpening::Opened(opened),
@@ -208,7 +241,11 @@ impl PluginScopes {
     }
 
     /// The four and every further service of `scope`, each further one judged and bound before anything is offered.
-    fn members_of(&self, scope: &Scope, others: &[Handle]) -> Result<Vec<ScopeMember>, String> {
+    fn members_of(
+        &self,
+        scope: &Scope,
+        provided_elsewhere: &dyn Fn(&str) -> bool,
+    ) -> Result<Vec<ScopeMember>, String> {
         let standard = [
             (&self.ids.config, &scope.config),
             (&self.ids.secrets, &scope.secrets),
@@ -225,7 +262,7 @@ impl PluginScopes {
         let further = scope
             .services
             .iter()
-            .map(|service| self.further_member(service, others))
+            .map(|service| self.further_member(service, provided_elsewhere))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(standard.chain(further).collect())
     }
@@ -233,20 +270,9 @@ impl PluginScopes {
     fn further_member(
         &self,
         service: &ScopeService,
-        others: &[Handle],
+        provided_elsewhere: &dyn Fn(&str) -> bool,
     ) -> Result<ScopeMember, String> {
-        judged_further_service(
-            &self.ids,
-            service,
-            |id| self.another_provides(others, id),
-            self.check.as_ref(),
-        )
-    }
-
-    fn another_provides(&self, others: &[Handle], id: &str) -> bool {
-        others
-            .iter()
-            .any(|other| self.host.service_registered_by(*other, id).is_some())
+        judged_further_service(&self.ids, service, provided_elsewhere, self.check.as_ref())
     }
 
     /// Offers each member to `plugin` alone, keeping every offer in `offers`, or answers why the first that could not
@@ -389,6 +415,7 @@ mod tests {
         let mut opened = OpenedScope {
             offers: vec![recorded('w'), recorded('w')],
             scope: Some(recorded('r')),
+            revisions: Vec::new(),
         };
         let failures = opened.release();
         assert_eq!(*steps.lock().expect("the steps"), "wwr");

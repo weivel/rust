@@ -12,6 +12,7 @@
 
 #[forbid(unsafe_code)]
 mod command_line;
+mod compatibility;
 mod crossing;
 #[forbid(unsafe_code)]
 mod events;

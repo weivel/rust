@@ -72,6 +72,8 @@ pub(crate) struct Description {
     /// The operations that cancel another, which a dropped connection runs as it ends.
     pub(crate) cancelling: Vec<String>,
     pub(crate) definitions: Vec<Description>,
+    /// The revision of the contract it describes, 0 for one that states none or whose `size` ends before it.
+    pub(crate) revision: u32,
 }
 
 impl Description {

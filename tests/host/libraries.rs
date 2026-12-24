@@ -32,6 +32,8 @@ fn definition_service(
     description: Option<&str>,
 ) -> LibraryServiceDeclaration {
     LibraryServiceDeclaration {
+        revision: 1,
+        host_only: false,
         id: id.to_owned(),
         functions: vec![function("definition", symbol, FunctionKind::Definition)],
         description: description.map(str::to_owned),
@@ -160,10 +162,30 @@ fn a_description_on_a_host_given_no_check_fails_the_load() {
 fn contracts_only() -> LibraryDeclaration {
     let mut contracts_only = declaration("described", Vec::new());
     contracts_only.contracts = vec![LibraryContract {
+        revision: 1,
         capability: "described.mirroring".to_owned(),
         description: "described_mirror_description".to_owned(),
     }];
     contracts_only
+}
+
+#[test]
+fn a_service_kept_for_the_host_is_bound_for_it_and_registered_for_nobody() {
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let host = described_host();
+    let mut declared = described_declaration("described_walker_description");
+    declared.services[1].host_only = true;
+    let loaded = host
+        .load_library(&shared_library("weivel_standard_described"), &declared)
+        .expect("the described library loads");
+    assert!(loaded.described("described-walker").is_some());
+    let context = host.host_context().expect("the host has its own context");
+    let reached = |id| context.get(id);
+    assert!(matches!(reached("described-walker"), Err(Answer::Absent)));
+    assert!(reached("described-mirror").is_ok());
+    host.destroy().wait();
 }
 
 #[test]
@@ -211,11 +233,33 @@ fn echo_bytes() -> LibraryDeclaration {
         ..declaration(
             "echo",
             vec![LibraryServiceDeclaration {
+                revision: 1,
+                host_only: false,
                 id: "echo-bytes".to_owned(),
                 functions: vec![function("echo", "echo_echo", FunctionKind::Bytes)],
                 description: None,
             }],
         )
+    }
+}
+
+#[test]
+fn a_service_or_a_contract_of_no_revision_refuses_the_load() {
+    let host = described_host();
+    let path = shared_library("weivel_standard_described");
+    let mut service = described_declaration("described_walker_description");
+    service.services[0].revision = 0;
+    let mut contract = described_declaration("described_walker_description");
+    contract.contracts = vec![LibraryContract {
+        revision: 0,
+        capability: "described.mirroring".to_owned(),
+        description: "described_mirror_description".to_owned(),
+    }];
+    for declaration in [service, contract] {
+        let Err(Answer::Mistake(mistake)) = host.load_library(&path, &declaration) else {
+            panic!("a declaration of no revision loaded");
+        };
+        assert!(mistake.contains("states no revision"), "{mistake}");
     }
 }
 

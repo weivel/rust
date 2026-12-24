@@ -660,6 +660,7 @@ mod tests {
     #[test]
     fn an_answer_never_handed_to_its_caller_ends_every_definition_it_left_unbound() {
         let layouts = Layouts::new(&Description {
+            revision: 0,
             address: 0,
             definition: "none".to_owned(),
             types: Vec::new(),

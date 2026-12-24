@@ -270,6 +270,7 @@ fn a_plugin_across_the_seam_lets_go_of_a_c_definition_it_hears_revoked() {
         version: "0.2.0".to_owned(),
         release: None,
         services: vec![weivel_rust::host::LibraryServiceDeclaration {
+            revision: 1,
             id: "echo".to_owned(),
             functions: vec![weivel_rust::host::LibraryFunction {
                 name: "definition".to_owned(),
@@ -278,6 +279,7 @@ fn a_plugin_across_the_seam_lets_go_of_a_c_definition_it_hears_revoked() {
                 context: 0,
             }],
             description: None,
+            host_only: false,
         }],
         contracts: Vec::new(),
     };

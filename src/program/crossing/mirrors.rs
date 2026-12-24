@@ -109,7 +109,6 @@ fn registers(
 ) -> Option<Handle> {
     let manifest = Manifest {
         import_name: import_name.to_owned(),
-        api: 1,
         identity: Some(identity.to_owned()),
         capabilities_provided: provided
             .iter()

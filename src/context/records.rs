@@ -198,7 +198,10 @@ pub(crate) enum Record {
         capability: String,
         object: Object,
     },
-    ServiceWatch(Arc<dyn ServiceWatcher>),
+    ServiceWatch {
+        id: String,
+        watcher: Arc<dyn ServiceWatcher>,
+    },
     CapabilityWatch(Arc<dyn CapabilityWatcher>),
     Want(Arc<WantRecord>),
 }
@@ -236,6 +239,13 @@ impl Releases {
 
     pub(crate) fn awaits(&self, registration: Handle) -> bool {
         locked(&self.awaiting).contains_key(&registration.0)
+    }
+
+    /// The id of a registration still awaiting releases.
+    pub(crate) fn awaited_id(&self, registration: Handle) -> Option<String> {
+        locked(&self.awaiting)
+            .get(&registration.0)
+            .map(|awaiting| awaiting.id.clone())
     }
 
     pub(crate) fn released(&self, registration: Handle) -> Option<Awaiting> {

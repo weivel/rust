@@ -244,6 +244,17 @@ impl LoadedLibrary {
     }
 }
 
+/// Refuses `id` declared at another revision than its description states, since a plugin is told what it is offered from
+/// the declaration.
+fn stated_alike(id: &str, declared: u32, described: u32) -> Result<(), Answer> {
+    if declared == described {
+        return Ok(());
+    }
+    Err(Answer::Mistake(format!(
+        "{id} is declared at revision {declared}, and its description says {described}"
+    )))
+}
+
 fn taken_id_text(id: &str) -> String {
     format!(
         "the service id {id} is registered under this host already, and a registration under WEIVEL_HOST would \
@@ -274,7 +285,7 @@ impl Host {
     }
 
     /// Loads a C library as [`Host::load_library`] does, binding every service it declares, but registering none of
-    /// the ids `withheld` names, so only its caller reaches those, through [`LoadedLibrary::described`] or
+    /// the ids `withheld` names nor one it declares host only, so only its caller reaches those, through [`LoadedLibrary::described`] or
     /// [`LoadedLibrary::services`]. Each contract the declaration publishes, its description checked by the host's
     /// description check, is published to the plugins' contexts until the unload, so a plugin's provide of its
     /// capability is refused as [`Answer::ContractMismatch`] when the implementation does not offer every operation the
@@ -338,7 +349,7 @@ impl Host {
         declaration
             .services
             .iter()
-            .filter(|service| !withheld.contains(&service.id.as_str()))
+            .filter(|service| !service.host_only && !withheld.contains(&service.id.as_str()))
             .find(|service| {
                 self.shared.contexts.holds_a_registration_of(&service.id)
                     || self.shared.records().is_taken(&service.id)
@@ -376,7 +387,17 @@ impl Host {
                 objects,
                 lifetime,
                 holdings,
-                withheld: withheld.iter().map(|id| (*id).to_owned()).collect(),
+                withheld: withheld
+                    .iter()
+                    .map(|id| (*id).to_owned())
+                    .chain(
+                        declaration
+                            .services
+                            .iter()
+                            .filter(|service| service.host_only)
+                            .map(|service| service.id.clone()),
+                    )
+                    .collect(),
                 contracts: Mutex::new(Vec::new()),
                 registrations: Mutex::new(Some(Vec::new())),
             }),
@@ -397,10 +418,13 @@ impl Host {
             };
             let described = binary.described(&contract.description, 0)?;
             check.check_alone(&described)?;
-            let (operations, enums) = contract_of(&described).map_err(Answer::Mistake)?;
-            self.shared
-                .contexts
-                .publish_contract(&contract.capability, operations, enums)?;
+            let read = contract_of(&described).map_err(Answer::Mistake)?;
+            stated_alike(&contract.capability, contract.revision, read.revision)?;
+            self.shared.contexts.publish_contract(
+                &contract.capability,
+                read.operations,
+                read.enums,
+            )?;
             locked(&library.inner.contracts).push(contract.capability.clone());
         }
         Ok(())
@@ -454,6 +478,7 @@ impl Host {
             let mapping = Mapping::Library(Arc::downgrade(binary));
             let bound =
                 bind_described(&described, mapping, holdings.clone()).map_err(Answer::Mistake)?;
+            stated_alike(&service.id, service.revision, bound.revision())?;
             return Ok(Arc::new(bound));
         }
         Ok(Arc::new(ForeignObject::at(address)))
@@ -470,6 +495,7 @@ impl Host {
                 .declaration()
                 .services
                 .iter()
+                .filter(|service| !library.is_withheld(&service.id))
                 .find(|service| records.is_taken(&service.id))
                 .map(|service| Answer::Mistake(taken_id_text(&service.id)))
         };

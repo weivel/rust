@@ -566,6 +566,7 @@ fn a_hold_made_through_a_context_is_let_go_of_after_the_host_let_go_of_that_cont
         version: "1.0.0".to_owned(),
         release: None,
         services: vec![LibraryServiceDeclaration {
+            revision: 1,
             id: "described-mirror".to_owned(),
             functions: vec![LibraryFunction {
                 name: "definition".to_owned(),
@@ -574,6 +575,7 @@ fn a_hold_made_through_a_context_is_let_go_of_after_the_host_let_go_of_that_cont
                 context: 0,
             }],
             description: Some("described_mirror_description".to_owned()),
+            host_only: false,
         }],
         contracts: Vec::new(),
     };
@@ -829,6 +831,7 @@ fn a_binarys_prepared_calls_are_released_at_its_unload_while_a_definition_of_it_
         version: "1.0.0".to_owned(),
         release: None,
         services: vec![LibraryServiceDeclaration {
+            revision: 1,
             id: "described-mirror".to_owned(),
             functions: vec![LibraryFunction {
                 name: "definition".to_owned(),
@@ -837,6 +840,7 @@ fn a_binarys_prepared_calls_are_released_at_its_unload_while_a_definition_of_it_
                 context: 0,
             }],
             description: Some("described_mirror_description".to_owned()),
+            host_only: false,
         }],
         contracts: Vec::new(),
     };

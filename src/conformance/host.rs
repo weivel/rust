@@ -15,7 +15,7 @@ use std::sync::{Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
 use super::shapes::{self, DriverFailure, Members};
-use crate::context::{HostLog, LogRecord};
+use crate::context::{HostLog, LogRecord, RUST_CONTRACT};
 use crate::host::Tree;
 use crate::program::{RunHostOptions, RunningHost, StopRequest, start_host};
 use crate::standard::Json;
@@ -298,11 +298,9 @@ const SUBSCRIPTIONS_ID: &str = "wire.subscriptions";
 /// its `implements`, and declaring its `events` as written.
 fn manifest_of(name: &str, plugin: &Members, in_order: &Tree, entry: &str) -> Tree {
     let events = tree_member(in_order, "events");
-    let consumes = match plugin.get("consumes").and_then(Json::as_array) {
-        Some(ids) => ids
-            .iter()
-            .filter_map(|id| id.as_text().map(|id| Tree::Text(id.to_owned())))
-            .collect(),
+    let consumes = match tree_member(in_order, "consumes") {
+        Some(Tree::List(ids)) => ids.clone(),
+        Some(_) => Vec::new(),
         None => CONSUMED_BY_DEFAULT
             .iter()
             .chain(events.map(|_| &EVENTS_ID))
@@ -315,7 +313,6 @@ fn manifest_of(name: &str, plugin: &Members, in_order: &Tree, entry: &str) -> Tr
         services.push(("provides".to_owned(), Tree::List(provided)));
     }
     let mut manifest = vec![
-        ("api".to_owned(), Tree::Number(1.0)),
         ("importName".to_owned(), Tree::Text(name.to_owned())),
         ("language".to_owned(), Tree::Text("rust".to_owned())),
         ("entry".to_owned(), Tree::Text(entry.to_owned())),
@@ -363,7 +360,48 @@ fn manifest_of(name: &str, plugin: &Members, in_order: &Tree, entry: &str) -> Tr
     if let Some(events) = events {
         manifest.push(("events".to_owned(), events.clone()));
     }
+    let contracts = contracts_of(&manifest, in_order);
+    manifest.push(("contracts".to_owned(), contracts));
     Tree::Record(manifest)
+}
+
+/// The contracts of `manifest`: Rust's own and every id it lists at revision 1, but for what the vector's `plugin` says
+/// otherwise or adds, `{language}` standing for Rust's own.
+fn contracts_of(manifest: &[(String, Tree)], plugin: &Tree) -> Tree {
+    let mut contracts = vec![(RUST_CONTRACT.to_owned(), Tree::Number(1.0))];
+    let mut state =
+        |id: &str, revision: Tree| match contracts.iter_mut().find(|(named, _)| named == id) {
+            Some((_, stated)) => *stated = revision,
+            None => contracts.push((id.to_owned(), revision)),
+        };
+    let listing = manifest
+        .iter()
+        .filter(|(part, _)| part == "services" || part == "capabilities");
+    for side in listing
+        .flat_map(|(_, declared)| ["provides", "consumes"].map(|side| tree_member(declared, side)))
+    {
+        let Some(Tree::List(entries)) = side else {
+            continue;
+        };
+        for entry in entries {
+            if let Tree::Text(id) = entry {
+                state(id, Tree::Number(1.0));
+            } else if let Some(Tree::Text(id)) = tree_member(entry, "id") {
+                state(id, Tree::Number(1.0));
+            }
+        }
+    }
+    if let Some(Tree::Record(stated)) = tree_member(plugin, "contracts") {
+        for (id, revision) in stated {
+            let id = if id == "{language}" {
+                RUST_CONTRACT
+            } else {
+                id
+            };
+            state(id, revision.clone());
+        }
+    }
+    Tree::Record(contracts)
 }
 
 /// What one run is laid out from.

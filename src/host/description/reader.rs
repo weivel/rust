@@ -165,6 +165,13 @@ pub(crate) unsafe fn read(address: usize) -> Result<Description, Unreadable> {
         field!(described, operation_count),
     );
     let definition = field!(described, definition);
+    let states_a_revision =
+        offset_of!(abi::Description, revision) + size_of::<u32>() <= size as usize;
+    let revision = if states_a_revision {
+        field!(described, revision)
+    } else {
+        0
+    };
     // SAFETY: as the caller promised.
     let (types, enums, operations, blocking, cancels, definitions) = unsafe {
         (
@@ -221,6 +228,7 @@ pub(crate) unsafe fn read(address: usize) -> Result<Description, Unreadable> {
             // SAFETY: the check checked every nested description as a whole one and refused a cycle.
             .map(|nested| unsafe { read(*nested as usize) })
             .collect::<Result<_, _>>()?,
+        revision,
     })
 }
 
@@ -249,6 +257,7 @@ mod tests {
             borrowing_count: 0,
             cancels: std::ptr::dangling(),
             cancel_count: usize::MAX,
+            revision: u32::MAX,
         }
     }
 
@@ -259,7 +268,10 @@ mod tests {
         let read = unsafe { read(&raw const described as usize) }.expect("the description reads");
         assert_eq!(read.definition, "example");
         assert!(
-            read.blocking.is_empty() && read.cancelled.is_empty() && read.definitions.is_empty()
+            read.blocking.is_empty()
+                && read.cancelled.is_empty()
+                && read.definitions.is_empty()
+                && read.revision == 0
         );
     }
 

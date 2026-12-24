@@ -108,6 +108,25 @@ impl Host {
         })
     }
 
+    /// Withholds the service `id` from the plugin `plugin`, as from one built with a later revision of it than is offered:
+    /// from now on a get finds it absent, the plugin's list leaves it out, a watch hears nothing of it and a want of
+    /// it ends as [`Answer::Absent`] once the core settles it, whoever registered it, while every other plugin reaches it. What the
+    /// plugin holds already it keeps. Answers [`Answer::Mistake`] for a plugin the host does not hold; [`Answer::Destroyed`] once
+    /// the destroy has been called.
+    pub fn withhold_from_plugin(&self, plugin: Handle, id: &str) -> Result<(), Answer> {
+        if self.shared.is_destroy_called() {
+            return Err(Answer::Destroyed);
+        }
+        if !self.shared.records().plugins.contains_key(&plugin) {
+            return Err(Answer::Mistake(format!(
+                "plugin {} is not one this host holds, so nothing can be withheld from it",
+                plugin.0
+            )));
+        }
+        self.shared.contexts.withhold(plugin, id);
+        Ok(())
+    }
+
     /// The implementation of the capability `id` the plugin `plugin` itself provided and still provides, or `None`.
     pub fn implementation_provided_by(&self, plugin: Handle, id: &str) -> Option<Object> {
         if self.shared.is_destroy_called() {

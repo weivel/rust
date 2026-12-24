@@ -8,6 +8,7 @@ use std::mem::offset_of;
 
 use super::binding::{
     DeclaredContract, DeclaredFunction, DeclaredLibrary, DeclaredService, Validation,
+    ValidationOptions,
 };
 use super::description::StandardRefusal;
 use super::wire::{
@@ -79,6 +80,7 @@ fn wire_layouts() -> Vec<StructLayout> {
 
 fn reader_layouts() -> Vec<StructLayout> {
     vec![
+        named_layout!(ValidationOptions as "weivel_standard_validation_options" { size as "size", well_known_services as "well_known_services", }),
         named_layout!(Validation as "weivel_standard_validation" {
             size as "size", valid as "valid", paths as "paths", refusal as "refusal", storage as "storage",
         }),
@@ -86,10 +88,10 @@ fn reader_layouts() -> Vec<StructLayout> {
             name as "name", symbol as "symbol", kind as "kind", context as "context",
         }),
         named_layout!(DeclaredService as "weivel_standard_library_service" {
-            id as "id", functions as "functions", function_count as "function_count",
+            id as "id", functions as "functions", function_count as "function_count", revision as "revision", host_only as "host_only",
         }),
         named_layout!(DeclaredContract as "weivel_standard_library_contract" {
-            capability as "capability", description as "description",
+            capability as "capability", description as "description", revision as "revision",
         }),
         named_layout!(DeclaredLibrary as "weivel_standard_library" {
             size as "size", import_name as "import_name", version as "version", release as "release",
@@ -139,7 +141,7 @@ fn description_layouts() -> Vec<StructLayout> {
             operation_count as "operation_count", blocking as "blocking", blocking_count as "blocking_count",
             definitions as "definitions", definition_count as "definition_count", answered_by as "answered_by",
             borrowing as "borrowing", borrowing_count as "borrowing_count", cancels as "cancels",
-            cancel_count as "cancel_count",
+            cancel_count as "cancel_count", revision as "revision",
         }),
     ]
 }

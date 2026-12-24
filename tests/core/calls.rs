@@ -1,8 +1,9 @@
 //! Every call of the core made once through the wrapper against the real core, and what each refuses.
 
 use weivel_rust::core::{
-    Answer, Capacity, Core, CoreOptions, EdgeSource, Handle, HandleCondition, Manifest,
-    QuarantineReason, RefusalCode, RefusalStatus, ServiceOffer, ServiceWant, WantOptions,
+    Answer, Axis, Capacity, ContractRevision, Core, CoreOptions, EdgeSource, Handle,
+    HandleCondition, Manifest, Offers, QuarantineReason, RefusalCode, RefusalStatus, ServiceOffer,
+    ServiceWant, Shortfall, WantOptions,
 };
 
 use crate::support::recorded_core;
@@ -10,7 +11,6 @@ use crate::support::recorded_core;
 fn provider_manifest() -> Manifest {
     Manifest {
         import_name: "p".to_owned(),
-        api: 1,
         services_provided: vec![ServiceOffer {
             id: "p:a".to_owned(),
             attributes: Vec::new(),
@@ -23,7 +23,6 @@ fn provider_manifest() -> Manifest {
 fn consumer_manifest() -> Manifest {
     Manifest {
         import_name: "c".to_owned(),
-        api: 1,
         services_consumed: vec![ServiceWant {
             id: "p:a".to_owned(),
             ..ServiceWant::default()
@@ -131,10 +130,49 @@ fn ends_a_plugin(core: &Core, provider: Handle, consumer: Handle) {
     );
 }
 
+fn contract(id: &str, revision: u32) -> ContractRevision {
+    ContractRevision {
+        id: id.to_owned(),
+        revision,
+    }
+}
+
+#[test]
+fn compares_what_a_manifest_was_built_with_against_what_is_offered() {
+    let (core, _heard, _told) = recorded_core(&CoreOptions::default());
+    let manifest = |optional| Manifest {
+        import_name: "built".to_owned(),
+        services_consumed: vec![ServiceWant {
+            id: "store".to_owned(),
+            optional: Some(optional),
+            ..ServiceWant::default()
+        }],
+        contracts: vec![contract("store", 3)],
+        ..Manifest::default()
+    };
+    let offers = Offers {
+        others: Vec::new(),
+        contracts: vec![contract("store", 2)],
+        complete: false,
+    };
+    let refused = core.supports(&manifest(false), Some(&offers)).unwrap();
+    assert!(!refused.supported);
+    assert_eq!(refused.axis, Axis::CONTRACT);
+    assert_eq!(refused.refusal.code, RefusalCode::INCOMPATIBLE);
+    let wished = core.supports(&manifest(true), Some(&offers)).unwrap();
+    assert!(wished.supported);
+    let expected = Shortfall {
+        id: "store".to_owned(),
+        built_with: 3,
+        offered: 2,
+    };
+    assert_eq!(wished.shortfalls, [expected]);
+}
+
 #[test]
 fn makes_every_call_of_the_core_through_the_wrapper() {
     let (core, _heard, told) = recorded_core(&CoreOptions::default());
-    let support = core.supports(&provider_manifest()).unwrap();
+    let support = core.supports(&provider_manifest(), None).unwrap();
     assert!(support.supported);
     assert_eq!(support.refusal.code, RefusalCode::NONE);
     let provider = core.register_manifest(&provider_manifest()).unwrap();
@@ -178,7 +216,6 @@ fn a_manifest_the_core_reads_as_malformed_is_the_callers_and_told_to_no_sink() {
     let (core, _heard, told) = recorded_core(&CoreOptions::default());
     let answered = core.register_manifest(&Manifest {
         import_name: String::new(),
-        api: 1,
         ..Manifest::default()
     });
     let Err(Answer::Refused { status, refusal }) = answered else {

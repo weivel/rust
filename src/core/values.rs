@@ -54,8 +54,6 @@ pub struct CoreOptions {
     pub initial_event_capacity: u32,
     /// The least level of log event the core queues.
     pub minimum_log_level: LogLevel,
-    /// The highest api level the host implements; 0 for the core's own.
-    pub api: u32,
     /// The applications the host hosts; empty for every application.
     pub applications: Vec<String>,
     /// The service ids any plugin may register.
@@ -88,13 +86,54 @@ pub struct ServiceWant {
     pub constraints: Vec<Number>,
 }
 
+/// A contract by its id, and a revision of it, from 1.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ContractRevision {
+    /// The contract's id.
+    pub id: String,
+    /// The revision.
+    pub revision: u32,
+}
+
+/// What a plugin could be given, as whoever asks [`Core::supports`](super::Core::supports) knows it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Offers {
+    /// Every contract offered, at the revision offered.
+    pub contracts: Vec<ContractRevision>,
+    /// Whether that is everything the plugin could be given, what other plugins provide included.
+    pub complete: bool,
+    /// The run's other plugins that are active or still to come; the core offers what those provide that are not
+    /// refused themselves.
+    pub others: Vec<OtherPlugin>,
+}
+
+/// Another plugin of the run, as whoever asks [`Core::supports`](super::Core::supports) knows it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct OtherPlugin {
+    /// Its manifest.
+    pub manifest: Manifest,
+    /// What it could be given itself, but for what the run's plugins provide.
+    pub contracts: Vec<ContractRevision>,
+    /// Whether it already runs, so it is not judged again.
+    pub active: bool,
+}
+
+/// A contract a supported plugin only wishes for and does without.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shortfall {
+    /// The contract's id.
+    pub id: String,
+    /// The revision the plugin was built with.
+    pub built_with: u32,
+    /// The lower revision offered, 0 for a contract nobody offers.
+    pub offered: u32,
+}
+
 /// A plugin's manifest, as the core reads it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Manifest {
     /// The plugin's import name.
     pub import_name: String,
-    /// The api level it was written against.
-    pub api: u32,
     /// Where its code is found, as its language reads it; `None` for none.
     pub entry: Option<String>,
     /// The applications it targets.
@@ -115,6 +154,8 @@ pub struct Manifest {
     pub events_published: Vec<String>,
     /// The topics of the events it subscribes to.
     pub events_subscribed: Vec<String>,
+    /// The contracts it was built with, each at the revision it was built with.
+    pub contracts: Vec<ContractRevision>,
 }
 
 /// Whether a core supports a manifest, and if not, why.
@@ -126,6 +167,8 @@ pub struct Support {
     pub axis: Axis,
     /// Why not; code `NONE` when supported.
     pub refusal: Refusal,
+    /// What a supported plugin does without, which its host gives it none of.
+    pub shortfalls: Vec<Shortfall>,
 }
 
 /// A provider an activation plan orders before its consumer.

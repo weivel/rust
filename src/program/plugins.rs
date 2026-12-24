@@ -5,23 +5,28 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use super::compatibility::{judged, offers_of};
 use super::events::{OpenedEvents, RunEvents};
 use super::options::{ProgramLog, text_for_c};
 use super::scopes::{OpenedScope, PluginScopes, ScopeOpening};
 use crate::context::Object;
-use crate::core::{Answer, EdgeSource, Handle, Refusal};
+use crate::core::{
+    Answer, ContractRevision, EdgeSource, Handle, Manifest, Offers, OtherPlugin, Refusal,
+};
 use crate::host::{ActivationState, Entry, Host, LoadedLibrary, MethodResult, Outcome, methods_of};
 use crate::standard::{HostOutcome, PlannedPlugin, Standard, plugin_states};
 
 /// One plugin of the plan the core registered.
 struct RunPlugin {
     planned: PlannedPlugin,
-    import_name: String,
+    manifest: Manifest,
     handle: Handle,
     entry: Arc<dyn Entry>,
     scope: Option<OpenedScope>,
     events: Option<OpenedEvents>,
     activated: bool,
+    /// Refused or failed, so nothing it provides will come.
+    is_lost: bool,
 }
 
 /// A detail as an outcome carries it: set and not empty whenever a reason was given.
@@ -51,6 +56,16 @@ fn answer_detail(answer: &Answer) -> String {
     }
 }
 
+/// The manifest at `path` as the standard read it, or why it could not be read.
+fn manifest_at(standard: &Standard, path: &str) -> Result<Manifest, String> {
+    let json = std::fs::read(path)
+        .map_err(|error| format!("its manifest {path} could not be read: {error}"))?;
+    standard
+        .load_manifest(&json)
+        .map(|loaded| loaded.manifest)
+        .map_err(|refused| format!("the standard refused its manifest {path}: {refused}"))
+}
+
 /// How an action the plan names is run: the method or action to call, or why there is none.
 pub(super) type Planned = Result<Box<dyn Fn(Option<&crate::host::Tree>) -> MethodResult>, String>;
 
@@ -61,6 +76,8 @@ pub(super) struct PluginRun {
     log: ProgramLog,
     scopes: PluginScopes,
     events: RunEvents,
+    /// What every plugin is offered beside its own scope.
+    offered: Vec<ContractRevision>,
     registered: Mutex<Vec<RunPlugin>>,
 }
 
@@ -82,6 +99,7 @@ impl PluginRun {
             log.clone(),
         );
         scopes.ask_of(libraries);
+        let offered = offers_of(&standard, libraries);
         PluginRun {
             host,
             standard,
@@ -89,6 +107,7 @@ impl PluginRun {
             log,
             scopes,
             events,
+            offered,
             registered: Mutex::new(Vec::new()),
         }
     }
@@ -99,23 +118,77 @@ impl PluginRun {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Activates one plugin of the plan and answers what became of it: its manifest read and checked, then its scope
-    /// opened, then its events offered, then its activation, each step only once the one before it passed. A plugin
-    /// whose activation was not ACTIVATED has its events closed at once.
-    pub(super) fn activate(&self, planned: &PlannedPlugin) -> HostOutcome {
-        let handle = match self.register(planned) {
-            Ok(handle) => handle,
-            Err(detail) => return refused(planned, &detail),
+    /// Reads every manifest of the plan, then registers each plugin and opens its scope, all before the first activation,
+    /// since whether one can be given what it needs depends on what the others are offered, those later in the plan too.
+    /// Answers each plugin's handle, or its outcome when it was refused already, in the plan's order.
+    pub(super) fn admit_every(
+        &self,
+        planned: &[PlannedPlugin],
+    ) -> Vec<Result<Handle, HostOutcome>> {
+        let manifests: Vec<_> = planned
+            .iter()
+            .map(|plugin| manifest_at(&self.standard, &plugin.manifest))
+            .collect();
+        let provided_beside = |place: usize, id: &str| {
+            manifests.iter().enumerate().any(|(other, manifest)| {
+                other != place
+                    && manifest.as_ref().is_ok_and(|manifest| {
+                        manifest
+                            .services_provided
+                            .iter()
+                            .any(|offer| offer.id == id)
+                    })
+            })
         };
-        let scope = match self
+        planned
+            .iter()
+            .enumerate()
+            .map(|(place, plugin)| {
+                self.admit(plugin, manifests[place].clone(), &|id| {
+                    provided_beside(place, id)
+                })
+                .map_err(|detail| refused(plugin, &detail))
+            })
+            .collect()
+    }
+
+    fn admit(
+        &self,
+        planned: &PlannedPlugin,
+        manifest: Result<Manifest, String>,
+        provided_elsewhere: &dyn Fn(&str) -> bool,
+    ) -> Result<Handle, String> {
+        let handle = self.register(planned, manifest?)?;
+        match self
             .scopes
-            .open(handle, &planned.manifest, &self.others_of(handle))
+            .open(handle, &planned.manifest, provided_elsewhere)
         {
-            ScopeOpening::Opened(scope) => scope,
-            ScopeOpening::Refused(detail) => return refused(planned, &detail),
-        };
-        self.with_plugin(handle, |plugin| plugin.scope = Some(scope));
-        match self.events.open(handle) {
+            ScopeOpening::Opened(scope) => {
+                self.with_plugin(handle, |plugin| plugin.scope = Some(scope));
+                Ok(handle)
+            }
+            ScopeOpening::Refused(detail) => {
+                self.with_plugin(handle, |plugin| plugin.is_lost = true);
+                Err(detail)
+            }
+        }
+    }
+
+    /// Activates one admitted plugin and answers what became of it: what it was built with compared, then its events
+    /// offered, then its activation, each step only once the one before it passed. A plugin whose activation was not
+    /// ACTIVATED has its events closed at once.
+    pub(super) fn activate(&self, planned: &PlannedPlugin, handle: Handle) -> HostOutcome {
+        let outcome = self.attempt(planned, handle);
+        let is_activated = outcome.state == plugin_states::ACTIVATED;
+        self.with_plugin(handle, |plugin| {
+            plugin.activated = is_activated;
+            plugin.is_lost = !is_activated;
+        });
+        outcome
+    }
+
+    fn attempt(&self, planned: &PlannedPlugin, handle: Handle) -> HostOutcome {
+        match self.judged(handle).and_then(|()| self.events.open(handle)) {
             Ok(events) => self.with_plugin(handle, |plugin| plugin.events = events),
             Err(detail) => {
                 self.release_scope_of(handle);
@@ -123,9 +196,7 @@ impl PluginRun {
             }
         }
         let outcome = self.activate_registered(planned, handle);
-        if outcome.state == plugin_states::ACTIVATED {
-            self.with_plugin(handle, |plugin| plugin.activated = true);
-        } else {
+        if outcome.state != plugin_states::ACTIVATED {
             self.with_plugin(handle, |plugin| {
                 if let Some(events) = plugin.events.as_mut() {
                     self.events.close(events);
@@ -135,12 +206,49 @@ impl PluginRun {
         outcome
     }
 
+    /// What `plugin` is offered but for what the run's plugins provide.
+    fn offered_to(&self, plugin: &RunPlugin) -> Vec<ContractRevision> {
+        let scope = plugin
+            .scope
+            .as_ref()
+            .map_or(&[][..], OpenedScope::revisions);
+        [self.offered.as_slice(), scope].concat()
+    }
+
+    /// Whether `handle` can be given what it was built with, by what it is offered and by the other plugins of the run
+    /// that are activated or still to come.
+    fn judged(&self, handle: Handle) -> Result<(), String> {
+        let (manifest, offers) = {
+            let registered = self.registered();
+            let asked = registered
+                .iter()
+                .find(|plugin| plugin.handle == handle)
+                .ok_or("the run holds no such plugin")?;
+            let others = registered
+                .iter()
+                .filter(|plugin| plugin.handle != handle && !plugin.is_lost)
+                .map(|plugin| OtherPlugin {
+                    manifest: plugin.manifest.clone(),
+                    contracts: self.offered_to(plugin),
+                    active: plugin.activated,
+                })
+                .collect();
+            let offers = Offers {
+                contracts: self.offered_to(asked),
+                complete: true,
+                others,
+            };
+            (asked.manifest.clone(), offers)
+        };
+        judged(&self.host, handle, &manifest, &offers, &self.log)
+    }
+
     /// Delivers on the run's thread what the event bus holds.
     pub(super) fn deliver(&self) {
         self.events.deliver();
     }
 
-    /// Releases the scope of `handle`, whose events could not be offered.
+    /// Releases the scope of `handle`, which was refused what it was built with or its events.
     fn release_scope_of(&self, handle: Handle) {
         let scope = self
             .registered()
@@ -155,15 +263,6 @@ impl PluginRun {
         }
     }
 
-    /// Every plugin the run registered but `handle`.
-    fn others_of(&self, handle: Handle) -> Vec<Handle> {
-        self.registered()
-            .iter()
-            .map(|plugin| plugin.handle)
-            .filter(|other| *other != handle)
-            .collect()
-    }
-
     fn with_plugin(&self, handle: Handle, change: impl FnOnce(&mut RunPlugin)) {
         if let Some(plugin) = self
             .registered()
@@ -174,30 +273,13 @@ impl PluginRun {
         }
     }
 
-    fn register(&self, planned: &PlannedPlugin) -> Result<Handle, String> {
-        let json = std::fs::read(&planned.manifest).map_err(|error| {
-            format!(
-                "its manifest {} could not be read: {error}",
-                planned.manifest
-            )
-        })?;
-        let manifest = self
-            .standard
-            .load_manifest(&json)
-            .map_err(|refused| {
-                format!(
-                    "the standard refused its manifest {}: {refused}",
-                    planned.manifest
-                )
-            })?
-            .manifest;
-        let import_name = manifest.import_name.clone();
+    fn register(&self, planned: &PlannedPlugin, manifest: Manifest) -> Result<Handle, String> {
         let entry = self
             .host
             .entry_on_disk(Path::new(&planned.entry), self.entry_symbol.as_deref());
         let handle = self
             .host
-            .register(manifest, entry.clone())
+            .register(manifest.clone(), entry.clone())
             .map_err(|answer| {
                 format!(
                     "the core refused to register it: {}",
@@ -206,12 +288,13 @@ impl PluginRun {
             })?;
         self.registered().push(RunPlugin {
             planned: planned.clone(),
-            import_name,
+            manifest,
             handle,
             entry,
             scope: None,
             events: None,
             activated: false,
+            is_lost: false,
         });
         Ok(handle)
     }
@@ -326,7 +409,7 @@ impl PluginRun {
         let handle = self
             .registered()
             .iter()
-            .find(|plugin| plugin.import_name == import_name)
+            .find(|plugin| plugin.manifest.import_name == import_name)
             .map(|plugin| plugin.handle);
         handle.is_some_and(|handle| self.host.release(handle).wait().is_ok())
     }
@@ -336,7 +419,7 @@ impl PluginRun {
         let handle = self
             .registered()
             .iter()
-            .find(|plugin| plugin.import_name == import_name)
+            .find(|plugin| plugin.manifest.import_name == import_name)
             .map(|plugin| plugin.handle)?;
         self.host.service_registered_by(handle, id)
     }
@@ -346,7 +429,7 @@ impl PluginRun {
         self.registered()
             .iter()
             .filter(|plugin| plugin.activated)
-            .map(|plugin| (plugin.handle, plugin.import_name.clone()))
+            .map(|plugin| (plugin.handle, plugin.manifest.import_name.clone()))
             .collect()
     }
 

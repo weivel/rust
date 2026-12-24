@@ -10,7 +10,8 @@ use super::marshal::{Arena, checked_text, choice};
 use super::read::{self, Reader};
 use super::values::{
     ActivationPlan, CapabilityImplementation, Capacity, DeclarationRefusal, Edge, Handle,
-    LedgerRow, LedgerSnapshot, Manifest, PluginRefusal, QuarantineReason, Support, WantOptions,
+    LedgerRow, LedgerSnapshot, Manifest, Offers, PluginRefusal, QuarantineReason, Support,
+    WantOptions,
 };
 use super::wrapper::{Core, Failure, FailureKind, Hold, Parts};
 
@@ -28,9 +29,14 @@ impl Core {
         self.hold_handing_the_time(|hold| hold.advance(now))
     }
 
-    /// Whether the core supports `manifest`, and if not, on which axis and why.
-    pub fn supports(&self, manifest: &Manifest) -> Result<Support, Answer> {
-        self.hold(|hold| hold.supports(manifest))
+    /// Whether the core supports `manifest`, and if not, on which axis and why: its applications, and the contracts it
+    /// was built with against `offers`, or none of them without any.
+    pub fn supports(
+        &self,
+        manifest: &Manifest,
+        offers: Option<&Offers>,
+    ) -> Result<Support, Answer> {
+        self.hold(|hold| hold.supports(manifest, offers))
     }
 
     /// Registers a plugin's manifest, answering the plugin's handle.
@@ -200,13 +206,19 @@ impl Hold<'_> {
         })
     }
 
-    pub(crate) fn supports(&mut self, manifest: &Manifest) -> Result<Support, Answer> {
+    pub(crate) fn supports(
+        &mut self,
+        manifest: &Manifest,
+        offers: Option<&Offers>,
+    ) -> Result<Support, Answer> {
         let mut arena = Arena::default();
         let manifest = arena.manifest(manifest)?;
+        let offers = offers.map(|offers| arena.offers_made(offers)).transpose()?;
+        let offered = offers.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
         let mut answer = abi::answer_struct::<abi::Support>();
         self.invoke(Parts::CarriesTheCallers, |functions, core, pending| {
-            // SAFETY: the manifest's texts live in `arena` until the call returns.
-            unsafe { (functions.weivel_supports)(core, &manifest, &mut answer, pending) }
+            // SAFETY: the manifest's and the offers' texts live in `arena` until the call returns.
+            unsafe { (functions.weivel_supports)(core, &manifest, offered, &mut answer, pending) }
         })?;
         let mut reader = Reader::default();
         let support = Support {
@@ -214,6 +226,8 @@ impl Hold<'_> {
             axis: Axis(answer.axis),
             // SAFETY: the answer's texts live in its storage until its release below.
             refusal: unsafe { reader.refusal(answer.refusal, answer.subject, answer.has_fix) },
+            // SAFETY: as above, for the shortfalls beside the refusal.
+            shortfalls: unsafe { reader.shortfalls(answer.shortfalls, answer.shortfall_count) },
         };
         // SAFETY: the answer was filled by the core and is released exactly once.
         self.released("weivel_support_release", unsafe {

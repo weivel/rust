@@ -38,9 +38,10 @@ pub use library::{DescribedDefinition, LibraryBytes};
 pub(crate) use read::manifest_at;
 pub use table::{CoreBinary, LoadFailure};
 pub use values::{
-    ActivationPlan, CapabilityImplementation, Capacity, ConstraintEntry, CoreOptions,
-    DeclarationRefusal, Edge, Handle, LedgerRow, LedgerSnapshot, Manifest, Number, PluginRefusal,
-    QuarantineReason, Refusal, ServiceOffer, ServiceWant, Support, WantOptions,
+    ActivationPlan, CapabilityImplementation, Capacity, ConstraintEntry, ContractRevision,
+    CoreOptions, DeclarationRefusal, Edge, Handle, LedgerRow, LedgerSnapshot, Manifest, Number,
+    Offers, OtherPlugin, PluginRefusal, QuarantineReason, Refusal, ServiceOffer, ServiceWant,
+    Shortfall, Support, WantOptions,
 };
 pub use wrapper::{
     Core, ErrorSink, Failure, FailureKind, Listener, ListenerRegistration, Wrapping,

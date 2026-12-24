@@ -4,7 +4,9 @@ use std::ffi::{CStr, c_char};
 
 use super::abi;
 use super::codes::RefusalCode;
-use super::values::{Handle, Manifest, Number, Refusal, ServiceOffer, ServiceWant};
+use super::values::{
+    ContractRevision, Handle, Manifest, Number, Refusal, ServiceOffer, ServiceWant, Shortfall,
+};
 
 /// The text an event carries in place of one the core handed out that is not UTF-8.
 pub(crate) const UNREADABLE_TEXT: &str =
@@ -74,6 +76,26 @@ impl Reader {
                 value: number.value,
             })
             .collect()
+    }
+
+    /// # Safety
+    /// `items` is an array of `count` shortfalls the core answered, or NULL for none.
+    pub(crate) unsafe fn shortfalls(
+        &mut self,
+        items: *const abi::Shortfall,
+        count: u32,
+    ) -> Vec<Shortfall> {
+        // SAFETY: as the caller promises.
+        unsafe {
+            strided(items, count)
+                .into_iter()
+                .map(|shortfall| Shortfall {
+                    id: self.text(shortfall.id),
+                    built_with: shortfall.built_with,
+                    offered: shortfall.offered,
+                })
+                .collect()
+        }
     }
 
     /// A refusal with what it is about.
@@ -166,6 +188,28 @@ unsafe fn events_of(
     unsafe { reader.strings(list(&manifest.events)) }
 }
 
+/// The contracts `manifest` names, none for a manifest whose `size` stops before them.
+///
+/// # Safety
+/// As for [`manifest_at`].
+unsafe fn contracts_of(manifest: &abi::Manifest, reader: &mut Reader) -> Vec<ContractRevision> {
+    let carries_contracts = manifest.size as usize
+        >= std::mem::offset_of!(abi::Manifest, contracts) + std::mem::size_of::<abi::Contracts>();
+    if !carries_contracts {
+        return Vec::new();
+    }
+    // SAFETY: the manifest's size covers its contracts, as the caller promises of every list it points at.
+    unsafe {
+        strided(manifest.contracts.items, manifest.contracts.count)
+            .into_iter()
+            .map(|contract| ContractRevision {
+                id: reader.text(contract.id),
+                revision: contract.revision,
+            })
+            .collect()
+    }
+}
+
 fn choice_of(choice: u32) -> Option<bool> {
     match choice {
         abi::CHOICE_NO => Some(false),
@@ -187,7 +231,6 @@ pub(crate) unsafe fn manifest_at(manifest: *const std::ffi::c_void) -> Manifest 
     unsafe {
         Manifest {
             import_name: reader.text(manifest.import_name),
-            api: manifest.api,
             entry: reader.optional_text(manifest.entry),
             targets: reader.strings(manifest.targets),
             capabilities_provided: reader.strings(manifest.capabilities.provides),
@@ -219,6 +262,7 @@ pub(crate) unsafe fn manifest_at(manifest: *const std::ffi::c_void) -> Manifest 
             identity: reader.optional_text(manifest.identity),
             events_published: events_of(manifest, |events| events.publishes, &mut reader),
             events_subscribed: events_of(manifest, |events| events.subscribes, &mut reader),
+            contracts: contracts_of(manifest, &mut reader),
         }
     }
 }

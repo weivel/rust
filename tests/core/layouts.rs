@@ -202,6 +202,7 @@ fn the_crate_declares_every_struct_of_the_standard_it_reads_and_writes() {
         "weivel_standard_entry",
         "weivel_standard_value_tree",
         "weivel_standard_refusal",
+        "weivel_standard_validation_options",
         "weivel_standard_validation",
         "weivel_standard_library_function",
         "weivel_standard_library_service",

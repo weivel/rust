@@ -26,8 +26,8 @@ const PROBE_DECLARATION: &str = r#"{
   "importName": "wire-contracts",
   "version": "1.0.0",
   "contracts": [
-    { "capability": "probe", "description": "wire_probe_description" },
-    { "capability": "takes", "description": "wire_takes_definition_description" }
+    { "capability": "probe", "revision": 1, "description": "wire_probe_description" },
+    { "capability": "takes", "revision": 1, "description": "wire_takes_definition_description" }
   ]
 }"#;
 
@@ -184,8 +184,15 @@ fn json_texts(texts: &[&str]) -> String {
 }
 
 fn manifest_of(plugin: &EnginePlugin) -> String {
+    let capabilities: String = plugin
+        .provides
+        .iter()
+        .chain(plugin.consumes)
+        .map(|id| format!(r#", "{id}": 1"#))
+        .collect();
     format!(
-        r#"{{ "api": 1, "importName": "{}", "language": "rust", "entry": "{DLL_PREFIX}weivel_test_plugins{DLL_SUFFIX}",
+        r#"{{ "contracts": {{ "weivel.rust": 1, "weivel.config": 1, "weivel.secrets": 1, "weivel.paths": 1, "weivel.log": 1{capabilities} }},
+  "importName": "{}", "language": "rust", "entry": "{DLL_PREFIX}weivel_test_plugins{DLL_SUFFIX}",
   "services": {{ "consumes": ["weivel.config", "weivel.secrets", "weivel.paths", "weivel.log"] }},
   "capabilities": {{ "provides": {}, "consumes": {} }} }}"#,
         plugin.name,

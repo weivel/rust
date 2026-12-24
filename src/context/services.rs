@@ -171,7 +171,11 @@ impl Context {
     pub fn ids(&self) -> Result<Vec<String>, Answer> {
         let plugin = self.plugin();
         match &self.inner.link {
-            Link::Local(state) => state.call(&self.inner, |hold| hold.service_ids(plugin)),
+            Link::Local(state) => {
+                let mut ids = state.call(&self.inner, |hold| hold.service_ids(plugin))?;
+                ids.retain(|id| !state.withholds(plugin, id));
+                Ok(ids)
+            }
             Link::Seam(seam) => seam.ids(),
         }
     }
@@ -273,7 +277,10 @@ impl Context {
                 HandleKind::Watch,
                 watch,
                 Some(plugin),
-                Record::ServiceWatch(watcher),
+                Record::ServiceWatch {
+                    id: id.to_owned(),
+                    watcher,
+                },
             );
             Ok(watch)
         })?;

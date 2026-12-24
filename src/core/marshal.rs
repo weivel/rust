@@ -4,7 +4,10 @@ use std::ffi::{CString, c_char};
 
 use super::abi;
 use super::answer::Answer;
-use super::values::{ConstraintEntry, CoreOptions, Manifest, Number, ServiceOffer, ServiceWant};
+use super::values::{
+    ConstraintEntry, ContractRevision, CoreOptions, Manifest, Number, Offers, OtherPlugin,
+    ServiceOffer, ServiceWant,
+};
 
 /// Owns every text and array a call's structs point into; dropping it ends them, so it outlives the call.
 #[derive(Default)]
@@ -15,6 +18,9 @@ pub(crate) struct Arena {
     offer_lists: Vec<Vec<abi::ServiceOffer>>,
     want_lists: Vec<Vec<abi::ServiceWant>>,
     entry_lists: Vec<Vec<abi::ConstraintEntry>>,
+    contract_lists: Vec<Vec<abi::Contract>>,
+    manifest_lists: Vec<Vec<abi::Manifest>>,
+    other_lists: Vec<Vec<abi::Other>>,
 }
 
 fn nul_mistake(what: &str) -> Answer {
@@ -157,7 +163,6 @@ impl Arena {
         Ok(abi::Manifest {
             size: abi::size_of::<abi::Manifest>(),
             import_name: self.text("the import name", &manifest.import_name)?,
-            api: manifest.api,
             entry: self.optional_text("the entry", manifest.entry.as_deref())?,
             targets: self.strings("a target", &manifest.targets)?,
             capabilities: abi::CapabilityDeclarations {
@@ -176,7 +181,59 @@ impl Arena {
                 publishes: self.strings("a published topic", &manifest.events_published)?,
                 subscribes: self.strings("a subscribed topic", &manifest.events_subscribed)?,
             },
+            contracts: self.contracts(&manifest.contracts)?,
         })
+    }
+
+    fn contracts(&mut self, contracts: &[ContractRevision]) -> Result<abi::Contracts, Answer> {
+        let built = contracts
+            .iter()
+            .map(|contract| {
+                Ok(abi::Contract {
+                    size: abi::size_of::<abi::Contract>(),
+                    id: self.text("a contract id", &contract.id)?,
+                    revision: contract.revision,
+                })
+            })
+            .collect::<Result<Vec<_>, Answer>>()?;
+        let list = abi::Contracts {
+            items: list_pointer(&built),
+            count: contracts.len() as u32,
+        };
+        self.contract_lists.push(built);
+        Ok(list)
+    }
+
+    pub(crate) fn offers_made(&mut self, offers: &Offers) -> Result<abi::Offers, Answer> {
+        Ok(abi::Offers {
+            size: abi::size_of::<abi::Offers>(),
+            contracts: self.contracts(&offers.contracts)?,
+            complete: u32::from(offers.complete),
+            others: self.others(&offers.others)?,
+        })
+    }
+
+    fn others(&mut self, others: &[OtherPlugin]) -> Result<abi::Others, Answer> {
+        let mut manifests = Vec::with_capacity(others.len());
+        for other in others {
+            manifests.push(self.manifest(&other.manifest)?);
+        }
+        let mut built = Vec::with_capacity(others.len());
+        for (other, manifest) in others.iter().zip(&manifests) {
+            built.push(abi::Other {
+                size: abi::size_of::<abi::Other>(),
+                manifest: std::ptr::from_ref(manifest),
+                contracts: self.contracts(&other.contracts)?,
+                active: u32::from(other.active),
+            });
+        }
+        let list = abi::Others {
+            items: list_pointer(&built),
+            count: others.len() as u32,
+        };
+        self.manifest_lists.push(manifests);
+        self.other_lists.push(built);
+        Ok(list)
     }
 
     pub(crate) fn core_options(
@@ -187,7 +244,6 @@ impl Arena {
             size: abi::size_of::<abi::CoreOptions>(),
             initial_event_capacity: options.initial_event_capacity,
             minimum_log_level: options.minimum_log_level.0,
-            api: options.api,
             applications: self.strings("an application", &options.applications)?,
             well_known_services: self
                 .strings("a well-known service id", &options.well_known_services)?,

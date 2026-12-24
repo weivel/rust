@@ -43,7 +43,7 @@ pub use description::{
 };
 pub(crate) use description::{
     CarriedScope, Holdings, Layouts, Mapping, NativeContract, abi as description_abi,
-    bind_described_carried,
+    bind_described_carried, revision_at,
 };
 pub use entry::{
     Activation, ActivationState, DescriptionCheck, Entry, Finished, HostOptions, HostScheduler,

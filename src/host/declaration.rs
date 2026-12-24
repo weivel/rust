@@ -33,6 +33,10 @@ pub struct LibraryServiceDeclaration {
     pub functions: Vec<LibraryFunction>,
     /// The symbol answering its definition described, for a definition's service that declares one.
     pub description: Option<String>,
+    /// The revision of its contract the library serves, from 1.
+    pub revision: u32,
+    /// Whether the library offers it to the host that loads it and to no plugin.
+    pub host_only: bool,
 }
 
 /// A description the library publishes for plugins to implement under a capability.
@@ -42,6 +46,8 @@ pub struct LibraryContract {
     pub capability: String,
     /// The symbol answering the description.
     pub description: String,
+    /// The revision of the contract the library publishes, from 1.
+    pub revision: u32,
 }
 
 /// A C library's declaration, as the standard reads it or the caller builds it. It names no path: the caller hands
@@ -73,13 +79,27 @@ impl LibraryServiceDeclaration {
 /// nor a contract or a service of no function, which the standard's reader refuses too, so a declaration the caller
 /// builds cannot load what a read one never could; an id listed twice; a definition beside another function or
 /// reading context facts; a description beside bytes functions or naming no symbol; a function name a service lists
-/// twice; or a bytes function in a library with no release symbol.
+/// twice; a bytes function in a library with no release symbol; or a service or contract of no revision.
 pub(super) fn mistake_in(declaration: &LibraryDeclaration) -> Option<String> {
     if declaration.services.is_empty() && declaration.contracts.is_empty() {
         return Some(format!(
             "the library {} declares neither a service nor a contract",
             declaration.import_name
         ));
+    }
+    let services = declaration
+        .services
+        .iter()
+        .map(|service| (&service.id, service.revision));
+    let contracts = declaration
+        .contracts
+        .iter()
+        .map(|contract| (&contract.capability, contract.revision));
+    if let Some((id, _)) = services
+        .chain(contracts)
+        .find(|(_, revision)| *revision == 0)
+    {
+        return Some(format!("the declaration states no revision of {id}"));
     }
     let mut ids = HashSet::new();
     for service in &declaration.services {

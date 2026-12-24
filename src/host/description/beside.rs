@@ -305,6 +305,7 @@ mod tests {
             borrowing_count: 0,
             cancels: std::ptr::null(),
             cancel_count: 0,
+            revision: 0,
         }))
     }
 
