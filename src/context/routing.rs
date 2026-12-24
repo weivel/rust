@@ -93,6 +93,10 @@ impl ContextState {
             return;
         };
         let room = record.take_holding_room();
+        if self.withholds(plugin, &record.id) {
+            record.settle(Err(Answer::Absent));
+            return;
+        }
         if implementation.0 == 0 {
             record.settle(Err(Answer::Refused {
                 status: RefusalStatus::Refused,

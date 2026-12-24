@@ -109,8 +109,8 @@ impl Host {
     }
 
     /// Withholds the service `id` from the plugin `plugin`, as from one built with a later revision of it than is offered:
-    /// from now on a get finds it absent, the plugin's list leaves it out, a watch hears nothing of it and a want it would
-    /// settle settles as [`Answer::Absent`] at once, whoever registered it, while every other plugin reaches it. What the
+    /// from now on a get finds it absent, the plugin's list leaves it out, a watch hears nothing of it and a want of
+    /// it ends as [`Answer::Absent`] once the core settles it, whoever registered it, while every other plugin reaches it. What the
     /// plugin holds already it keeps. Answers [`Answer::Mistake`] for a plugin the host does not hold; [`Answer::Destroyed`] once
     /// the destroy has been called.
     pub fn withhold_from_plugin(&self, plugin: Handle, id: &str) -> Result<(), Answer> {

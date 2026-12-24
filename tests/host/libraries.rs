@@ -223,6 +223,26 @@ fn echo_bytes() -> LibraryDeclaration {
 }
 
 #[test]
+fn a_service_or_a_contract_of_no_revision_refuses_the_load() {
+    let host = described_host();
+    let path = shared_library("weivel_standard_described");
+    let mut service = described_declaration("described_walker_description");
+    service.services[0].revision = 0;
+    let mut contract = described_declaration("described_walker_description");
+    contract.contracts = vec![LibraryContract {
+        revision: 0,
+        capability: "described.mirroring".to_owned(),
+        description: "described_mirror_description".to_owned(),
+    }];
+    for declaration in [service, contract] {
+        let Err(Answer::Mistake(mistake)) = host.load_library(&path, &declaration) else {
+            panic!("a declaration of no revision loaded");
+        };
+        assert!(mistake.contains("states no revision"), "{mistake}");
+    }
+}
+
+#[test]
 fn a_bytes_service_answers_in_place_and_nothing_once_unloaded() {
     let _turn = ONE_AT_A_TIME
         .lock()
