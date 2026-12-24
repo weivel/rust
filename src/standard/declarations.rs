@@ -8,6 +8,7 @@ use std::mem::offset_of;
 
 use super::binding::{
     DeclaredContract, DeclaredFunction, DeclaredLibrary, DeclaredService, Validation,
+    ValidationOptions,
 };
 use super::description::StandardRefusal;
 use super::wire::{
@@ -79,6 +80,7 @@ fn wire_layouts() -> Vec<StructLayout> {
 
 fn reader_layouts() -> Vec<StructLayout> {
     vec![
+        named_layout!(ValidationOptions as "weivel_standard_validation_options" { size as "size", well_known_services as "well_known_services", }),
         named_layout!(Validation as "weivel_standard_validation" {
             size as "size", valid as "valid", paths as "paths", refusal as "refusal", storage as "storage",
         }),

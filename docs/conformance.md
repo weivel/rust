@@ -37,8 +37,8 @@ an id, writing `<id> answered <name>`, or `<id> absent` when the get answers not
 
 ## Which vectors the crate sits
 
-Every one, 159 at the pinned kit, with no `layer-exempt` line: `consume` 2, `description` 8, `description/binding` 24,
-`host` 51, `host/contract` 7, `host/events` 16, `host/supports` 20, `host/wire` 7, `library` 14, `lifecycle` 6,
+Every one, 160 at the pinned kit, with no `layer-exempt` line: `consume` 2, `description` 8, `description/binding` 24,
+`host` 52, `host/contract` 7, `host/events` 16, `host/supports` 20, `host/wire` 7, `library` 14, `lifecycle` 6,
 `want` 4. Each is one test named after its id, so the id
 stands alone in the test sources as the kit's `layers` check asks, and a coverage test holds the suite's list to the
 pinned kit's vector directory both ways. A `library` vector reads the `echo` library's definition through the address

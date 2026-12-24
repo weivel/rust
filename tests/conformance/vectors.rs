@@ -232,6 +232,7 @@ layer_vectors! {
     a_plugin_after_a_provider_that_lacks_its_own_need_is_refused => "host/supports/a-plugin-after-a-provider-that-lacks-its-own-need-is-refused",
     a_plugin_listed_twice_still_provides_what_another_needs => "host/supports/a-plugin-listed-twice-still-provides-what-another-needs",
     a_scope_service_under_an_id_a_later_plugin_provides_refuses_its_plugin => "host/a-scope-service-under-an-id-a-later-plugin-provides-refuses-its-plugin",
+    a_plugin_providing_a_foreign_id_is_refused_and_costs_no_other_its_scope => "host/a-plugin-providing-a-foreign-id-is-refused-and-costs-no-other-its-scope",
     a_plugin_needing_a_service_nobody_offers_is_refused => "host/supports/a-plugin-needing-a-service-nobody-offers-is-refused",
     a_plugin_needing_a_service_offered_only_under_its_next_contract_is_refused => "host/supports/a-plugin-needing-a-service-offered-only-under-its-next-contract-is-refused",
     a_plugin_needing_a_service_a_later_plugin_provides_activates => "host/supports/a-plugin-needing-a-service-a-later-plugin-provides-activates",
