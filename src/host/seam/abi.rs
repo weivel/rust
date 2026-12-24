@@ -391,9 +391,7 @@ pub(super) const EVENT_MAPPING_END: usize = first_shape!(SeamEvent, mapping);
 pub(super) const CONTEXT_HOLD_END: usize = first_shape!(SeamContext, unhold);
 pub(super) const ANSWER_FIRST_SHAPE: usize = first_shape!(SeamAnswer, take);
 pub(super) const ANSWERED_FIRST_SHAPE: usize = first_shape!(SeamAnswered, kind);
-pub(super) const MANIFEST_FIRST_SHAPE: usize = first_shape!(SeamManifest, services_consumed_count);
-pub(super) const MANIFEST_EVENTS_END: usize = first_shape!(SeamManifest, events_subscribed);
-pub(super) const MANIFEST_CONTRACTS_END: usize = first_shape!(SeamManifest, contract_count);
+pub(super) const MANIFEST_FIRST_SHAPE: usize = first_shape!(SeamManifest, contract_count);
 pub(super) const WANT_LIMITS_FIRST_SHAPE: usize = first_shape!(SeamWantLimits, poll_millis);
 pub(super) const CAPACITY_FIRST_SHAPE: usize = first_shape!(SeamCapacity, take);
 
@@ -929,42 +927,16 @@ pub(super) unsafe fn read_manifest(manifest: &SeamManifest) -> Option<Manifest> 
                 .collect(),
             permissions: read_texts(manifest.permissions),
             identity: (manifest.has_identity != 0).then(|| manifest.identity.read()),
-            events_published: events_of(manifest, |lent| lent.events_published),
-            events_subscribed: events_of(manifest, |lent| lent.events_subscribed),
-            contracts: contracts_of(manifest),
+            events_published: read_texts(manifest.events_published),
+            events_subscribed: read_texts(manifest.events_subscribed),
+            contracts: lent(manifest.contracts, manifest.contract_count)
+                .iter()
+                .map(|contract| ContractRevision {
+                    id: contract.id.read(),
+                    revision: contract.revision,
+                })
+                .collect(),
         })
-    }
-}
-
-/// One list of a lent manifest's events, none from a side whose manifest ends before them.
-///
-/// # Safety
-/// As for [`read_manifest`].
-unsafe fn events_of(manifest: &SeamManifest, list: fn(&SeamManifest) -> SeamTexts) -> Vec<String> {
-    if !carries(manifest.size, MANIFEST_EVENTS_END) {
-        return Vec::new();
-    }
-    // SAFETY: the manifest's size covers its events, which live for the call, as the caller promised.
-    unsafe { read_texts(list(manifest)) }
-}
-
-/// The contracts a lent manifest names, none from a side whose manifest ends before them.
-///
-/// # Safety
-/// As for [`read_manifest`].
-unsafe fn contracts_of(manifest: &SeamManifest) -> Vec<ContractRevision> {
-    if !carries(manifest.size, MANIFEST_CONTRACTS_END) {
-        return Vec::new();
-    }
-    // SAFETY: the manifest's size covers its contracts, which live for the call, as the caller promised.
-    unsafe {
-        lent(manifest.contracts, manifest.contract_count)
-            .iter()
-            .map(|contract| ContractRevision {
-                id: contract.id.read(),
-                revision: contract.revision,
-            })
-            .collect()
     }
 }
 

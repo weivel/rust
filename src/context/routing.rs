@@ -135,9 +135,13 @@ impl ContextState {
         implementation: Handle,
         change: WatchChange,
     ) {
-        let Some(Record::ServiceWatch(watcher)) = self.record_of(watch, HandleKind::Watch) else {
+        let Some(Record::ServiceWatch { id, watcher }) = self.record_of(watch, HandleKind::Watch)
+        else {
             return;
         };
+        if self.withholds(plugin, &id) {
+            return;
+        }
         let text = "a plugin's service watcher panicked";
         if change == WatchChange::REGISTERED {
             let Reached::Object(service) = self.service_of(plugin, implementation, event) else {
@@ -202,6 +206,7 @@ impl ContextState {
     /// registration made awaiting releases is kept, revoked, until the plugin lets go of the object.
     fn revoked(&self, event: &Event, plugin: Handle, implementation: Handle) {
         let Some(object) = self.handles.revoke(plugin, implementation) else {
+            self.release_withheld(plugin, implementation);
             return;
         };
         let awaits_release = self.releases.awaits(implementation);
@@ -215,6 +220,20 @@ impl ContextState {
                 registration: implementation,
                 awaits_release,
             }));
+        }
+    }
+
+    /// Releases the holding the core counted for a plugin answered nothing under a withheld id, which has nothing to
+    /// release itself; a refusal says that the core ended it already, with its holder.
+    fn release_withheld(&self, plugin: Handle, registration: Handle) {
+        let withheld = self
+            .releases
+            .awaited_id(registration)
+            .is_some_and(|id| self.withholds(plugin, &id));
+        if withheld {
+            let _ = self
+                .core
+                .hold(|hold| hold.release_holding(plugin, registration));
         }
     }
 

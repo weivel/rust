@@ -37,7 +37,7 @@ impl HandedBack for Scope {
 pub(super) struct OpenedScope<Offer = PluginOffer, Answered = Scope> {
     offers: Vec<Offer>,
     scope: Option<Answered>,
-    /// Each definition offered, by id, at the revision its provider was built with, one that states none left out.
+    /// Each definition offered, by id, at the revision its provider was built with.
     revisions: Vec<ContractRevision>,
 }
 
@@ -86,13 +86,17 @@ struct ScopeMember {
     definition: Option<BoundDefinition>,
 }
 
-fn revisions_of(members: &[ScopeMember]) -> Vec<ContractRevision> {
+/// Each member at the revision its provider was built with, or why the plugin is refused: one whose description states
+/// none leaves nothing to judge the plugin by. A member of no id or no definition is refused as it is offered.
+fn revisions_of(members: &[ScopeMember]) -> Result<Vec<ContractRevision>, String> {
     members
         .iter()
-        .filter_map(|member| {
-            let revision = member.definition.as_ref()?.revision();
-            let id = member.id.clone()?;
-            (revision > 0).then_some(ContractRevision { id, revision })
+        .filter_map(|member| Some((member.id.clone()?, member.definition.as_ref()?.revision())))
+        .map(|(id, revision)| match revision {
+            0 => Err(format!(
+                "its scope answers {id} with a description that states no revision"
+            )),
+            revision => Ok(ContractRevision { id, revision }),
         })
         .collect()
 }
@@ -212,7 +216,7 @@ impl PluginScopes {
             revisions: Vec::new(),
         };
         let refused = self.members_of(&scope, others).and_then(|members| {
-            opened.revisions = revisions_of(&members);
+            opened.revisions = revisions_of(&members)?;
             self.offer_each(plugin, &members, &mut opened.offers)
         });
         opened.scope = Some(scope);

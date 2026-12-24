@@ -79,7 +79,7 @@ impl ContextState {
             .map(|entry| entry.record)
     }
 
-    fn withholds(&self, plugin: Handle, id: &str) -> bool {
+    pub(crate) fn withholds(&self, plugin: Handle, id: &str) -> bool {
         self.withheld
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())

@@ -77,13 +77,27 @@ impl LibraryServiceDeclaration {
 /// nor a contract or a service of no function, which the standard's reader refuses too, so a declaration the caller
 /// builds cannot load what a read one never could; an id listed twice; a definition beside another function or
 /// reading context facts; a description beside bytes functions or naming no symbol; a function name a service lists
-/// twice; or a bytes function in a library with no release symbol.
+/// twice; a bytes function in a library with no release symbol; or a service or contract of no revision.
 pub(super) fn mistake_in(declaration: &LibraryDeclaration) -> Option<String> {
     if declaration.services.is_empty() && declaration.contracts.is_empty() {
         return Some(format!(
             "the library {} declares neither a service nor a contract",
             declaration.import_name
         ));
+    }
+    let services = declaration
+        .services
+        .iter()
+        .map(|service| (&service.id, service.revision));
+    let contracts = declaration
+        .contracts
+        .iter()
+        .map(|contract| (&contract.capability, contract.revision));
+    if let Some((id, _)) = services
+        .chain(contracts)
+        .find(|(_, revision)| *revision == 0)
+    {
+        return Some(format!("the declaration states no revision of {id}"));
     }
     let mut ids = HashSet::new();
     for service in &declaration.services {

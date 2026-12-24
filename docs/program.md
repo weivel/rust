@@ -58,7 +58,8 @@ loaded library offers plugins at the revision its declaration states, `weivel.ev
 each definition at the revision its description states, so the one its provider was built with. A plugin the core
 refuses is told as REFUSED with the core's detail and its scope released. An optional service offered at an earlier
 revision is withheld from that plugin alone (`Host::withhold_from_plugin`), its get answering `Absent`, and a warning
-says so. A capability another plugin provides is not compared yet, since no provider's revision is known before it
+says so. A scope answering a definition whose description states no revision is refused, as nothing could be judged by
+it. A capability another plugin provides is not compared yet, since no provider's revision is known before it
 activates.
 
 The program delivers what the bus holds on its own thread, each delivery hearing only what was queued when it began:

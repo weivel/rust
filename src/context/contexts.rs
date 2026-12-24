@@ -151,7 +151,7 @@ impl Contexts {
         Ok(())
     }
 
-    /// Answers `plugin` nothing under the service `id` from now on, whoever registers it.
+    /// Withholds the service `id` from `plugin` from now on, whoever registers it.
     pub fn withhold(&self, plugin: Handle, id: &str) {
         self.state
             .withheld
@@ -369,6 +369,11 @@ fn end_forgotten(state: &ContextState, context: &Context) {
     let handles = &state.handles;
     handles.end_owned(context.plugin(), ENDED_WITH_THE_PLUGIN);
     state.releases.drop_revoked_of(context.plugin());
+    state
+        .withheld
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(&context.plugin());
     handles.end(context.plugin());
     handles.drop_holdings(context.plugin());
     context.drop_listeners();
