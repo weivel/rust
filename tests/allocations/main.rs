@@ -73,6 +73,7 @@ fn allocations_per_call(mut call: impl FnMut()) -> f64 {
 fn definition(id: &str, symbol: &str, description: Option<&str>) -> LibraryServiceDeclaration {
     LibraryServiceDeclaration {
         revision: 1,
+        host_only: false,
         id: id.to_owned(),
         functions: vec![LibraryFunction {
             name: "definition".to_owned(),
@@ -172,6 +173,7 @@ fn a_library_call_allocates_no_more_than_it_was_pinned_at() {
         release: Some("echo_release".to_owned()),
         services: vec![LibraryServiceDeclaration {
             revision: 1,
+            host_only: false,
             id: "echo".to_owned(),
             functions: vec![LibraryFunction {
                 name: "echo".to_owned(),

@@ -35,6 +35,8 @@ pub struct LibraryServiceDeclaration {
     pub description: Option<String>,
     /// The revision of its contract the library serves, from 1.
     pub revision: u32,
+    /// Whether the library offers it to the host that loads it and to no plugin.
+    pub host_only: bool,
 }
 
 /// A description the library publishes for plugins to implement under a capability.

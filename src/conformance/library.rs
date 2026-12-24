@@ -217,6 +217,7 @@ fn service_of(place: &str, service: &Members) -> Result<LibraryServiceDeclaratio
         functions,
         description: optional_text(&place, service, "description")?,
         revision: revision_of(&place, service)?,
+        host_only: false,
     })
 }
 

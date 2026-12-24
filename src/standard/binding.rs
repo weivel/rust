@@ -59,6 +59,7 @@ pub(crate) struct DeclaredService {
     pub(crate) functions: *const DeclaredFunction,
     pub(crate) function_count: usize,
     pub(crate) revision: u32,
+    pub(crate) host_only: u32,
 }
 
 /// `weivel_standard_library_contract`, declared by hand from `library.h`.
@@ -456,6 +457,7 @@ unsafe fn declaration_of(declared: &DeclaredLibrary) -> LibraryDeclaration {
                     .get(index)
                     .and_then(|symbol| optional_text_at(*symbol)),
                 revision: service.revision,
+                host_only: service.host_only != 0,
             })
             .collect(),
         // SAFETY: as above.

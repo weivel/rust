@@ -279,6 +279,7 @@ fn a_plugin_across_the_seam_lets_go_of_a_c_definition_it_hears_revoked() {
                 context: 0,
             }],
             description: None,
+            host_only: false,
         }],
         contracts: Vec::new(),
     };

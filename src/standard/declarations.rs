@@ -88,7 +88,7 @@ fn reader_layouts() -> Vec<StructLayout> {
             name as "name", symbol as "symbol", kind as "kind", context as "context",
         }),
         named_layout!(DeclaredService as "weivel_standard_library_service" {
-            id as "id", functions as "functions", function_count as "function_count", revision as "revision",
+            id as "id", functions as "functions", function_count as "function_count", revision as "revision", host_only as "host_only",
         }),
         named_layout!(DeclaredContract as "weivel_standard_library_contract" {
             capability as "capability", description as "description", revision as "revision",

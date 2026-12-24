@@ -33,6 +33,7 @@ fn definition_service(
 ) -> LibraryServiceDeclaration {
     LibraryServiceDeclaration {
         revision: 1,
+        host_only: false,
         id: id.to_owned(),
         functions: vec![function("definition", symbol, FunctionKind::Definition)],
         description: description.map(str::to_owned),
@@ -214,6 +215,7 @@ fn echo_bytes() -> LibraryDeclaration {
             "echo",
             vec![LibraryServiceDeclaration {
                 revision: 1,
+                host_only: false,
                 id: "echo-bytes".to_owned(),
                 functions: vec![function("echo", "echo_echo", FunctionKind::Bytes)],
                 description: None,

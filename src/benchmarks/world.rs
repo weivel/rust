@@ -84,6 +84,7 @@ pub(crate) fn echo_declaration() -> LibraryDeclaration {
             id: ECHO_ID.to_owned(),
             functions: vec![function("echo", "echo_echo", FunctionKind::Bytes)],
             description: None,
+            host_only: false,
         }],
         contracts: Vec::new(),
     }
@@ -104,6 +105,7 @@ pub(crate) fn echo_definition_declaration() -> LibraryDeclaration {
                 FunctionKind::Definition,
             )],
             description: None,
+            host_only: false,
         }],
         contracts: Vec::new(),
     }
@@ -124,6 +126,7 @@ pub(crate) fn mirror_declaration() -> LibraryDeclaration {
                 FunctionKind::Definition,
             )],
             description: Some("described_mirror_description".to_owned()),
+            host_only: false,
         }],
         contracts: Vec::new(),
     }

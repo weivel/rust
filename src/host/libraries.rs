@@ -285,7 +285,7 @@ impl Host {
     }
 
     /// Loads a C library as [`Host::load_library`] does, binding every service it declares, but registering none of
-    /// the ids `withheld` names, so only its caller reaches those, through [`LoadedLibrary::described`] or
+    /// the ids `withheld` names nor one it declares host only, so only its caller reaches those, through [`LoadedLibrary::described`] or
     /// [`LoadedLibrary::services`]. Each contract the declaration publishes, its description checked by the host's
     /// description check, is published to the plugins' contexts until the unload, so a plugin's provide of its
     /// capability is refused as [`Answer::ContractMismatch`] when the implementation does not offer every operation the
@@ -349,7 +349,7 @@ impl Host {
         declaration
             .services
             .iter()
-            .filter(|service| !withheld.contains(&service.id.as_str()))
+            .filter(|service| !service.host_only && !withheld.contains(&service.id.as_str()))
             .find(|service| {
                 self.shared.contexts.holds_a_registration_of(&service.id)
                     || self.shared.records().is_taken(&service.id)
@@ -387,7 +387,17 @@ impl Host {
                 objects,
                 lifetime,
                 holdings,
-                withheld: withheld.iter().map(|id| (*id).to_owned()).collect(),
+                withheld: withheld
+                    .iter()
+                    .map(|id| (*id).to_owned())
+                    .chain(
+                        declaration
+                            .services
+                            .iter()
+                            .filter(|service| service.host_only)
+                            .map(|service| service.id.clone()),
+                    )
+                    .collect(),
                 contracts: Mutex::new(Vec::new()),
                 registrations: Mutex::new(Some(Vec::new())),
             }),

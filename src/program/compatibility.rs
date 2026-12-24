@@ -14,7 +14,7 @@ pub(super) fn offers_of(standard: &Standard, libraries: &[LoadedLibrary]) -> Vec
     let declared = libraries
         .iter()
         .flat_map(|library| &library.declaration().services)
-        .filter(|service| !withheld.contains(&&service.id))
+        .filter(|service| !service.host_only && !withheld.contains(&&service.id))
         .map(|service| ContractRevision {
             id: service.id.clone(),
             revision: service.revision,
