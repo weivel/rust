@@ -168,7 +168,6 @@ impl Run<'_> {
             self.log.clone(),
             &self.libraries,
             events,
-            &self.plan.plugins,
         ));
         self.plugins = Some(plugins.clone());
         self.crossing = Crossing::open(
@@ -181,12 +180,17 @@ impl Run<'_> {
         if let Some(crossing) = &self.crossing {
             crossing.await_imports(&self.options.stop);
         }
+        let admitted = plugins.admit_every(&self.plan.plugins);
         let outcomes: Vec<_> = self
             .plan
             .plugins
             .iter()
-            .map(|planned| {
-                let outcome = plugins.activate(planned);
+            .zip(admitted)
+            .map(|(planned, admitted)| {
+                let outcome = admitted.map_or_else(
+                    |refused| refused,
+                    |handle| plugins.activate(planned, handle),
+                );
                 plugins.deliver();
                 outcome
             })

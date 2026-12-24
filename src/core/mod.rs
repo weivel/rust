@@ -40,8 +40,8 @@ pub use table::{CoreBinary, LoadFailure};
 pub use values::{
     ActivationPlan, CapabilityImplementation, Capacity, ConstraintEntry, ContractRevision,
     CoreOptions, DeclarationRefusal, Edge, Handle, LedgerRow, LedgerSnapshot, Manifest, Number,
-    Offers, PluginRefusal, QuarantineReason, Refusal, ServiceOffer, ServiceWant, Shortfall,
-    Support, WantOptions,
+    Offers, OtherPlugin, PluginRefusal, QuarantineReason, Refusal, ServiceOffer, ServiceWant,
+    Shortfall, Support, WantOptions,
 };
 pub use wrapper::{
     Core, ErrorSink, Failure, FailureKind, Listener, ListenerRegistration, Wrapping,

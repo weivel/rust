@@ -151,6 +151,7 @@ fn compares_what_a_manifest_was_built_with_against_what_is_offered() {
         ..Manifest::default()
     };
     let offers = Offers {
+        others: Vec::new(),
         contracts: vec![contract("store", 2)],
         complete: false,
     };

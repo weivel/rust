@@ -5,12 +5,14 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use super::compatibility::{judged, offers_of, offers_of_plugins};
+use super::compatibility::{judged, offers_of};
 use super::events::{OpenedEvents, RunEvents};
 use super::options::{ProgramLog, text_for_c};
 use super::scopes::{OpenedScope, PluginScopes, ScopeOpening};
 use crate::context::Object;
-use crate::core::{Answer, ContractRevision, EdgeSource, Handle, Manifest, Refusal};
+use crate::core::{
+    Answer, ContractRevision, EdgeSource, Handle, Manifest, Offers, OtherPlugin, Refusal,
+};
 use crate::host::{ActivationState, Entry, Host, LoadedLibrary, MethodResult, Outcome, methods_of};
 use crate::standard::{HostOutcome, PlannedPlugin, Standard, plugin_states};
 
@@ -23,6 +25,8 @@ struct RunPlugin {
     scope: Option<OpenedScope>,
     events: Option<OpenedEvents>,
     activated: bool,
+    /// Refused or failed, so nothing it provides will come.
+    is_lost: bool,
 }
 
 /// A detail as an outcome carries it: set and not empty whenever a reason was given.
@@ -75,16 +79,11 @@ pub(super) struct PluginRun {
     /// What every plugin is offered beside its own scope.
     offered: Vec<ContractRevision>,
     registered: Mutex<Vec<RunPlugin>>,
-    /// Every manifest of the plan, in its order, read before the first activation, or why it could not be read.
-    manifests: Vec<(String, Result<Manifest, String>)>,
-    /// The manifests whose plugins are refused or failed, so nothing they provide will come.
-    lost: Mutex<Vec<String>>,
 }
 
 impl PluginRun {
     /// The plugins of a run whose scopes are asked of the first of `libraries` that serves `weivel.scope`, and whose
-    /// events `events` carries. It reads every manifest of `planned` at once, since a plugin may need what a later one
-    /// provides.
+    /// events `events` carries.
     pub(super) fn new(
         host: Host,
         standard: Standard,
@@ -92,7 +91,6 @@ impl PluginRun {
         log: ProgramLog,
         libraries: &[LoadedLibrary],
         events: RunEvents,
-        planned: &[PlannedPlugin],
     ) -> PluginRun {
         let mut scopes = PluginScopes::new(
             host.clone(),
@@ -102,15 +100,6 @@ impl PluginRun {
         );
         scopes.ask_of(libraries);
         let offered = offers_of(&standard, libraries);
-        let manifests = planned
-            .iter()
-            .map(|plugin| {
-                (
-                    plugin.manifest.clone(),
-                    manifest_at(&standard, &plugin.manifest),
-                )
-            })
-            .collect();
         PluginRun {
             host,
             standard,
@@ -120,8 +109,6 @@ impl PluginRun {
             events,
             offered,
             registered: Mutex::new(Vec::new()),
-            manifests,
-            lost: Mutex::new(Vec::new()),
         }
     }
 
@@ -131,38 +118,77 @@ impl PluginRun {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Activates one plugin of the plan and answers what became of it: its manifest read and checked, then its scope
-    /// opened, then what it was built with compared, then its events offered, then its activation, each step only once the one before it passed. A plugin
-    /// whose activation was not ACTIVATED has its events closed at once.
-    pub(super) fn activate(&self, planned: &PlannedPlugin) -> HostOutcome {
-        let outcome = self.attempt(planned);
-        if outcome.state != plugin_states::ACTIVATED {
-            self.lost().push(planned.manifest.clone());
+    /// Reads every manifest of the plan, then registers each plugin and opens its scope, all before the first activation,
+    /// since whether one can be given what it needs depends on what the others are offered, those later in the plan too.
+    /// Answers each plugin's handle, or its outcome when it was refused already, in the plan's order.
+    pub(super) fn admit_every(
+        &self,
+        planned: &[PlannedPlugin],
+    ) -> Vec<Result<Handle, HostOutcome>> {
+        let manifests: Vec<_> = planned
+            .iter()
+            .map(|plugin| manifest_at(&self.standard, &plugin.manifest))
+            .collect();
+        let provided_beside = |place: usize, id: &str| {
+            manifests.iter().enumerate().any(|(other, manifest)| {
+                other != place
+                    && manifest.as_ref().is_ok_and(|manifest| {
+                        manifest
+                            .services_provided
+                            .iter()
+                            .any(|offer| offer.id == id)
+                    })
+            })
+        };
+        planned
+            .iter()
+            .enumerate()
+            .map(|(place, plugin)| {
+                self.admit(plugin, manifests[place].clone(), &|id| {
+                    provided_beside(place, id)
+                })
+                .map_err(|detail| refused(plugin, &detail))
+            })
+            .collect()
+    }
+
+    fn admit(
+        &self,
+        planned: &PlannedPlugin,
+        manifest: Result<Manifest, String>,
+        provided_elsewhere: &dyn Fn(&str) -> bool,
+    ) -> Result<Handle, String> {
+        let handle = self.register(planned, manifest?)?;
+        match self
+            .scopes
+            .open(handle, &planned.manifest, provided_elsewhere)
+        {
+            ScopeOpening::Opened(scope) => {
+                self.with_plugin(handle, |plugin| plugin.scope = Some(scope));
+                Ok(handle)
+            }
+            ScopeOpening::Refused(detail) => {
+                self.with_plugin(handle, |plugin| plugin.is_lost = true);
+                Err(detail)
+            }
         }
+    }
+
+    /// Activates one admitted plugin and answers what became of it: what it was built with compared, then its events
+    /// offered, then its activation, each step only once the one before it passed. A plugin whose activation was not
+    /// ACTIVATED has its events closed at once.
+    pub(super) fn activate(&self, planned: &PlannedPlugin, handle: Handle) -> HostOutcome {
+        let outcome = self.attempt(planned, handle);
+        let is_activated = outcome.state == plugin_states::ACTIVATED;
+        self.with_plugin(handle, |plugin| {
+            plugin.activated = is_activated;
+            plugin.is_lost = !is_activated;
+        });
         outcome
     }
 
-    fn lost(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
-        self.lost
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    fn attempt(&self, planned: &PlannedPlugin) -> HostOutcome {
-        let handle = match self.register(planned) {
-            Ok(handle) => handle,
-            Err(detail) => return refused(planned, &detail),
-        };
-        let scope = match self
-            .scopes
-            .open(handle, &planned.manifest, &self.others_of(handle))
-        {
-            ScopeOpening::Opened(scope) => scope,
-            ScopeOpening::Refused(detail) => return refused(planned, &detail),
-        };
-        let judged = self.judged(planned, handle, &scope);
-        self.with_plugin(handle, |plugin| plugin.scope = Some(scope));
-        match judged.and_then(|()| self.events.open(handle)) {
+    fn attempt(&self, planned: &PlannedPlugin, handle: Handle) -> HostOutcome {
+        match self.judged(handle).and_then(|()| self.events.open(handle)) {
             Ok(events) => self.with_plugin(handle, |plugin| plugin.events = events),
             Err(detail) => {
                 self.release_scope_of(handle);
@@ -170,9 +196,7 @@ impl PluginRun {
             }
         }
         let outcome = self.activate_registered(planned, handle);
-        if outcome.state == plugin_states::ACTIVATED {
-            self.with_plugin(handle, |plugin| plugin.activated = true);
-        } else {
+        if outcome.state != plugin_states::ACTIVATED {
             self.with_plugin(handle, |plugin| {
                 if let Some(events) = plugin.events.as_mut() {
                     self.events.close(events);
@@ -182,33 +206,41 @@ impl PluginRun {
         outcome
     }
 
-    /// The manifests of the other plugins that may bring this run a service: those activated or still to come.
-    fn others_bringing(&self, planned: &PlannedPlugin) -> Vec<Manifest> {
-        let lost = self.lost();
-        self.manifests
-            .iter()
-            .filter(|(path, _)| *path != planned.manifest && !lost.contains(path))
-            .filter_map(|(_, manifest)| manifest.clone().ok())
-            .collect()
+    /// What `plugin` is offered but for what the run's plugins provide.
+    fn offered_to(&self, plugin: &RunPlugin) -> Vec<ContractRevision> {
+        let scope = plugin
+            .scope
+            .as_ref()
+            .map_or(&[][..], OpenedScope::revisions);
+        [self.offered.as_slice(), scope].concat()
     }
 
-    /// Whether `handle` can be given what it was built with, offered `scope`'s definitions beside the rest.
-    fn judged(
-        &self,
-        planned: &PlannedPlugin,
-        handle: Handle,
-        scope: &OpenedScope,
-    ) -> Result<(), String> {
-        let manifest = self
-            .registered()
-            .iter()
-            .find(|plugin| plugin.handle == handle)
-            .map(|plugin| plugin.manifest.clone())
-            .ok_or("the run holds no such plugin")?;
-        let own = [self.offered.as_slice(), scope.revisions()].concat();
-        let brought = offers_of_plugins(self.others_bringing(planned).iter(), &own);
-        let contracts = [own, brought].concat();
-        judged(&self.host, handle, &manifest, contracts, &self.log)
+    /// Whether `handle` can be given what it was built with, by what it is offered and by the other plugins of the run
+    /// that are activated or still to come.
+    fn judged(&self, handle: Handle) -> Result<(), String> {
+        let (manifest, offers) = {
+            let registered = self.registered();
+            let asked = registered
+                .iter()
+                .find(|plugin| plugin.handle == handle)
+                .ok_or("the run holds no such plugin")?;
+            let others = registered
+                .iter()
+                .filter(|plugin| plugin.handle != handle && !plugin.is_lost)
+                .map(|plugin| OtherPlugin {
+                    manifest: plugin.manifest.clone(),
+                    contracts: self.offered_to(plugin),
+                    active: plugin.activated,
+                })
+                .collect();
+            let offers = Offers {
+                contracts: self.offered_to(asked),
+                complete: true,
+                others,
+            };
+            (asked.manifest.clone(), offers)
+        };
+        judged(&self.host, handle, &manifest, &offers, &self.log)
     }
 
     /// Delivers on the run's thread what the event bus holds.
@@ -231,15 +263,6 @@ impl PluginRun {
         }
     }
 
-    /// Every plugin the run registered but `handle`.
-    fn others_of(&self, handle: Handle) -> Vec<Handle> {
-        self.registered()
-            .iter()
-            .map(|plugin| plugin.handle)
-            .filter(|other| *other != handle)
-            .collect()
-    }
-
     fn with_plugin(&self, handle: Handle, change: impl FnOnce(&mut RunPlugin)) {
         if let Some(plugin) = self
             .registered()
@@ -250,15 +273,7 @@ impl PluginRun {
         }
     }
 
-    fn register(&self, planned: &PlannedPlugin) -> Result<Handle, String> {
-        let manifest = self
-            .manifests
-            .iter()
-            .find(|(path, _)| *path == planned.manifest)
-            .map_or_else(
-                || manifest_at(&self.standard, &planned.manifest),
-                |(_, manifest)| manifest.clone(),
-            )?;
+    fn register(&self, planned: &PlannedPlugin, manifest: Manifest) -> Result<Handle, String> {
         let entry = self
             .host
             .entry_on_disk(Path::new(&planned.entry), self.entry_symbol.as_deref());
@@ -279,6 +294,7 @@ impl PluginRun {
             scope: None,
             events: None,
             activated: false,
+            is_lost: false,
         });
         Ok(handle)
     }

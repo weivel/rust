@@ -96,12 +96,26 @@ pub struct ContractRevision {
 }
 
 /// What a plugin could be given, as whoever asks [`Core::supports`](super::Core::supports) knows it.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Offers {
     /// Every contract offered, at the revision offered.
     pub contracts: Vec<ContractRevision>,
     /// Whether that is everything the plugin could be given, what other plugins provide included.
     pub complete: bool,
+    /// The run's other plugins that are active or still to come; the core offers what those provide that are not
+    /// refused themselves.
+    pub others: Vec<OtherPlugin>,
+}
+
+/// Another plugin of the run, as whoever asks [`Core::supports`](super::Core::supports) knows it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct OtherPlugin {
+    /// Its manifest.
+    pub manifest: Manifest,
+    /// What it could be given itself, but for what the run's plugins provide.
+    pub contracts: Vec<ContractRevision>,
+    /// Whether it already runs, so it is not judged again.
+    pub active: bool,
 }
 
 /// A contract a supported plugin only wishes for and does without.

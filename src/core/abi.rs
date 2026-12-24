@@ -266,6 +266,23 @@ pub(crate) struct Offers {
     pub(crate) size: u32,
     pub(crate) contracts: Contracts,
     pub(crate) complete: u32,
+    pub(crate) others: Others,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct Other {
+    pub(crate) size: u32,
+    pub(crate) manifest: *const Manifest,
+    pub(crate) contracts: Contracts,
+    pub(crate) active: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct Others {
+    pub(crate) items: *const Other,
+    pub(crate) count: u32,
 }
 
 #[repr(C)]

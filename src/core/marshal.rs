@@ -5,8 +5,8 @@ use std::ffi::{CString, c_char};
 use super::abi;
 use super::answer::Answer;
 use super::values::{
-    ConstraintEntry, ContractRevision, CoreOptions, Manifest, Number, Offers, ServiceOffer,
-    ServiceWant,
+    ConstraintEntry, ContractRevision, CoreOptions, Manifest, Number, Offers, OtherPlugin,
+    ServiceOffer, ServiceWant,
 };
 
 /// Owns every text and array a call's structs point into; dropping it ends them, so it outlives the call.
@@ -19,6 +19,8 @@ pub(crate) struct Arena {
     want_lists: Vec<Vec<abi::ServiceWant>>,
     entry_lists: Vec<Vec<abi::ConstraintEntry>>,
     contract_lists: Vec<Vec<abi::Contract>>,
+    manifest_lists: Vec<Vec<abi::Manifest>>,
+    other_lists: Vec<Vec<abi::Other>>,
 }
 
 fn nul_mistake(what: &str) -> Answer {
@@ -207,7 +209,31 @@ impl Arena {
             size: abi::size_of::<abi::Offers>(),
             contracts: self.contracts(&offers.contracts)?,
             complete: u32::from(offers.complete),
+            others: self.others(&offers.others)?,
         })
+    }
+
+    fn others(&mut self, others: &[OtherPlugin]) -> Result<abi::Others, Answer> {
+        let mut manifests = Vec::with_capacity(others.len());
+        for other in others {
+            manifests.push(self.manifest(&other.manifest)?);
+        }
+        let mut built = Vec::with_capacity(others.len());
+        for (other, manifest) in others.iter().zip(&manifests) {
+            built.push(abi::Other {
+                size: abi::size_of::<abi::Other>(),
+                manifest: std::ptr::from_ref(manifest),
+                contracts: self.contracts(&other.contracts)?,
+                active: u32::from(other.active),
+            });
+        }
+        let list = abi::Others {
+            items: list_pointer(&built),
+            count: others.len() as u32,
+        };
+        self.manifest_lists.push(manifests);
+        self.other_lists.push(built);
+        Ok(list)
     }
 
     pub(crate) fn core_options(

@@ -95,7 +95,9 @@ fn declaration_layouts() -> Vec<StructLayout> {
         layout!(abi::EventDeclarations as "weivel_event_declarations" { publishes, subscribes }),
         layout!(abi::Contract as "weivel_contract" { size, id, revision }),
         layout!(abi::Contracts as "weivel_contracts" { items, count }),
-        layout!(abi::Offers as "weivel_offers" { size, contracts, complete }),
+        layout!(abi::Other as "weivel_other" { size, manifest, contracts, active }),
+        layout!(abi::Others as "weivel_others" { items, count }),
+        layout!(abi::Offers as "weivel_offers" { size, contracts, complete, others }),
         layout!(abi::Manifest as "weivel_manifest" {
             size, import_name, entry, targets, capabilities, services, permissions, identity, events, contracts,
         }),
