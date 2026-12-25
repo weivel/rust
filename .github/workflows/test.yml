@@ -33,9 +33,9 @@ jobs:
       cargo_args: '--locked'
 
   neutral:
-    uses: intisy/workflows/.github/workflows/neutral-core.yml@2cff5b6ff50ace20e2143018ae30b6351d8cb8cd
+    uses: intisy/workflows/.github/workflows/neutral-core.yml@8d541b061de56d8065952f8b975f619a4eec4ee1
     with:
-      commit: 2cff5b6ff50ace20e2143018ae30b6351d8cb8cd
+      commit: 8d541b061de56d8065952f8b975f619a4eec4ee1
 
   promote:
     needs: [test, benchmarks, neutral]
