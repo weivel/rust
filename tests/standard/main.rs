@@ -72,7 +72,7 @@ fn a_declaration_reads_with_its_text_and_every_list() {
 }
 
 #[test]
-fn a_text_reads_into_contracts_a_clone_keeps() {
+fn a_text_reads_into_its_contracts_in_order() {
     let read = support::standard_contracts_reader()
         .read_contracts(
             &std::fs::read(
@@ -82,9 +82,7 @@ fn a_text_reads_into_contracts_a_clone_keeps() {
             .expect("the text reads"),
         )
         .expect("the standard takes its own text");
-    let kept = read.clone();
-    drop(read);
-    let contracts = kept.all();
+    let contracts = read.all();
     let names: Vec<(&str, Option<&str>)> = contracts
         .iter()
         .map(|contract| (contract.id.as_str(), contract.answered_by.as_deref()))

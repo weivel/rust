@@ -146,8 +146,8 @@ struct LoadedInner {
     declaration: LibraryDeclaration,
     objects: Vec<(String, Object)>,
     lifetime: Arc<Lifetime>,
-    /// What its text says; `None` for one that carries none.
-    text: Option<Arc<dyn LibraryContracts>>,
+    /// What its text says, kept by its binary alone; `None` for one that carries none.
+    text: Option<Weak<dyn LibraryContracts>>,
     /// Every handle and kept answer its bound definitions answered that nobody has released yet.
     holdings: Arc<Holdings>,
     /// The ids it registers for no plugin, so only the caller that loaded it reaches them.
@@ -211,7 +211,7 @@ impl LoadedLibrary {
             .contracts
             .iter()
             .find(|contract| contract.capability == capability)?;
-        self.inner.text.as_ref()?.named(capability)
+        self.inner.text.as_ref()?.upgrade()?.named(capability)
     }
 
     /// Whether it declares the service `id`, other than one it withholds, and has not been unloaded.
@@ -409,7 +409,7 @@ impl Host {
                 declaration: declaration.clone(),
                 objects,
                 lifetime,
-                text,
+                text: text.as_ref().map(Arc::downgrade),
                 holdings,
                 withheld: withheld
                     .iter()

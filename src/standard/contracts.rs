@@ -43,7 +43,7 @@ type Read =
     unsafe extern "C" fn(*const c_char, usize, *mut *mut c_void, *mut StandardRefusal) -> c_int;
 type Named = unsafe extern "C" fn(*const c_void, *const c_char) -> *const ContractEntry;
 type All = unsafe extern "C" fn(*const c_void, *mut usize) -> *const ContractEntry;
-type OnContracts = unsafe extern "C" fn(*mut c_void);
+type Free = unsafe extern "C" fn(*mut c_void);
 type CheckLibrary =
     unsafe extern "C" fn(*const c_void, *const c_void, *mut StandardRefusal) -> c_int;
 type CheckTables = unsafe extern "C" fn(
@@ -60,8 +60,7 @@ struct ContractFunctions {
     read: Read,
     named: Named,
     all: All,
-    keep: OnContracts,
-    let_go: OnContracts,
+    free: Free,
     check_library: CheckLibrary,
     check_tables: CheckTables,
     release: Release,
@@ -81,14 +80,14 @@ impl fmt::Debug for StandardContractsReader {
     }
 }
 
-/// The contracts of one text, read by the standard and counted by it: cloning it holds the set once more, and the last
-/// one dropped frees it, so any thread may keep a set for as long as it uses what the set describes.
+/// The contracts of one text, as the standard read them. What it answers is valid until it is dropped, and any thread may
+/// look into it.
 pub struct StandardContracts {
     functions: Arc<ContractFunctions>,
     set: *mut c_void,
 }
 
-// SAFETY: `contracts.h` lets any thread keep, look into and release a set it holds, and nothing writes to one.
+// SAFETY: `contracts.h` lets any thread look into a set, nothing writes to one, and its one owner releases it.
 unsafe impl Send for StandardContracts {}
 // SAFETY: as above.
 unsafe impl Sync for StandardContracts {}
@@ -167,7 +166,7 @@ impl ContractFunctions {
                 refusal: None,
             }),
             _ => Err(Answer::Mistake(format!(
-                "the standard refused {about} at `{}`: {} {}",
+                "the standard refused {about} at `{}`: {}. Fix: {}",
                 text_at(refusal.path),
                 text_at(refusal.detail),
                 text_at(refusal.fix)
@@ -189,11 +188,7 @@ impl StandardContractsReader {
             read: function_of!(&library, c"weivel_standard_read_contracts" as Read),
             named: function_of!(&library, c"weivel_standard_contract_named" as Named),
             all: function_of!(&library, c"weivel_standard_contracts_all" as All),
-            keep: function_of!(&library, c"weivel_standard_contracts_keep" as OnContracts),
-            let_go: function_of!(
-                &library,
-                c"weivel_standard_contracts_release" as OnContracts
-            ),
+            free: function_of!(&library, c"weivel_standard_contracts_release" as Free),
             check_library: function_of!(&library, c"weivel_standard_library_check" as CheckLibrary),
             check_tables: function_of!(
                 &library,
@@ -262,21 +257,10 @@ impl StandardContracts {
     }
 }
 
-impl Clone for StandardContracts {
-    fn clone(&self) -> StandardContracts {
-        // SAFETY: the set is held.
-        unsafe { (self.functions.keep)(self.set) };
-        StandardContracts {
-            functions: self.functions.clone(),
-            set: self.set,
-        }
-    }
-}
-
 impl Drop for StandardContracts {
     fn drop(&mut self) {
-        // SAFETY: each value holds the set once and lets go of it once, here.
-        unsafe { (self.functions.let_go)(self.set) };
+        // SAFETY: the set is this value's alone, freed once, here.
+        unsafe { (self.functions.free)(self.set) };
     }
 }
 

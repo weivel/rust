@@ -27,7 +27,7 @@ carries with `weivel_standard_read_contracts` into `StandardContracts`, which ho
 `weivel_standard_library_check` and `weivel_standard_library_check_tables`, and checks a definition's description beside
 it, made at run time, with `weivel_standard_description_check`. A refusal is the caller's mistake naming the path it
 refused at. `StandardContractsReader::read_contracts` reads any text of contracts, so a tool lists what one holds with
-`StandardContracts::all`; the standard counts who keeps a set, a clone holds it once more, and the last drop frees it.
+`StandardContracts::all`, valid until that value is dropped.
 
 `StandardEvents`, `Standard::events`, is the event bus of `event_bus.h`, resolved from the standard's binary opened as a
 library binary of the host's, and the description of `events.h` the standard ships, which `Standard::load` has the

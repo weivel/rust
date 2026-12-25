@@ -9,9 +9,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use weivel_rust::context::Object;
 use weivel_rust::core::Answer;
 use weivel_rust::host::{
-    BoundDefinition, ContractsReader, DescribedAnswer, DescribedDefinition, Host, HostOptions,
-    HostScheduler, Inputs, LibraryAnswer, LibraryContract, LibraryContracts, LibraryDeclaration,
-    LibraryFunction, LibraryService, LibraryServiceDeclaration, ReadLibraryContract, Value,
+    BoundDefinition, CallStatus, ContractsReader, DescribedAnswer, DescribedDefinition, Host,
+    HostOptions, HostScheduler, Inputs, LibraryAnswer, LibraryContract, LibraryContracts,
+    LibraryDeclaration, LibraryFunction, LibraryService, LibraryServiceDeclaration,
+    ReadLibraryContract, Value,
 };
 
 use crate::kept_host;
@@ -155,6 +156,21 @@ fn a_text_is_kept_while_a_definition_of_an_unloaded_library_is_held_and_no_longe
     };
     assert_eq!(host.unload_library(&load()), Ok(true));
     assert_eq!(kept.load(Ordering::SeqCst), 0, "nothing held it");
+    let unheld = load();
+    let bound = unheld.described("described-mirror").expect("it is bound");
+    assert_eq!(host.unload_library(&unheld), Ok(true));
+    let refused = bound
+        .call(
+            "negate",
+            &Inputs::from([("number".to_owned(), Value::I64(5))]),
+        )
+        .expect_err("a closed library is called no more");
+    assert_eq!(refused.status, CallStatus::Unloaded);
+    assert_eq!(
+        kept.load(Ordering::SeqCst),
+        0,
+        "what is left over keeps nothing"
+    );
     let loaded = load();
     let context = host.host_context().expect("the host has its own context");
     let mirror = context
