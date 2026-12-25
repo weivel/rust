@@ -3,8 +3,9 @@
 //! bytes services after an unload.
 
 use std::ffi::CStr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use weivel_rust::context::Object;
 use weivel_rust::core::Answer;
@@ -129,6 +130,91 @@ impl Drop for Counted {
     fn drop(&mut self) {
         self.kept.fetch_sub(1, Ordering::SeqCst);
     }
+}
+
+/// A reader whose contracts, asked for one, destroy the host from another thread and wait for it before they answer.
+struct Destroying {
+    counting: Counting,
+    host: Arc<OnceLock<Host>>,
+}
+
+struct Outlasting {
+    contracts: Box<dyn LibraryContracts>,
+    host: Arc<OnceLock<Host>>,
+}
+
+impl ContractsReader for Destroying {
+    fn read(&self, text: &CStr) -> Result<Box<dyn LibraryContracts>, Answer> {
+        Ok(Box::new(Outlasting {
+            contracts: self.counting.read(text)?,
+            host: self.host.clone(),
+        }))
+    }
+
+    fn check_description(&self, described: &DescribedDefinition) -> Result<(), Answer> {
+        self.counting.check_description(described)
+    }
+}
+
+impl LibraryContracts for Outlasting {
+    fn check(&self, declaration: &LibraryDeclaration) -> Result<(), Answer> {
+        self.contracts.check(declaration)
+    }
+
+    fn check_definitions(
+        &self,
+        declaration: &LibraryDeclaration,
+        definitions: &[usize],
+    ) -> Result<(), Answer> {
+        self.contracts.check_definitions(declaration, definitions)
+    }
+
+    fn named(&self, id: &str) -> Option<ReadLibraryContract> {
+        let host = self.host.get().expect("the host stands").clone();
+        let (called, destroyed) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            host.destroy().wait();
+            let _ = called.send(());
+        });
+        let _ = destroyed.recv_timeout(Duration::from_secs(2));
+        self.contracts.named(id)
+    }
+}
+
+/// Were the binary let go of between a contract's look up and its reading, the destroy would free the description
+/// under the load.
+#[test]
+fn a_destroy_during_a_load_frees_no_contract_the_load_still_reads() {
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let kept = Arc::new(AtomicUsize::new(0));
+    let standing = Arc::new(OnceLock::new());
+    let (host, _) = kept_host(
+        HostScheduler::NoClock,
+        HostOptions {
+            contracts_reader: Some(Arc::new(Destroying {
+                counting: Counting {
+                    reader: standard_contracts_reader(),
+                    kept: kept.clone(),
+                },
+                host: standing.clone(),
+            })),
+            ..HostOptions::default()
+        },
+    );
+    assert!(standing.set(host.clone()).is_ok());
+    let loaded = host.load_library(
+        &shared_library("weivel_standard_described"),
+        &contracts_only(),
+    );
+    assert!(
+        matches!(loaded, Err(Answer::Destroyed)),
+        "the load answered {:?}",
+        loaded.err()
+    );
+    host.destroy().wait();
+    assert_eq!(kept.load(Ordering::SeqCst), 0, "the last reading let go");
 }
 
 #[test]

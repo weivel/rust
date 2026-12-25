@@ -197,16 +197,25 @@ impl LoadedLibrary {
             .cloned()
     }
 
-    /// The address of the `weivel_standard_description` of the contract it publishes for `capability`, valid while it
-    /// is loaded; `None` for a capability it publishes no contract for, or once it is unloaded.
-    pub(crate) fn contract_description(&self, capability: &str) -> Option<usize> {
-        let _open = self.inner.lifetime.binary()?;
-        self.contract(capability)
-            .map(|contract| contract.description)
+    /// Hands `read` the address of the `weivel_standard_description` of the contract it publishes for `capability`, with
+    /// the library held open meanwhile; `None` for a capability it publishes no contract for, or once it is unloaded.
+    pub(crate) fn with_contract_description<T>(
+        &self,
+        capability: &str,
+        read: impl FnOnce(usize) -> T,
+    ) -> Option<T> {
+        let open = self.inner.lifetime.binary()?;
+        let contract = self.contract(&open, capability)?;
+        Some(read(contract.description))
     }
 
-    /// The contract it publishes for `capability`, as its text describes it.
-    fn contract(&self, capability: &str) -> Option<ReadLibraryContract> {
+    /// The contract it publishes for `capability`, as its text describes it. Its description is read only while `_open`,
+    /// the library's binary, is held, since the text goes with it.
+    fn contract(
+        &self,
+        _open: &Arc<LibraryBinary>,
+        capability: &str,
+    ) -> Option<ReadLibraryContract> {
         self.declaration()
             .contracts
             .iter()
@@ -431,10 +440,11 @@ impl Host {
     /// Publishes every contract the library publishes, refusing a capability whose contract another live library
     /// publishes.
     fn publish_contracts(&self, library: &LoadedLibrary) -> Result<(), Answer> {
+        let binary = library.inner.lifetime.binary().ok_or(Answer::Destroyed)?;
         for declared in &library.declaration().contracts {
             let capability = &declared.capability;
             let contract = library
-                .contract(capability)
+                .contract(&binary, capability)
                 .ok_or_else(|| no_contract(capability))?;
             let read = contract_of(&DescribedDefinition::pair(contract.description, 0))
                 .map_err(Answer::Mistake)?;
@@ -456,10 +466,10 @@ impl Host {
         capability: &str,
         definition: usize,
     ) -> Result<BoundDefinition, Answer> {
-        let contract = library
-            .contract(capability)
-            .ok_or_else(|| no_contract(capability))?;
         let binary = library.inner.lifetime.binary().ok_or(Answer::Destroyed)?;
+        let contract = library
+            .contract(&binary, capability)
+            .ok_or_else(|| no_contract(capability))?;
         let described = DescribedDefinition::pair(contract.description, definition);
         self.bound(&binary, &described, &library.inner.holdings)
     }
