@@ -6,29 +6,36 @@ use std::path::{Path, PathBuf};
 
 use crate::crossing_vectors::{
     A_PROVIDER_WHOSE_PLUGIN_LEAVES_IS_WITHDRAWN, EVERY_KIND_CROSSES_TO_A_RUST_PROVIDER,
-    LIBRARY_PUBLISHES_SUBSCRIPTIONS, LIBRARY_PUBLISHES_THE_MIRROR, LIBRARY_PUBLISHES_TWO_RELAYS,
-    TWO_CAPABILITIES_OF_ONE_EXPORT_ARE_EACH_SERVED,
+    LIBRARY_PUBLISHES_THE_MIRROR, TWO_CAPABILITIES_OF_ONE_EXPORT_ARE_EACH_SERVED,
 };
+use crate::support;
 use crate::vectors::{driver, witnessed_vector};
 
 /// Each declaration a vector names by a placeholder, with the file it is written to.
-const DECLARATIONS: [(&str, &str, &str); 3] = [
-    (
-        "DECLARATION",
-        "library-publishes-two-relays.json",
-        LIBRARY_PUBLISHES_TWO_RELAYS,
-    ),
-    (
-        "MIRRORS",
-        "library-publishes-the-mirror.json",
-        LIBRARY_PUBLISHES_THE_MIRROR,
-    ),
-    (
-        "SUBSCRIPTIONS",
-        "library-publishes-subscriptions.json",
-        LIBRARY_PUBLISHES_SUBSCRIPTIONS,
-    ),
-];
+fn declarations() -> [(&'static str, &'static str, String); 3] {
+    let read = |path: PathBuf| {
+        std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("{} reads: {error}", path.display()))
+    };
+    let relays = "library-publishes-two-relays.json";
+    [
+        (
+            "DECLARATION",
+            relays,
+            read(support::stub_host_library().with_file_name(relays)),
+        ),
+        (
+            "MIRRORS",
+            "library-publishes-the-mirror.json",
+            LIBRARY_PUBLISHES_THE_MIRROR.to_owned(),
+        ),
+        (
+            "SUBSCRIPTIONS",
+            "library-publishes-the-wires-contracts.json",
+            read(support::repository_root().join("siblings/standard/test/wire/library.json")),
+        ),
+    ]
+}
 
 fn slashed(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
@@ -49,15 +56,15 @@ fn sat(name: &str, text: &str) {
     ));
     let _ = std::fs::remove_dir_all(&directory);
     let vectors_root = directory.join("vectors");
-    let declarations = directory.join("declarations");
+    let written = directory.join("declarations");
     let placed = vectors_root.join("host").join("wire");
     std::fs::create_dir_all(&placed).expect("the vector's directory is made");
-    std::fs::create_dir_all(&declarations).expect("the declarations' directory is made");
+    std::fs::create_dir_all(&written).expect("the declarations' directory is made");
     let mut text = text
         .replace("DESCRIBED", &slashed(&native("weivel_standard_described")))
         .replace("PROBE", &slashed(&native("weivel_standard_wire_probe")));
-    for (placeholder, file, declaration) in DECLARATIONS {
-        let path = declarations.join(file);
+    for (placeholder, file, declaration) in declarations() {
+        let path = written.join(file);
         std::fs::write(&path, declaration).expect("the declaration is written");
         text = text.replace(placeholder, &slashed(&path));
     }

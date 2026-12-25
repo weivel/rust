@@ -22,15 +22,6 @@ const SECRET_VARIABLE: &str = "WEIVEL_BENCHMARK_CROSS_PROCESS_SECRET";
 const SECRET_LENGTH: usize = 32;
 const RECORD_BOUND: Duration = Duration::from_secs(120);
 const POLL: Duration = Duration::from_millis(20);
-const PROBE_DECLARATION: &str = r#"{
-  "importName": "wire-contracts",
-  "version": "1.0.0",
-  "contracts": [
-    { "capability": "probe", "revision": 1, "description": "wire_probe_description" },
-    { "capability": "takes", "revision": 1, "description": "wire_takes_definition_description" }
-  ]
-}"#;
-
 /// One row's repetitions in nanoseconds, as a program printed them.
 type Repetitions = Vec<f64>;
 
@@ -42,6 +33,13 @@ fn kit_program() -> PathBuf {
     support::native_file(&format!(
         "cross-process/weivel-benchmark-cross-process{EXE_SUFFIX}"
     ))
+}
+
+/// The declaration of every contract the probe library describes, the standard's own.
+fn probe_declaration() -> Result<String, String> {
+    let path = support::repository_root().join("siblings/standard/test/wire/library.json");
+    fs::read_to_string(&path)
+        .map_err(|error| format!("{} could not be read: {error}", path.display()))
 }
 
 fn probe_library() -> PathBuf {
@@ -225,7 +223,7 @@ fn plan_of(run: &EngineRun, plugin: &EnginePlugin, crossing: &str) -> String {
 }
 
 fn lay_out(run: &EngineRun, plugin: &EnginePlugin, crossing: &str) -> Result<(), String> {
-    run.write("probe-contracts.json", PROBE_DECLARATION)?;
+    run.write("probe-contracts.json", &probe_declaration()?)?;
     run.write(
         &format!("{}/manifest.json", plugin.name),
         &manifest_of(plugin),
@@ -401,7 +399,7 @@ fn stand_in() -> Result<Repetitions, String> {
     let plugin = EnginePlugin {
         name: "beta",
         provides: &[],
-        consumes: &["probe"],
+        consumes: &["wire.probe"],
         probe: "standIn",
     };
     let crossing = format!(
@@ -509,8 +507,8 @@ pub fn measure_engine_rows() -> Vec<MeasuredRow> {
         .as_ref()
         .map(|kit| kit.callback.clone())
         .map_err(Clone::clone);
-    let run = called("run", &["probe", "takes"], "c");
-    let served = called("serve", &["probe"], "methods");
+    let run = called("run", &["wire.probe", "wire.takes-definition"], "c");
+    let served = called("serve", &["wire.probe"], "methods");
     let stand_in = stand_in();
     vec![
         engine_row("engine-stand-in", stand_in, &round_trip),

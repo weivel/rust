@@ -133,7 +133,6 @@ pub(crate) struct Description {
     pub(crate) blocking_count: usize,
     pub(crate) definitions: *const *const Description,
     pub(crate) definition_count: usize,
-    pub(crate) answered_by: Option<unsafe extern "C" fn() -> *const c_void>,
     pub(crate) borrowing: *const *const c_char,
     pub(crate) borrowing_count: usize,
     pub(crate) cancels: *const DescribedCancel,

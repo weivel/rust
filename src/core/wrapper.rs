@@ -48,7 +48,7 @@ pub enum FailureKind {
     CapacityUnanswered,
     /// A plugin's deactivate panicked or failed, and its release went on.
     PluginDeactivate,
-    /// A C library's binary could not be closed.
+    /// A library's binary could not be closed.
     LibraryUnload,
 }
 

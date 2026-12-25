@@ -60,7 +60,7 @@ impl Host {
     /// service: every plugin offered `id` shares one registration of the host's, which an activation plan counts as
     /// provided by the host, and each plugin that resolves it is answered the object offered to it, a plugin offered
     /// nothing under `id` nothing. Answers the offer; [`Answer::Mistake`] for a plugin the host does not hold, an id a
-    /// C library the host loaded declares or the host registered for every plugin, or one offered to `plugin`
+    /// library the host loaded declares or the host registered for every plugin, or one offered to `plugin`
     /// already; the core's refusal of the registration; [`Answer::Destroyed`] once the destroy has been called.
     pub fn offer_to_plugin(
         &self,

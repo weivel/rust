@@ -95,7 +95,7 @@ impl PluginRun {
         let mut scopes = PluginScopes::new(
             host.clone(),
             standard.service_ids().clone(),
-            Arc::new(standard.descriptions().clone()),
+            Arc::new(standard.contracts_reader().clone()),
             log.clone(),
         );
         scopes.ask_of(libraries);

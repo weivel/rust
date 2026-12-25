@@ -541,44 +541,36 @@ fn the_methods_a_plugin_offers_are_kept_no_longer_than_the_registration_they_wer
     host.destroy().wait();
 }
 
+/// The declaration of the standard's described library, as the standard at `standard` reads it.
+fn described_declaration(standard: &Path) -> crate::host::LibraryDeclaration {
+    let json = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("siblings/standard/test/described/library.json"),
+    )
+    .expect("the declaration reads");
+    crate::standard::Standard::load(standard)
+        .expect("the standard loads")
+        .read_library(&json)
+        .expect("the declaration is one the standard takes")
+}
+
 #[test]
 fn a_hold_made_through_a_context_is_let_go_of_after_the_host_let_go_of_that_context() {
-    use crate::host::{
-        FunctionKind, LibraryDeclaration, LibraryFunction, LibraryServiceDeclaration,
-    };
     let native = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("build")
         .join("native");
     let library = |name: &str| native.join(format!("{DLL_PREFIX}{name}{DLL_SUFFIX}"));
-    let check = crate::standard::StandardDescriptions::load(library("weivel_standard"))
-        .expect("the standard's checks load");
+    let reader = crate::standard::StandardContractsReader::load(library("weivel_standard"))
+        .expect("the standard's reader loads");
     let host = Host::create(
         &core_binary(),
         HostOptions {
             scheduler: HostScheduler::NoClock,
-            description_check: Some(Arc::new(check)),
+            contracts_reader: Some(Arc::new(reader)),
             ..HostOptions::default()
         },
     )
     .unwrap();
-    let declaration = LibraryDeclaration {
-        import_name: "described".to_owned(),
-        version: "1.0.0".to_owned(),
-        release: None,
-        services: vec![LibraryServiceDeclaration {
-            revision: 1,
-            id: "described-mirror".to_owned(),
-            functions: vec![LibraryFunction {
-                name: "definition".to_owned(),
-                symbol: "described_mirror_definition".to_owned(),
-                kind: FunctionKind::Definition,
-                context: 0,
-            }],
-            description: Some("described_mirror_description".to_owned()),
-            host_only: false,
-        }],
-        contracts: Vec::new(),
-    };
+    let declaration = described_declaration(&library("weivel_standard"));
     let _loaded = host
         .load_library(&library("weivel_standard_described"), &declaration)
         .expect("the described library loads");
@@ -808,42 +800,22 @@ fn a_definition_crossed_twice_is_one_stand_in_on_either_side_let_go_of_once_for_
 #[test]
 fn a_binarys_prepared_calls_are_released_at_its_unload_while_a_definition_of_it_lives_on() {
     use crate::host::description::{DescribedAnswer, Inputs, Value};
-    use crate::host::{
-        FunctionKind, LibraryDeclaration, LibraryFunction, LibraryServiceDeclaration,
-    };
     let native = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("build")
         .join("native");
     let library = |name: &str| native.join(format!("{DLL_PREFIX}{name}{DLL_SUFFIX}"));
-    let check = crate::standard::StandardDescriptions::load(library("weivel_standard"))
-        .expect("the standard's checks load");
+    let reader = crate::standard::StandardContractsReader::load(library("weivel_standard"))
+        .expect("the standard's reader loads");
     let host = Host::create(
         &core_binary(),
         HostOptions {
             scheduler: HostScheduler::NoClock,
-            description_check: Some(Arc::new(check)),
+            contracts_reader: Some(Arc::new(reader)),
             ..HostOptions::default()
         },
     )
     .unwrap();
-    let declaration = LibraryDeclaration {
-        import_name: "described".to_owned(),
-        version: "1.0.0".to_owned(),
-        release: None,
-        services: vec![LibraryServiceDeclaration {
-            revision: 1,
-            id: "described-mirror".to_owned(),
-            functions: vec![LibraryFunction {
-                name: "definition".to_owned(),
-                symbol: "described_mirror_definition".to_owned(),
-                kind: FunctionKind::Definition,
-                context: 0,
-            }],
-            description: Some("described_mirror_description".to_owned()),
-            host_only: false,
-        }],
-        contracts: Vec::new(),
-    };
+    let declaration = described_declaration(&library("weivel_standard"));
     let loaded = host
         .load_library(&library("weivel_standard_described"), &declaration)
         .expect("the described library loads");

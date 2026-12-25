@@ -11,7 +11,7 @@ use crate::core::{
     CoreBinary, CoreOptions, EdgeSource, ErrorSink, Failure, Handle, LogLevel, Manifest,
     ServiceOffer, ServiceWant,
 };
-use crate::host::{DescriptionCheck, Entry, Finished, Host, HostOptions, HostScheduler};
+use crate::host::{ContractsReader, Entry, Finished, Host, HostOptions, HostScheduler};
 use crate::standard::Json;
 use crate::timer::{ScheduledTask, Scheduler, TaskCallback};
 
@@ -162,7 +162,7 @@ impl DriverWorld {
     pub(crate) fn new(
         binary: &CoreBinary,
         core: CoreOptions,
-        description_check: Option<Arc<dyn DescriptionCheck>>,
+        contracts_reader: Option<Arc<dyn ContractsReader>>,
     ) -> Result<DriverWorld, DriverFailure> {
         let time = VirtualTime::default();
         let kept = Arc::new(Kept::default());
@@ -181,7 +181,7 @@ impl DriverWorld {
                         deadline.map_or(Json::Null, |at| Json::Number(at as f64)),
                     ]));
                 })),
-                description_check,
+                contracts_reader,
             },
         )
         .map_err(|answer| format!("the driver's host could not be created: {answer}"))?;

@@ -189,7 +189,7 @@ struct BoundInner {
     lies_in: Option<Arc<dyn std::any::Any + Send + Sync>>,
 }
 
-/// A C library's definition bound from its description at the load: one operation per function pointer of the
+/// A library's definition bound from its description at the load: one operation per function pointer of the
 /// definition that answers a status, each called by name with [`Inputs`] keyed by parameter name, its answers
 /// arriving as [`Value`](super::Value)s. Its releases are the binding's: every answer is released before its call
 /// answers but one carrying a definition, and a handle through its own release.
@@ -574,17 +574,15 @@ pub(crate) unsafe fn revision_at(address: usize) -> u32 {
 }
 
 /// What a contract's description asks: the operations of its first shape an implementation offers, in the
-/// description's order, its releases left out, since a later revision added the rest; the enums it lists; and the
-/// revision it states.
+/// description's order, its releases left out, since a later revision added the rest; and the enums it lists.
 pub(crate) struct ReadContract {
     pub(crate) operations: Vec<String>,
     pub(crate) enums: DescribedEnums,
-    pub(crate) revision: u32,
 }
 
 /// Reads the contract `described` describes.
 pub(crate) fn contract_of(described: &DescribedDefinition) -> Result<ReadContract, String> {
-    // SAFETY: the host's description check passed the description, from a library it holds open across this read.
+    // SAFETY: the host's reader passed the text, from a library it holds open across this read.
     let description =
         unsafe { reader::read(described.description_address()) }.map_err(|unreadable| {
             format!("the contract's description cannot be read: {unreadable:?}")
@@ -600,9 +598,5 @@ pub(crate) fn contract_of(described: &DescribedDefinition) -> Result<ReadContrac
         .filter(|operation| operation.returns == RETURNS_STATUS && operation.offset < first_shape)
         .map(|operation| operation.name.clone())
         .collect();
-    Ok(ReadContract {
-        operations,
-        enums,
-        revision: description.revision,
-    })
+    Ok(ReadContract { operations, enums })
 }

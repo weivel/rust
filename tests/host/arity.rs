@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 use weivel_rust::host::{BoundDefinition, DescribedAnswer, Inputs, Value};
 
-use crate::support::{description_of, shared_library, standard_descriptions};
+use crate::support::{description_of, shared_library, standard_contracts_reader};
 
 const STATUS_OK: i32 = 0;
 const STATUS_REFUSED: i32 = 3;
@@ -138,7 +138,7 @@ fn probe_address() -> usize {
 }
 
 fn bound_probe() -> BoundDefinition {
-    drop(standard_descriptions());
+    drop(standard_contracts_reader());
     let description = description_of(
         &shared_library("weivel_standard_wire_probe"),
         "wire_probe_description",

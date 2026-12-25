@@ -152,27 +152,13 @@ pub(crate) const EVERY_KIND_CROSSES_TO_A_RUST_PROVIDER: &str = r#"{
   }
 }"#;
 
-pub(crate) const LIBRARY_PUBLISHES_SUBSCRIPTIONS: &str = r#"{
-  "importName": "wire-contracts",
-  "version": "1.0.0",
-  "contracts": [{ "capability": "wire.subscriptions", "revision": 1, "description": "wire_subscriptions_description" }]
-}"#;
-
 pub(crate) const LIBRARY_PUBLISHES_THE_MIRROR: &str = r#"{
   "importName": "described-contracts",
   "version": "1.0.0",
+  "describedBy": "described_both_published_contracts",
   "contracts": [
-    { "capability": "described.mirroring", "revision": 1, "description": "described_mirror_description" },
-    { "capability": "described.walking", "revision": 1, "description": "described_walker_description" }
-  ]
-}"#;
-
-pub(crate) const LIBRARY_PUBLISHES_TWO_RELAYS: &str = r#"{
-  "importName": "stub-host-relay",
-  "version": "1.0.0",
-  "contracts": [
-    { "capability": "stub-host.relay", "revision": 1, "description": "stub_host_relay_description" },
-    { "capability": "stub-host.relay-second", "revision": 1, "description": "stub_host_relay_description" }
+    { "capability": "described.mirroring", "revision": 1 },
+    { "capability": "described.walking", "revision": 1 }
   ]
 }"#;
 
@@ -188,13 +174,13 @@ pub(crate) const TWO_CAPABILITIES_OF_ONE_EXPORT_ARE_EACH_SERVED: &str = r#"{
         "plugins": [{ "name": "alpha", "directory": "alpha", "manifest": "alpha/manifest.json", "scope": true }],
         "exports": [
           {
-            "capabilities": ["stub-host.relay", "stub-host.relay-second"],
+            "capabilities": ["stub-host.relay", "stub-host.relay-also"],
             "endpoint": "relay",
             "secret": "the-kit-secret-of-at-least-thirty-two-bytes"
           }
         ]
       },
-      "plugins": [{ "name": "alpha", "relay": "provides", "relayAlsoAs": "stub-host.relay-second" }],
+      "plugins": [{ "name": "alpha", "relay": "provides", "relayAlsoAs": "stub-host.relay-also" }],
       "readyAfter": "tick 1 first"
     },
     "stubHost": {
@@ -207,9 +193,9 @@ pub(crate) const TWO_CAPABILITIES_OF_ONE_EXPORT_ARE_EACH_SERVED: &str = r#"{
       {
         "name": "beta",
         "relay": "consumes",
-        "relayAlsoAs": "stub-host.relay-second",
+        "relayAlsoAs": "stub-host.relay-also",
         "activate": [
-          { "greetAs": { "capability": "stub-host.relay-second", "name": "beta" } },
+          { "greetAs": { "capability": "stub-host.relay-also", "name": "beta" } },
           { "greetAs": { "capability": "stub-host.relay", "name": "beta" } }
         ]
       }
@@ -221,7 +207,7 @@ pub(crate) const TWO_CAPABILITIES_OF_ONE_EXPORT_ARE_EACH_SERVED: &str = r#"{
       "equals": [
         "start",
         "open beta scoped",
-        "log beta info \"greeted hello beta from alpha as stub-host.relay-second\"",
+        "log beta info \"greeted hello beta from alpha as stub-host.relay-also\"",
         "log beta info \"greeted hello beta from alpha\"",
         "started 1",
         "outcome beta activated no-detail",

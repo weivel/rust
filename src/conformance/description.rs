@@ -1,5 +1,5 @@
-//! Drives a `description` vector: the standard's `described` library loaded through the host on the standard's
-//! description check, each holder a plugin opened with its activate left in flight, and every call made through the
+//! Drives a `description` vector: the standard's `described` library loaded through the host on the standard's reader,
+//! each holder a plugin opened with its activate left in flight, and every call made through the
 //! [`BoundDefinition`] the holder resolved, or one an answer carried and a step kept. A vector's JSON is translated
 //! into [`Value`]s by the kinds the description gives each, and every answer back, as the kit's
 //! `docs/vectors/layer/description.md` writes them.
@@ -12,11 +12,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::echo;
-use super::library::declaration_of;
+use super::library::{declaration_of, refused_at};
 use super::observations::Observer;
 use super::shapes::{self, DriverFailure, Members, texts_json};
 use super::world::{DriverWorld, InFlight, manifest};
-use crate::context::{ForeignObject, Object};
+use crate::context::Object;
 use crate::core::{Answer, EdgeSource, STATUS_MALFORMED, STATUS_OUT_OF_MEMORY, STATUS_REFUSED};
 use crate::host::description_abi::{
     KIND_ARRAY as ARRAY, KIND_BYTES as BYTES, KIND_F64 as F64, KIND_HANDLE as HANDLE,
@@ -27,7 +27,7 @@ use crate::host::{
     Answers, BoundDefinition, CallStatus, DescribedAnswer, DescribedCallError, DescribedHandle,
     Inputs, Layouts, LibraryDeclaration, LoadedLibrary, Tree, Value,
 };
-use crate::standard::Json;
+use crate::standard::{Json, StandardContractsReader};
 
 const COUNT_RELEASES: &str = "count_releases";
 
@@ -49,6 +49,7 @@ struct KeptDefinition {
 
 pub(crate) struct DescriptionRun {
     described_binary: PathBuf,
+    reader: StandardContractsReader,
     declaration: LibraryDeclaration,
     load: Option<Result<LoadedLibrary, Answer>>,
     answered_addresses: HashMap<String, usize>,
@@ -66,11 +67,13 @@ pub(crate) fn drive(
     given: &Members,
     world: &mut DriverWorld,
     described_binary: &Path,
+    reader: &StandardContractsReader,
 ) -> Result<DescriptionRun, DriverFailure> {
     let place = "the vector's given";
     shapes::refuse_unknown_keys(place, given, &["declaration", "holders", "steps"])?;
     let mut run = DescriptionRun {
         described_binary: described_binary.to_owned(),
+        reader: reader.clone(),
         declaration: declaration_of(place, shapes::object_at(place, given, "declaration")?)?,
         load: None,
         answered_addresses: HashMap::new(),
@@ -185,20 +188,8 @@ impl DescriptionRun {
             .host
             .load_library(&self.described_binary, &self.declaration);
         if load.is_ok() {
-            let definitions: Vec<_> = self
-                .declaration
-                .services
-                .iter()
-                .filter(|service| service.is_a_definition())
-                .collect();
-            let symbols: Vec<String> = definitions
-                .iter()
-                .map(|service| service.functions[0].symbol.clone())
-                .collect();
-            let addresses = echo::answered_addresses(&self.described_binary, &symbols)?;
-            for (service, address) in definitions.iter().zip(addresses) {
-                self.answered_addresses.insert(service.id.clone(), address);
-            }
+            self.answered_addresses =
+                echo::answered_addresses(&self.described_binary, &self.declaration, &self.reader)?;
         }
         self.load = Some(load);
         Ok(())
@@ -373,15 +364,9 @@ impl DescriptionRun {
     fn is_same_object(&self) -> bool {
         self.resolved.values().flatten().all(|(id, object)| {
             self.answered_addresses.get(id).is_none_or(|answered| {
-                let address = object
+                object
                     .downcast_ref::<BoundDefinition>()
-                    .map(BoundDefinition::address)
-                    .or_else(|| {
-                        object
-                            .downcast_ref::<ForeignObject>()
-                            .map(ForeignObject::address)
-                    });
-                address == Some(*answered)
+                    .is_some_and(|bound| bound.address() == *answered)
             })
         })
     }
@@ -428,6 +413,10 @@ impl DescriptionRun {
                     Some(Err(Answer::Mistake(_)))
                 )))
             }),
+        );
+        observers.insert(
+            "refusedAt",
+            Box::new(|_| Ok(Json::Text(refused_at(self.load.as_ref())))),
         );
         observers.insert(
             "got",

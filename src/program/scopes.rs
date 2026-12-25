@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::options::ProgramLog;
 use crate::context::Object;
 use crate::core::{ContractRevision, Handle};
-use crate::host::{BoundDefinition, DescriptionCheck, Host, LoadedLibrary, PluginOffer};
+use crate::host::{BoundDefinition, ContractsReader, Host, LoadedLibrary, PluginOffer};
 use crate::standard::{Scope, ScopeService, Scopes, StandardServiceIds};
 
 /// An offer a released scope withdraws before the scope is handed back.
@@ -104,7 +104,7 @@ fn revisions_of(members: &[ScopeMember]) -> Result<Vec<ContractRevision>, String
 pub(super) struct PluginScopes {
     host: Host,
     ids: StandardServiceIds,
-    check: Arc<dyn DescriptionCheck>,
+    check: Arc<dyn ContractsReader>,
     provider: Option<Scopes>,
     log: ProgramLog,
 }
@@ -128,14 +128,14 @@ fn is_standard_id(ids: &StandardServiceIds, id: &str) -> bool {
 }
 
 /// One further service judged before anything is offered, its definition bound through the description beside it once
-/// `check` alone passed that description, or why its plugin is refused; `provided_elsewhere` answers whether the
+/// `check` passed that description, or why its plugin is refused; `provided_elsewhere` answers whether the
 /// manifest of another plugin provides an id. A NULL or empty id, a NULL definition, an id given twice and an id a
 /// loaded library declares are each refused as the service is offered, so none is judged twice here.
 fn judged_further_service(
     ids: &StandardServiceIds,
     service: &ScopeService,
     provided_elsewhere: impl Fn(&str) -> bool,
-    check: &dyn DescriptionCheck,
+    check: &dyn ContractsReader,
 ) -> Result<ScopeMember, String> {
     if let Some(id) = &service.id {
         if is_standard_id(ids, id) {
@@ -168,7 +168,7 @@ impl PluginScopes {
     pub(super) fn new(
         host: Host,
         ids: StandardServiceIds,
-        check: Arc<dyn DescriptionCheck>,
+        check: Arc<dyn ContractsReader>,
         log: ProgramLog,
     ) -> PluginScopes {
         PluginScopes {
@@ -180,7 +180,7 @@ impl PluginScopes {
         }
     }
 
-    /// Asks every scope of the first of `libraries` that serves a described `weivel.scope`.
+    /// Asks every scope of the first of `libraries` that serves `weivel.scope`.
     pub(super) fn ask_of(&mut self, libraries: &[LoadedLibrary]) {
         self.provider = libraries
             .iter()
@@ -190,7 +190,7 @@ impl PluginScopes {
 
     /// Opens the scope of `plugin`, whose manifest the plan names `manifest`, and offers each definition it answers
     /// to that plugin alone: the four under the standard's id for each, then each further service under its own id
-    /// once the standard's check alone passed its description; with no provider, it offers nothing. An id
+    /// once the standard's check passed its description; with no provider, it offers nothing. An id
     /// `provided_elsewhere` answers another plugin's manifest provides is refused. A scope refused, or one whose
     /// definitions cannot be offered, answers why; one offered in part has every offer withdrawn and is freed again
     /// before it answers.
@@ -314,12 +314,15 @@ mod tests {
 
     struct NothingChecked;
 
-    impl DescriptionCheck for NothingChecked {
-        fn check(&self, _: &DescribedDefinition) -> Result<(), Answer> {
-            unreachable!("a further service is never held to its answered_by")
+    impl ContractsReader for NothingChecked {
+        fn read(
+            &self,
+            _: &std::ffi::CStr,
+        ) -> Result<Box<dyn crate::host::LibraryContracts>, Answer> {
+            unreachable!("no library is loaded here")
         }
 
-        fn check_alone(&self, _: &DescribedDefinition) -> Result<(), Answer> {
+        fn check_description(&self, _: &DescribedDefinition) -> Result<(), Answer> {
             unreachable!("a service with no definition binds nothing")
         }
     }

@@ -110,22 +110,33 @@ impl BareEcho {
     }
 }
 
+/// `echo_answer`, declared by hand from `echo.h`.
+#[repr(C)]
+struct EchoAnswer {
+    size: u32,
+    bytes: *const u8,
+    length: usize,
+}
+
+type AnswerEcho = unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut EchoAnswer) -> i32;
+type ReleaseAnswer = unsafe extern "C" fn(*mut c_void, *mut EchoAnswer);
+
 /// `echo_definition`'s head, declared by hand from `echo.h`: its `size`, its context and the two operations a call
 /// makes.
 #[repr(C)]
 struct EchoDefinitionHead {
     size: u32,
     context: *mut c_void,
-    echo: unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut *mut u8, *mut usize) -> i32,
-    release: unsafe extern "C" fn(*mut c_void, *mut u8),
+    echo: AnswerEcho,
+    release: ReleaseAnswer,
 }
 
 /// The echo definition's `echo` and `release`, read out of its struct once, before any timed call, from a binary
 /// its [`BareEcho`] keeps open.
 pub(crate) struct DefinitionEcho<'a> {
     context: *mut c_void,
-    echo: unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut *mut u8, *mut usize) -> i32,
-    release: unsafe extern "C" fn(*mut c_void, *mut u8),
+    echo: AnswerEcho,
+    release: ReleaseAnswer,
     _open: &'a BareEcho,
 }
 
@@ -157,24 +168,19 @@ impl DefinitionEcho<'_> {
     /// Calls `echo` with `input` and releases its answer through the definition's `release`, answering the status
     /// and how many bytes it answered.
     pub(crate) fn echo(&self, input: &[u8]) -> (i32, usize) {
-        let mut output: *mut u8 = std::ptr::null_mut();
-        let mut length = 0usize;
-        // SAFETY: the binary is open while the `BareEcho` this borrows lives, the input lives across the call, and the
-        // out pointers are this call's own.
-        let status = unsafe {
-            (self.echo)(
-                self.context,
-                input.as_ptr(),
-                input.len(),
-                &mut output,
-                &mut length,
-            )
+        let mut answer = EchoAnswer {
+            size: size_of::<EchoAnswer>() as u32,
+            bytes: std::ptr::null(),
+            length: 0,
         };
-        if !output.is_null() {
-            // SAFETY: the body the definition answered, released once, through the definition.
-            unsafe { (self.release)(self.context, output) };
+        // SAFETY: the binary is open while the `BareEcho` this borrows lives, the input lives across the call, and the
+        // answer is this call's own, released once, through the definition.
+        unsafe {
+            let status = (self.echo)(self.context, input.as_ptr(), input.len(), &mut answer);
+            let length = answer.length;
+            (self.release)(self.context, &mut answer);
+            (status, length)
         }
-        (status, length)
     }
 }
 

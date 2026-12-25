@@ -1,4 +1,4 @@
-//! A described C library bound from its folder on a host of its own.
+//! A described library bound from its folder on a host of its own.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ pub struct DescribedLibraryOptions {
     pub standard_library: PathBuf,
 }
 
-/// A C library [`described_library`] loaded, until it is closed or dropped.
+/// A library [`described_library`] loaded, until it is closed or dropped.
 pub struct DescribedLibrary {
     host: Host,
     described: BTreeMap<String, BoundDefinition>,
@@ -95,15 +95,15 @@ fn host_checked_by(standard: &Standard, core_library: &Path) -> Result<Host, Tes
     Host::create(
         &core,
         HostOptions {
-            description_check: Some(Arc::new(standard.descriptions().clone())),
+            contracts_reader: Some(Arc::new(standard.contracts_reader().clone())),
             ..HostOptions::default()
         },
     )
     .map_err(|answer| TestingFailure::new(format!("The host could not be made: {answer}")))
 }
 
-/// Loads the C library in `directory`, its one binary beside its `library.json`, on a host of its own given the
-/// standard's description check, so a test calls any described library's operations with no binding written by hand.
+/// Loads the library in `directory`, its one binary beside its `library.json`, on a host of its own given the
+/// standard's reader, so a test calls any described library's operations with no binding written by hand.
 ///
 /// Answers a failure naming the declaration the standard refuses or that cannot be read, a folder holding no binary,
 /// a core or standard that cannot be loaded, and every refusal of [`Host::load_library`], the host destroyed again.

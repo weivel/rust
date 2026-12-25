@@ -84,7 +84,7 @@ fn outlined(node: &Tree, depth: f64) -> Tree {
     Tree::Record(copied)
 }
 
-/// The mirror's operations by name: each answers from its inputs alone, as the C library does.
+/// The mirror's operations by name: each answers from its inputs alone, as the library does.
 pub fn mirror_methods() -> Methods {
     Methods::new()
         .with("negate", |arguments| {
@@ -190,7 +190,7 @@ struct Walks {
     next: u64,
 }
 
-/// The counter the walker lends, one for every loan, as the C library's is one static definition.
+/// The counter the walker lends, one for every loan, as the library's is one static definition.
 fn counter_methods() -> Methods {
     Methods::new()
         .with("add", |arguments| {

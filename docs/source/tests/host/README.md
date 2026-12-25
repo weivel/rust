@@ -1,4 +1,4 @@
-The `host` module's tests beside the layer suite: plugins across the plugin seam, C libraries and their descriptions, and a release or the destroy racing an activate, a settling or an open.
+The `host` module's tests beside the layer suite: plugins across the plugin seam, libraries and their descriptions, and a release or the destroy racing an activate, a settling or an open.
 
 <!-- generated: source-children -->
 - [arity.rs](../../../../tests/host/arity.rs) - operations of eleven and eight parameters called through a definition bound from the standard's wire probe contract

@@ -1,16 +1,18 @@
-//! Registers plugins written in Rust, activates, verifies and releases them, offers host services, loads C libraries
+//! Registers plugins written in Rust, activates, verifies and releases them, offers host services, loads libraries
 //! as host services, loads plugins across the plugin seam, and destroys them with the core, as the core's
 //! `docs/contract/host.md` asks of a language's `host` module.
 //!
 //! [`Host::register`] registers a plugin from a manifest value and an [`Entry`]; [`Host::activate`] asks the core for
 //! the plan and starts each plugin in its order without waiting for one before the next; [`Host::verify`],
 //! [`Host::release`] and [`Host::destroy`] follow the contract's order of a verification, a release and a destroy.
-//! [`Host::register_host_service`] offers a service of the host's own, [`Host::load_library`] a C library's services,
-//! each described definition as the [`BoundDefinition`] bound from its description, and [`Host::load_entry`] a plugin
+//! [`Host::register_host_service`] offers a service of the host's own, [`Host::load_library`] a library's services,
+//! each definition as the [`BoundDefinition`] bound from what the library's text says of it, and [`Host::load_entry`] a plugin
 //! built as a library of its own, reached through the plugin seam's C tables.
 
 #[forbid(unsafe_code)]
 mod activation;
+#[forbid(unsafe_code)]
+mod contracts;
 #[forbid(unsafe_code)]
 mod declaration;
 pub(crate) mod description;
@@ -33,8 +35,10 @@ mod services;
 mod state;
 
 pub use crate::core::{DescribedDefinition, LibraryBytes};
+pub use contracts::{ContractsReader, LibraryContracts, ReadLibraryContract};
 pub use declaration::{
-    FunctionKind, LibraryContract, LibraryDeclaration, LibraryFunction, LibraryServiceDeclaration,
+    LibraryContract, LibraryDeclaration, LibraryFunction, LibraryMadeAtRunTime,
+    LibraryServiceDeclaration,
 };
 pub use description::{
     Answers, BoundDefinition, CallStatus, DescribedAnswer, DescribedCallError, DescribedHandle,
@@ -46,8 +50,7 @@ pub(crate) use description::{
     bind_described_carried, revision_at,
 };
 pub use entry::{
-    Activation, ActivationState, DescriptionCheck, Entry, Finished, HostOptions, HostScheduler,
-    Outcome,
+    Activation, ActivationState, Entry, Finished, HostOptions, HostScheduler, Outcome,
 };
 pub use libraries::{LibraryAnswer, LibraryService, LibraryServiceFunction, LoadedLibrary};
 pub use methods::{Method, MethodResult, Methods, methods_of};

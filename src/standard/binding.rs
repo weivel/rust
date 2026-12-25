@@ -6,18 +6,19 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
-use super::description::{StandardDescriptions, StandardRefusal};
+use super::contracts::{StandardContractsReader, StandardRefusal};
+use super::declared::{DeclaredFunction, DeclaredLibrary};
 use super::events::StandardEvents;
 use super::json::StandardJson;
 use super::wire::StandardWire;
 use crate::core::binary::SharedLibrary;
 use crate::core::{LoadFailure, Manifest, manifest_at};
 use crate::host::{
-    FunctionKind, LibraryContract, LibraryDeclaration, LibraryFunction, LibraryServiceDeclaration,
+    LibraryContract, LibraryDeclaration, LibraryFunction, LibraryMadeAtRunTime,
+    LibraryServiceDeclaration,
 };
 
 const STATUS_OK: c_int = 0;
-const FUNCTION_DEFINITION: u32 = 3;
 
 /// `weivel_strings`, declared by hand from the core's `core.h`.
 #[repr(C)]
@@ -41,48 +42,6 @@ pub(crate) struct Validation {
     pub(crate) paths: Strings,
     pub(crate) refusal: StandardRefusal,
     pub(crate) storage: *mut c_void,
-}
-
-/// `weivel_standard_library_function`, declared by hand from `library.h`.
-#[repr(C)]
-pub(crate) struct DeclaredFunction {
-    pub(crate) name: *const c_char,
-    pub(crate) symbol: *const c_char,
-    pub(crate) kind: u32,
-    pub(crate) context: u32,
-}
-
-/// `weivel_standard_library_service`, declared by hand from `library.h`.
-#[repr(C)]
-pub(crate) struct DeclaredService {
-    pub(crate) id: *const c_char,
-    pub(crate) functions: *const DeclaredFunction,
-    pub(crate) function_count: usize,
-    pub(crate) revision: u32,
-    pub(crate) host_only: u32,
-}
-
-/// `weivel_standard_library_contract`, declared by hand from `library.h`.
-#[repr(C)]
-pub(crate) struct DeclaredContract {
-    pub(crate) capability: *const c_char,
-    pub(crate) description: *const c_char,
-    pub(crate) revision: u32,
-}
-
-/// `weivel_standard_library`, declared by hand from `library.h`.
-#[repr(C)]
-pub(crate) struct DeclaredLibrary {
-    pub(crate) size: u32,
-    pub(crate) import_name: *const c_char,
-    pub(crate) version: *const c_char,
-    pub(crate) release: *const c_char,
-    pub(crate) services: *const DeclaredService,
-    pub(crate) service_count: usize,
-    pub(crate) storage: *mut c_void,
-    pub(crate) descriptions: *const *const c_char,
-    pub(crate) contracts: *const DeclaredContract,
-    pub(crate) contract_count: usize,
 }
 
 type LoadManifest = unsafe extern "C" fn(
@@ -170,13 +129,13 @@ impl fmt::Display for StandardRefused {
 impl std::error::Error for StandardRefused {}
 
 /// The standard, bound from its shared binary: its manifest loader, its library declaration reader, its service ids,
-/// its JSON reader and its description checks. Cloning it shares the binding.
+/// its JSON reader and its reader of the text a library carries. Cloning it shares the binding.
 #[derive(Clone)]
 pub struct Standard {
     functions: Arc<StandardFunctions>,
     service_ids: StandardServiceIds,
     json: StandardJson,
-    descriptions: StandardDescriptions,
+    contracts_reader: StandardContractsReader,
     events: StandardEvents,
     wire: StandardWire,
 }
@@ -300,14 +259,14 @@ impl Standard {
         let path = path.as_ref();
         let library = SharedLibrary::open(path).ok_or(LoadFailure::NotALibrary)?;
         let service_ids = service_ids(&library)?;
-        let descriptions = StandardDescriptions::load(path)?;
+        let contracts_reader = StandardContractsReader::load(path)?;
         Ok(Standard {
             functions: Arc::new(functions_of(library)?),
             service_ids,
             json: StandardJson::load(path)?,
-            events: StandardEvents::load(path, &descriptions)?,
+            events: StandardEvents::load(path, &contracts_reader)?,
             wire: StandardWire::load(path)?,
-            descriptions,
+            contracts_reader,
         })
     }
 
@@ -331,9 +290,9 @@ impl Standard {
         &self.wire
     }
 
-    /// The standard's description checks, the description check a host takes.
-    pub fn descriptions(&self) -> &StandardDescriptions {
-        &self.descriptions
+    /// The standard's reader of the text a library carries its contracts in, as a host takes one.
+    pub fn contracts_reader(&self) -> &StandardContractsReader {
+        &self.contracts_reader
     }
 
     /// Validates a JSON manifest by the standard's schema and its rules, and reads it only when it is valid, as
@@ -391,21 +350,10 @@ impl Standard {
         answer
     }
 
-    /// Reads a C library's declaration and checks it by the declaration's rules, as `weivel_standard_read_library`
+    /// Reads a library's declaration and checks it by the declaration's rules, as `weivel_standard_read_library`
     /// does; answers the first field that breaks one.
     pub fn read_library(&self, json: &[u8]) -> Result<LibraryDeclaration, StandardRefused> {
-        let mut declared = DeclaredLibrary {
-            size: size_of::<DeclaredLibrary>() as u32,
-            import_name: std::ptr::null(),
-            version: std::ptr::null(),
-            release: std::ptr::null(),
-            services: std::ptr::null(),
-            service_count: 0,
-            storage: std::ptr::null_mut(),
-            descriptions: std::ptr::null(),
-            contracts: std::ptr::null(),
-            contract_count: 0,
-        };
+        let mut declared = DeclaredLibrary::empty();
         let mut refusal = empty_refusal();
         let functions = &self.functions;
         // SAFETY: the document is lent for the call, and the declaration and the refusal are the crate's own.
@@ -435,40 +383,46 @@ impl Standard {
 /// # Safety
 /// `declared` was filled by the standard, and everything it points at lives for the call.
 unsafe fn declaration_of(declared: &DeclaredLibrary) -> LibraryDeclaration {
-    // SAFETY: as the caller promised.
-    let services = unsafe { elements(declared.services, declared.service_count) };
-    // SAFETY: the descriptions run beside the services, or are NULL.
-    let descriptions = unsafe { elements(declared.descriptions, declared.service_count) };
+    // SAFETY: as the caller promised, for each list here.
+    let (services, contracts, made) = unsafe {
+        (
+            elements(declared.services, declared.service_count),
+            elements(declared.contracts, declared.contract_count),
+            elements(declared.made_at_run_time, declared.made_at_run_time_count),
+        )
+    };
     LibraryDeclaration {
         import_name: text_at(declared.import_name),
         version: text_at(declared.version),
         release: optional_text_at(declared.release),
         services: services
             .iter()
-            .enumerate()
-            .map(|(index, service)| LibraryServiceDeclaration {
+            .map(|service| LibraryServiceDeclaration {
                 id: text_at(service.id),
                 // SAFETY: as above.
                 functions: unsafe { elements(service.functions, service.function_count) }
                     .iter()
                     .map(function_of)
                     .collect(),
-                description: descriptions
-                    .get(index)
-                    .and_then(|symbol| optional_text_at(*symbol)),
                 revision: service.revision,
                 host_only: service.host_only != 0,
             })
             .collect(),
-        // SAFETY: as above.
-        contracts: unsafe { elements(declared.contracts, declared.contract_count) }
+        contracts: contracts
             .iter()
             .map(|contract| LibraryContract {
                 capability: text_at(contract.capability),
-                description: text_at(contract.description),
                 revision: contract.revision,
             })
             .collect(),
+        made_at_run_time: made
+            .iter()
+            .map(|made| LibraryMadeAtRunTime {
+                id: text_at(made.id),
+                revision: made.revision,
+            })
+            .collect(),
+        described_by: optional_text_at(declared.described_by),
     }
 }
 
@@ -476,11 +430,6 @@ fn function_of(function: &DeclaredFunction) -> LibraryFunction {
     LibraryFunction {
         name: text_at(function.name),
         symbol: text_at(function.symbol),
-        kind: if function.kind == FUNCTION_DEFINITION {
-            FunctionKind::Definition
-        } else {
-            FunctionKind::Bytes
-        },
         context: function.context,
     }
 }

@@ -10,10 +10,10 @@ rustup, CMake 3.15 or later and a C compiler are the prerequisites and nothing e
 `repo.json` pins the core, the standard and the conformance kit by commit, and the build reads them from
 `siblings/core`, `siblings/standard` and `siblings/conformance`: CI checks them out there, and locally each is a link
 to, or a clone of, a checkout at the pinned commit. `scripts/native` is a binary crate of the workspace that builds the
-core's shared library, its `echo` test library and its `layouts` program, the standard's shared library, its
-`described` test library and its `layouts` program, and the kit's `stub-host`, configured as a project of its own
+core's shared library and its `layouts` program, the standard's shared library, its `described` and `echo` test
+libraries, its library of the wire's contracts and its `layouts` program, and the kit's `stub-host`, configured as a project of its own
 against the standard and the core siblings, with CMake in Release, then builds the test plugins under `tests/plugins`
-with Cargo, and gathers all of them into `build/native`, `stub-host` with the kit's four declarations of it beside it
+with Cargo, and gathers all of them into `build/native`, `stub-host` with the kit's declarations of it beside it
 in `build/native/stub-host`, where the tests find them. A test
 that finds one missing says to run `scripts/native` first. The layer suite reads the kit's vectors from `siblings/conformance/vectors/layer`.
 

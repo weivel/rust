@@ -39,7 +39,7 @@ impl HostService {
 impl Host {
     /// Registers a service the host itself supplies under `WEIVEL_HOST`: an activation plan counts it as provided by
     /// the host, and a consumer resolving it receives `service` itself. Answers the registration; [`Answer::Mistake`]
-    /// for an id a C library the host loaded declares or the host offers to plugins one by one; the core's refusal;
+    /// for an id a library the host loaded declares or the host offers to plugins one by one; the core's refusal;
     /// [`Answer::Destroyed`] once the destroy has been called.
     pub fn register_host_service(&self, id: &str, service: Object) -> Result<HostService, Answer> {
         if self.shared.offered().contains_key(id) {
@@ -69,7 +69,7 @@ impl Host {
                 let mut records = shared.records();
                 if records.libraries.iter().any(|library| library.declares(id)) {
                     return Err(Answer::Mistake(format!(
-                        "the service id {id} is declared by a C library the host has loaded"
+                        "the service id {id} is declared by a library the host has loaded"
                     )));
                 }
                 change_count(&mut records.host_service_claims, id, true);

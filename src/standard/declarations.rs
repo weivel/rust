@@ -1,16 +1,16 @@
 //! What the crate declares by hand of the standard's headers, described so a test can hold it to the C compiler: the
 //! layout of every struct of `description.h` and `value.h` the description binder reads and writes, of the
-//! `weivel_standard_refusal` the description checks fill, and of the validation and library declaration the
+//! `weivel_standard_refusal` the checks fill, of a contract read from a text, and of the validation and library declaration the
 //! manifest loader and the library reader fill, and of every struct of `wire_engine.h` and `wire_driver.h` the crossing
 //! glue hands the wire's driver and engine.
 
 use std::mem::offset_of;
 
-use super::binding::{
-    DeclaredContract, DeclaredFunction, DeclaredLibrary, DeclaredService, Validation,
-    ValidationOptions,
+use super::binding::{Validation, ValidationOptions};
+use super::contracts::{ContractEntry, StandardRefusal};
+use super::declared::{
+    DeclaredContract, DeclaredFunction, DeclaredLibrary, DeclaredMade, DeclaredService,
 };
-use super::description::StandardRefusal;
 use super::wire::{
     DriverCallbacks, DriverCapability, DriverOptions, EngineFunctions, EngineProvider, HostExport,
 };
@@ -91,12 +91,20 @@ fn reader_layouts() -> Vec<StructLayout> {
             id as "id", functions as "functions", function_count as "function_count", revision as "revision", host_only as "host_only",
         }),
         named_layout!(DeclaredContract as "weivel_standard_library_contract" {
-            capability as "capability", description as "description", revision as "revision",
+            capability as "capability", revision as "revision",
+        }),
+        named_layout!(DeclaredMade as "weivel_standard_library_made" {
+            id as "id", revision as "revision",
+        }),
+        named_layout!(ContractEntry as "weivel_standard_contract" {
+            id as "id", revision as "revision", table as "table", answered_by as "answered_by",
+            description as "description",
         }),
         named_layout!(DeclaredLibrary as "weivel_standard_library" {
             size as "size", import_name as "import_name", version as "version", release as "release",
             services as "services", service_count as "service_count", storage as "storage",
-            descriptions as "descriptions", contracts as "contracts", contract_count as "contract_count",
+            contracts as "contracts", contract_count as "contract_count", described_by as "described_by",
+            made_at_run_time as "made_at_run_time", made_at_run_time_count as "made_at_run_time_count",
         }),
     ]
 }
@@ -139,7 +147,7 @@ fn description_layouts() -> Vec<StructLayout> {
             size as "size", definition as "definition", types as "types", type_count as "type_count",
             enums as "enums", enum_count as "enum_count", operations as "operations",
             operation_count as "operation_count", blocking as "blocking", blocking_count as "blocking_count",
-            definitions as "definitions", definition_count as "definition_count", answered_by as "answered_by",
+            definitions as "definitions", definition_count as "definition_count",
             borrowing as "borrowing", borrowing_count as "borrowing_count", cancels as "cancels",
             cancel_count as "cancel_count", revision as "revision",
         }),

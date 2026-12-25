@@ -14,7 +14,7 @@ fn the_pinned_core_loads_with_every_function() {
 
 #[test]
 fn a_library_that_lacks_a_function_is_answered_naming_the_first_missing() {
-    let failure = CoreBinary::load(shared_library("echo"))
+    let failure = CoreBinary::load(shared_library("weivel_standard_echo"))
         .expect_err("echo exports none of the core's functions");
     assert_eq!(
         failure,

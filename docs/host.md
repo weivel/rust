@@ -1,6 +1,6 @@
 # `host`
 
-Registers plugins written in Rust, activates, verifies and releases them, offers host services, loads C libraries as
+Registers plugins written in Rust, activates, verifies and releases them, offers host services, loads libraries as
 host services, loads plugins built as libraries of their own across the plugin seam, and destroys them with the core,
 as the core's `docs/contract/host.md` asks of a language's `host` module. Its files are listed in
 [its source doc](source/src/host/README.md).
@@ -40,36 +40,36 @@ behind the release's events. A release asked for from another thread while the p
 returned, or while a settled activate is being verified or quarantined, waits for that to end, so no deactivate runs
 before its activate and an outcome already settling is never answered `Released`. `Host::destroy` releases every
 plugin it opened in the reverse of the order it opened them, one whose activate is in flight included, waits for
-every open, settling and release under way, closes every C library to calls, then disarms the timer, destroys the
+every open, settling and release under way, closes every library to calls, then disarms the timer, destroys the
 core and joins the system scheduler's thread when the host made one; every call after it answers `Destroyed` quietly.
 `Host::ledger` answers the core's ledger, and the options' timer observer sees each move of the timer.
 
-## Host services and C libraries
+## Host services and libraries
 
 `Host::register_host_service` registers an object of the host's own under `WEIVEL_HOST`, refused as the caller's
-mistake for an id a loaded C library declares or the host offers plugins one by one. `Host::offer_to_plugin` offers
+mistake for an id a loaded library declares or the host offers plugins one by one. `Host::offer_to_plugin` offers
 an object to one registered plugin alone: every plugin offered an id shares one registration of the host's, which an
 activation plan counts as provided by the host, and each plugin that resolves it is answered the object offered to
 it, a plugin offered nothing under the id nothing, as the get of an unregistered id answers; the last `PluginOffer`
 of an id withdrawn unregisters the registration. `Host::service_registered_by` answers the object one plugin itself
-registered under an id, never a registration of another plugin or of the host. `Host::load_library` loads a C library from a `LibraryDeclaration`,
+registered under an id, never a registration of another plugin or of the host. `Host::load_library` loads a library from a `LibraryDeclaration`,
 which the caller builds, and the library's path. A service of bytes functions is registered as a `LibraryService`,
 whose `call` lends the input for the call and answers the library's bytes in place as `LibraryBytes`, and whose
 `function` finds one function by name once for a caller that calls it again and again, released through
-the library's release symbol when dropped and keeping the binary open until then, so there is no copy. A definition
-service declaring no description is registered awaiting releases as a `ForeignObject` carrying the very address its symbol answered, called
-once at the load; a definition answering NULL, or a struct whose `size` is below `2 * sizeof(void *)`, refuses the
-load as the caller's mistake. A service that declares a `description` loads only on a host given a description check
-in `HostOptions`, which `standard::StandardDescriptions` provides: `weivel_standard_description_check`, then
-`weivel_standard_description_answers` with the definition, each refusal the caller's mistake. A described definition is
-registered awaiting releases as the `BoundDefinition` bound from its description, standing for the very address its
-symbol answered, as [descriptions.md](descriptions.md) states. `Host::load_library_withholding` loads a library the
+the library's release symbol when dropped and keeping the binary open until then, so there is no copy. A service that
+lists no function is a definition. What a library's definitions and contracts are stands in a text it carries, answered
+by the function its declaration names in `described_by`, and such a library loads only on a host given a
+`ContractsReader` in `HostOptions`, which `standard::StandardContractsReader` provides. The text is read and compared
+with the declaration, the function it names for each definition called once and what it answered compared with the text,
+then the release symbol and the bytes functions are looked up, each fault the caller's mistake. A definition is
+registered awaiting releases as the `BoundDefinition` bound from its text, standing for the very address its function
+answered, as [descriptions.md](descriptions.md) states. `Host::load_library_withholding` loads a library the
 same way but registers none of the ids it names, so only its caller reaches them, through `LoadedLibrary::described`
 or `LoadedLibrary::services`, as a host program binds `weivel.host` and `weivel.scope` for itself. An id declared
 twice, or registered under the host already by a plugin, another live library or the host itself, refuses the load.
 
-Each contract a declaration publishes is checked by the host's description check and published to the plugins' contexts
-until the library's unload, and a declaration of contracts alone registers nothing. A plugin's provide of a capability
+Each contract a declaration publishes is published to the plugins' contexts until the library's unload,
+and a declaration of contracts alone registers nothing. A plugin's provide of a capability
 whose contract is published is refused before the core is asked, as `Answer::ContractMismatch`, code
 `contract-mismatch`, naming the first operation the contract's description lists that the implementation does not offer,
 a release, an operation answering nothing, never being one to offer. The operations an implementation offers are a
@@ -79,8 +79,7 @@ and `Context::capability_enums` answers them by name, as `Context::enums_of` ans
 plugin in process or across the seam alike. A contract published for a capability another live library publishes one for
 refuses the load.
 
-A service or a contract declared at another `revision` than its description states refuses the load, and a provide owes
-the operations of its contract's first shape alone, since a later revision added the rest.
+A provide owes the operations of its contract's first shape alone, since a later revision added the rest.
 
 `Host::unload_library` releases every handle its bound definitions answered and every answer carrying a definition
 that nobody released, while the binary is still mapped, closes the library to calls at once, so a later call through its bytes service answers
@@ -119,7 +118,7 @@ alone, so one made while the plugin's context lived is let go of after the host 
 A plugin's object that is a `Methods` crosses with its names, told to the host through `offer_methods` before it is
 registered or provided, so the host's `ForeignObject` for it offers each, a call back across the seam to the plugin's
 object by its address through its context. A `BoundDefinition` a plugin bound from C crosses with its description,
-told through `offer_definition` before it is provided, which the host checks with its own description check and binds,
+told through `offer_definition` before it is provided, which the host checks with its own reader and binds,
 so the capability's contract holds it as any bound definition. That binding is a crossing as a tree's is: the plugin
 keeps the definition, and its entry stays loaded, until the host lets go of the binding, and once the host releases the
 plugin a call through it answers `Unloaded` and what was got through it is released while the plugin is still mapped.

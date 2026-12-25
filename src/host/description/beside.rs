@@ -9,7 +9,7 @@ use super::definition::{Binding, BoundDefinition, Environment};
 use super::holdings::KeptAnswer;
 use super::reader;
 use crate::core::{Answer, DescribedDefinition};
-use crate::host::DescriptionCheck;
+use crate::host::ContractsReader;
 
 struct UnboundInner {
     definition: usize,
@@ -19,9 +19,8 @@ struct UnboundInner {
     keeper: OnceLock<Arc<KeptAnswer>>,
 }
 
-/// A definition an answer carried beside its description, bound by [`UnboundDefinition::bind`] once the standard's
-/// check passed that description, its `answered_by` never read, since no function answers a definition made at run
-/// time. It lives, as everything bound of it does, as long as the answer that carried it. Cloning it shares it.
+/// A definition an answer carried beside its description, bound by [`UnboundDefinition::bind`] once the
+/// standard's check passed that description. It lives, as everything bound of it does, as long as the answer that carried it. Cloning it shares it.
 #[derive(Clone)]
 pub struct UnboundDefinition {
     inner: Arc<UnboundInner>,
@@ -104,9 +103,9 @@ impl UnboundDefinition {
         self.inner.description != 0
     }
 
-    /// Checks its description by `check` alone, then binds it through that description, answering what stood in
+    /// Has `reader` check its description, then binds it through that description, answering what stood in
     /// the way when it cannot.
-    pub fn bind(&self, check: &dyn DescriptionCheck) -> Result<BoundDefinition, UnboundRefusal> {
+    pub fn bind(&self, reader: &dyn ContractsReader) -> Result<BoundDefinition, UnboundRefusal> {
         let inner = &self.inner;
         if !self.is_described() {
             return Err(UnboundRefusal::Undescribed);
@@ -120,8 +119,8 @@ impl UnboundDefinition {
             .mapping
             .hold()
             .ok_or(UnboundRefusal::AnswerEnded)?;
-        check
-            .check_alone(&DescribedDefinition::pair(
+        reader
+            .check_description(&DescribedDefinition::pair(
                 inner.description,
                 inner.definition,
             ))
@@ -300,7 +299,6 @@ mod tests {
             blocking_count: 0,
             definitions: std::ptr::null(),
             definition_count: 0,
-            answered_by: None,
             borrowing: std::ptr::null(),
             borrowing_count: 0,
             cancels: std::ptr::null(),
@@ -390,7 +388,7 @@ mod tests {
                     std::env::consts::DLL_PREFIX,
                     std::env::consts::DLL_SUFFIX
                 ));
-            crate::standard::StandardDescriptions::load(standard).expect("the standard loads");
+            crate::standard::StandardContractsReader::load(standard).expect("the standard loads");
         });
     }
 
@@ -422,12 +420,15 @@ mod tests {
         checked: Mutex<Vec<usize>>,
     }
 
-    impl DescriptionCheck for Check {
-        fn check(&self, _: &DescribedDefinition) -> Result<(), Answer> {
-            unreachable!("a definition described beside it is never held to its answered_by")
+    impl ContractsReader for Check {
+        fn read(
+            &self,
+            _: &std::ffi::CStr,
+        ) -> Result<Box<dyn crate::host::LibraryContracts>, Answer> {
+            unreachable!("no library is loaded here")
         }
 
-        fn check_alone(&self, described: &DescribedDefinition) -> Result<(), Answer> {
+        fn check_description(&self, described: &DescribedDefinition) -> Result<(), Answer> {
             self.checked
                 .lock()
                 .expect("the check's record")

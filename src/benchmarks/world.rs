@@ -1,5 +1,5 @@
 //! The host a benchmark runs in, composed as a program composes one: its timer armed on the system scheduler, the
-//! standard's description check, the C libraries a benchmark loads, and a provider and a consumer activated in it.
+//! standard's reader of a library's text, the libraries a benchmark loads, and a provider and a consumer activated in it.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -8,17 +8,17 @@ use super::BenchmarkFailure;
 use crate::context::{Context, Object, Pending};
 use crate::core::{CoreBinary, EdgeSource, Handle, Manifest, ServiceOffer, ServiceWant};
 use crate::host::{
-    ActivationState, Entry, Finished, FunctionKind, Host, HostOptions, LibraryDeclaration,
+    ActivationState, Entry, Finished, Host, HostOptions, LibraryContract, LibraryDeclaration,
     LibraryFunction, LibraryServiceDeclaration,
 };
-use crate::standard::StandardDescriptions;
+use crate::standard::StandardContractsReader;
 
 /// Where the native files a benchmark loads lie.
 #[derive(Debug, Clone)]
 pub struct BenchmarkFiles {
     /// The core's shared library.
     pub core: PathBuf,
-    /// The standard's shared library, whose description check the host runs.
+    /// The standard's shared library, whose reader the host takes.
     pub standard: PathBuf,
     /// The core's `echo` test library.
     pub echo: PathBuf,
@@ -27,8 +27,8 @@ pub struct BenchmarkFiles {
 }
 
 pub(crate) const ARITHMETIC_ID: &str = "provider:arithmetic";
-pub(crate) const ECHO_ID: &str = "echo";
-pub(crate) const ECHO_DEFINITION_ID: &str = "echo-definition";
+pub(crate) const ECHO_ID: &str = "echo-bytes";
+pub(crate) const ECHO_DEFINITION_ID: &str = "echo";
 pub(crate) const MIRROR_ID: &str = "described-mirror";
 
 /// An entry whose activate settles at once, successfully.
@@ -64,12 +64,12 @@ fn manifest(import_name: &str, provides: &[&str], consumes: &[&str]) -> Manifest
     }
 }
 
-fn function(name: &str, symbol: &str, kind: FunctionKind) -> LibraryFunction {
-    LibraryFunction {
-        name: name.to_owned(),
-        symbol: symbol.to_owned(),
-        kind,
-        context: 0,
+fn definition(id: &str) -> LibraryServiceDeclaration {
+    LibraryServiceDeclaration {
+        id: id.to_owned(),
+        functions: Vec::new(),
+        revision: 1,
+        host_only: false,
     }
 }
 
@@ -80,55 +80,40 @@ pub(crate) fn echo_declaration() -> LibraryDeclaration {
         version: "0.1.0".to_owned(),
         release: Some("echo_release".to_owned()),
         services: vec![LibraryServiceDeclaration {
-            revision: 1,
-            id: ECHO_ID.to_owned(),
-            functions: vec![function("echo", "echo_echo", FunctionKind::Bytes)],
-            description: None,
-            host_only: false,
+            functions: vec![LibraryFunction {
+                name: "echo".to_owned(),
+                symbol: "echo_echo".to_owned(),
+                context: 0,
+            }],
+            ..definition(ECHO_ID)
         }],
-        contracts: Vec::new(),
+        ..LibraryDeclaration::default()
     }
 }
 
-/// The echo library's definition, undescribed.
+/// The echo library's definition.
 pub(crate) fn echo_definition_declaration() -> LibraryDeclaration {
     LibraryDeclaration {
         import_name: "echo".to_owned(),
         version: "0.2.0".to_owned(),
-        release: None,
-        services: vec![LibraryServiceDeclaration {
-            revision: 1,
-            id: ECHO_DEFINITION_ID.to_owned(),
-            functions: vec![function(
-                "definition",
-                "echo_service_definition",
-                FunctionKind::Definition,
-            )],
-            description: None,
-            host_only: false,
-        }],
-        contracts: Vec::new(),
+        services: vec![definition(ECHO_DEFINITION_ID)],
+        described_by: Some("echo_contracts".to_owned()),
+        ..LibraryDeclaration::default()
     }
 }
 
-/// The described library's mirror, bound from its description.
+/// The described library, whose mirror a benchmark calls.
 pub(crate) fn mirror_declaration() -> LibraryDeclaration {
     LibraryDeclaration {
         import_name: "described".to_owned(),
         version: "1.0.0".to_owned(),
-        release: None,
-        services: vec![LibraryServiceDeclaration {
+        services: vec![definition(MIRROR_ID), definition("described-walker")],
+        contracts: vec![LibraryContract {
+            capability: "described.mirroring".to_owned(),
             revision: 1,
-            id: MIRROR_ID.to_owned(),
-            functions: vec![function(
-                "definition",
-                "described_mirror_definition",
-                FunctionKind::Definition,
-            )],
-            description: Some("described_mirror_description".to_owned()),
-            host_only: false,
         }],
-        contracts: Vec::new(),
+        described_by: Some("described_contracts".to_owned()),
+        ..LibraryDeclaration::default()
     }
 }
 
@@ -148,12 +133,12 @@ impl World {
     ) -> Result<World, BenchmarkFailure> {
         let binary = CoreBinary::load(&files.core)
             .map_err(|failure| BenchmarkFailure(format!("the core did not load: {failure}")))?;
-        let check = StandardDescriptions::load(&files.standard)
+        let reader = StandardContractsReader::load(&files.standard)
             .map_err(|failure| BenchmarkFailure(format!("the standard did not load: {failure}")))?;
         let host = Host::create(
             &binary,
             HostOptions {
-                description_check: Some(Arc::new(check)),
+                contracts_reader: Some(Arc::new(reader)),
                 ..HostOptions::default()
             },
         )

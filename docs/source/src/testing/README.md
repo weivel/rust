@@ -1,7 +1,7 @@
 The `testing` module, for the tests of a program that hosts plugins in Rust; it names nothing of any one project and no other module needs it. What each helper does, and why the ones that set variables are `unsafe`, is [the testing doc](../../../testing.md)'s.
 
 <!-- generated: source-children -->
-- [described_library.rs](../../../../src/testing/described_library.rs) - `described_library`: a described C library bound from its folder on a host of its own
+- [described_library.rs](../../../../src/testing/described_library.rs) - `described_library`: a described library bound from its folder on a host of its own
 - [failure.rs](../../../../src/testing/failure.rs) - `TestingFailure`: why a helper could not do what it was asked
 - [free_port.rs](../../../../src/testing/free_port.rs) - `free_port`: a port nothing listens on at that moment
 - [mod.rs](../../../../src/testing/mod.rs) - the module's public surface
