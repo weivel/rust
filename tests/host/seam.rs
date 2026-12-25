@@ -264,27 +264,27 @@ fn a_plugin_across_the_seam_lets_go_of_a_c_definition_it_hears_revoked() {
     let _turn = crate::ONE_AT_A_TIME
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let (host, kept) = kept_host(HostScheduler::NoClock, HostOptions::default());
+    let (host, kept) = kept_host(
+        HostScheduler::NoClock,
+        HostOptions {
+            contracts_reader: Some(Arc::new(crate::support::standard_contracts_reader())),
+            ..HostOptions::default()
+        },
+    );
     let declaration = weivel_rust::host::LibraryDeclaration {
         import_name: "echo".to_owned(),
         version: "0.2.0".to_owned(),
-        release: None,
         services: vec![weivel_rust::host::LibraryServiceDeclaration {
             revision: 1,
             id: "echo".to_owned(),
-            functions: vec![weivel_rust::host::LibraryFunction {
-                name: "definition".to_owned(),
-                symbol: "echo_service_definition".to_owned(),
-                kind: weivel_rust::host::FunctionKind::Definition,
-                context: 0,
-            }],
-            description: None,
+            functions: Vec::new(),
             host_only: false,
         }],
-        contracts: Vec::new(),
+        described_by: Some("echo_contracts".to_owned()),
+        ..weivel_rust::host::LibraryDeclaration::default()
     };
     let loaded = host
-        .load_library(&shared_library("echo"), &declaration)
+        .load_library(&shared_library("weivel_standard_echo"), &declaration)
         .expect("the echo library loads");
     let definition = address_of(&loaded.services()[0].1);
     let holding = host
@@ -345,20 +345,20 @@ fn a_plugin_across_the_seam_reads_a_bound_definitions_enums_and_calls_it_as_an_i
     let _turn = crate::ONE_AT_A_TIME
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let check =
-        weivel_rust::standard::StandardDescriptions::load(shared_library("weivel_standard"))
-            .expect("the standard's description checks load");
+    let reader =
+        weivel_rust::standard::StandardContractsReader::load(shared_library("weivel_standard"))
+            .expect("the standard's reader loads");
     let (host, kept) = kept_host(
         HostScheduler::NoClock,
         HostOptions {
-            description_check: Some(Arc::new(check)),
+            contracts_reader: Some(Arc::new(reader)),
             ..HostOptions::default()
         },
     );
     let _loaded = host
         .load_library(
             &shared_library("weivel_standard_described"),
-            &crate::libraries::described_declaration("described_walker_description"),
+            &crate::support::described_declaration(),
         )
         .expect("the described library loads");
     let describing = host
@@ -407,20 +407,20 @@ fn described_and_loaded() -> (
     Arc<crate::Kept>,
     weivel_rust::host::LoadedLibrary,
 ) {
-    let check =
-        weivel_rust::standard::StandardDescriptions::load(shared_library("weivel_standard"))
-            .expect("the standard's description checks load");
+    let reader =
+        weivel_rust::standard::StandardContractsReader::load(shared_library("weivel_standard"))
+            .expect("the standard's reader loads");
     let (host, kept) = kept_host(
         HostScheduler::NoClock,
         HostOptions {
-            description_check: Some(Arc::new(check)),
+            contracts_reader: Some(Arc::new(reader)),
             ..HostOptions::default()
         },
     );
     let loaded = host
         .load_library(
             &shared_library("weivel_standard_described"),
-            &crate::libraries::described_declaration("described_walker_description"),
+            &crate::support::described_declaration(),
         )
         .expect("the described library loads");
     (host, kept, loaded)

@@ -629,7 +629,7 @@ impl Carried<'_> {
 mod tests {
     use super::*;
     use crate::core::{Answer, DescribedDefinition};
-    use crate::host::DescriptionCheck;
+    use crate::host::ContractsReader;
     use crate::host::description::beside::UnboundRefusal;
     use crate::host::description::described::Description;
 
@@ -647,12 +647,15 @@ mod tests {
 
     struct Refuses;
 
-    impl DescriptionCheck for Refuses {
-        fn check(&self, _: &DescribedDefinition) -> Result<(), Answer> {
-            Err(Answer::Mistake("refused".to_owned()))
+    impl ContractsReader for Refuses {
+        fn read(
+            &self,
+            _: &std::ffi::CStr,
+        ) -> Result<Box<dyn crate::host::LibraryContracts>, Answer> {
+            unreachable!("no library is loaded here")
         }
 
-        fn check_alone(&self, _: &DescribedDefinition) -> Result<(), Answer> {
+        fn check_description(&self, _: &DescribedDefinition) -> Result<(), Answer> {
             Err(Answer::Mistake("refused".to_owned()))
         }
     }

@@ -1,6 +1,5 @@
 //! Builds the native siblings the tests load, with CMake in Release, and gathers what they built into `build/native`:
-//! the core's shared library and its `echo` test library, the standard's shared library, its `described` test library
-//! and its `wire_probe` library of the contracts the wire's tests describe, the core's and the standard's `layouts`
+//! the core's shared library, the standard's shared library, its `described` and `echo` test libraries and its `wire_probe` library of the contracts the wire's tests describe, the core's and the standard's `layouts`
 //! programs, the kit's `stub-host` with its declarations beside it in `build/native/stub-host`, and the kit's
 //! cross-process benchmark program with the wire probe library it links in `build/native/cross-process`; then builds the test
 //! plugins the suite loads across the plugin seam with Cargo, and gathers their library there too.
@@ -62,7 +61,6 @@ fn native_siblings() -> Vec<NativeSibling> {
             build_name: "core",
             targets: vec![
                 shared_library("weivel_core_shared", "weivel_core"),
-                shared_library("echo", "echo"),
                 program("layouts", "core-layouts"),
             ],
             source_siblings: &[],
@@ -76,6 +74,7 @@ fn native_siblings() -> Vec<NativeSibling> {
             targets: vec![
                 shared_library("weivel_standard_shared", "weivel_standard"),
                 shared_library("weivel_standard_described", "weivel_standard_described"),
+                shared_library("weivel_standard_echo", "weivel_standard_echo"),
                 shared_library("weivel_standard_wire_probe", "weivel_standard_wire_probe"),
                 program("layouts", "standard-layouts"),
             ],
@@ -113,6 +112,7 @@ fn native_siblings() -> Vec<NativeSibling> {
                 "library-declares-a-host-only-service.json",
                 "library-declares-a-contract.json",
                 "library-publishes-the-relay.json",
+                "library-publishes-two-relays.json",
             ],
         },
     ]

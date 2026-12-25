@@ -9,7 +9,7 @@ use std::sync::Arc;
 use super::binding::Strings;
 use crate::core::{DescribedDefinition, LibraryBinary, LoadFailure};
 use crate::host::{
-    BoundDefinition, CarriedScope, DescriptionCheck, Holdings, Mapping, bind_described_carried,
+    BoundDefinition, CarriedScope, ContractsReader, Holdings, Mapping, bind_described_carried,
 };
 
 const STATUS_OK: c_int = 0;
@@ -105,10 +105,10 @@ impl StandardEvents {
     /// `check` judge that description once; a bus is made only when it passed.
     pub(crate) fn load(
         path: &Path,
-        check: &dyn DescriptionCheck,
+        check: &dyn ContractsReader,
     ) -> Result<StandardEvents, LoadFailure> {
-        let binary = LibraryBinary::open(path, None, Box::new(|| {}))
-            .map_err(|_| LoadFailure::NotALibrary)?;
+        let binary =
+            LibraryBinary::open(path, Box::new(|| {})).map_err(|_| LoadFailure::NotALibrary)?;
         let description_symbol = address(&binary, "weivel_standard_events_description")?;
         // SAFETY: `descriptions.h` declares the symbol as `const weivel_standard_description *f(void)`, answering a
         // description that lives as long as the binary.
@@ -116,7 +116,7 @@ impl StandardEvents {
             std::mem::transmute::<usize, DescriptionSymbol>(description_symbol)() as usize
         };
         let description_checked = check
-            .check_alone(&DescribedDefinition::pair(description, 0))
+            .check_description(&DescribedDefinition::pair(description, 0))
             .is_ok();
         // SAFETY: `event_bus.h` declares each of these symbols as a function of exactly its type.
         let functions = unsafe {

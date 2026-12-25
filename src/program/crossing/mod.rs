@@ -408,15 +408,16 @@ impl Crossing {
                 if self.shared.contract(&contract.capability).is_some() {
                     continue;
                 }
-                let Some(description) = library.contract_description(&contract.capability) else {
+                let handed = library
+                    .with_contract_description(&contract.capability, |description| {
+                        self.hands_in(&contract.capability, description, library)
+                    });
+                if handed.is_none() {
                     self.shared.log.warn(format!(
-                        "{} cannot cross: the library publishing its contract does not export the contract's \
-                         description",
+                        "{} cannot cross: the library publishing its contract is unloaded",
                         contract.capability
                     ));
-                    continue;
-                };
-                self.hands_in(&contract.capability, description, library);
+                }
             }
         }
     }
@@ -427,8 +428,8 @@ impl Crossing {
         };
         let refused = self.shared.with_wire(|wire| {
             let mut refusal = wire::empty_refusal();
-            // SAFETY: the description is a checked contract of a library loaded for the run, and the engine copies
-            // what it keeps of it.
+            // SAFETY: the description is a checked contract of a library loaded for the run, whose end destroys the
+            // engine before the host unloads its libraries, so it outlives the engine as `wire_engine.h` asks.
             let outcome = unsafe {
                 (wire.api().contract)(
                     wire.engine,

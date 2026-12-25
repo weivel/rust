@@ -37,7 +37,7 @@ fn files() -> BenchmarkFiles {
     BenchmarkFiles {
         core: support::shared_library("weivel_core"),
         standard: support::shared_library("weivel_standard"),
-        echo: support::shared_library("echo"),
+        echo: support::shared_library("weivel_standard_echo"),
         described: support::shared_library("weivel_standard_described"),
     }
 }

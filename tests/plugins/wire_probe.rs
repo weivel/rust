@@ -11,8 +11,8 @@ use weivel_rust::context::Context;
 use weivel_rust::host::{BoundDefinition, Methods, Tree};
 use weivel_rust::standard::Json;
 
-pub const PROBE_ID: &str = "probe";
-pub const TAKES_ID: &str = "takes";
+pub const PROBE_ID: &str = "wire.probe";
+pub const TAKES_ID: &str = "wire.takes-definition";
 
 const STATUS_OK: i32 = 0;
 const STATUS_REFUSED: i32 = 3;

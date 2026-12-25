@@ -1,5 +1,5 @@
 //! How many heap allocations one call makes, pinned so a regression fails: a described call through a bound
-//! definition and a call through a C library's bytes service. The binding's cost per call is mostly what it allocates,
+//! definition and a call through a library's bytes service. The binding's cost per call is mostly what it allocates,
 //! so a count that grows is a call that slowed. Every allocation on the test's own thread is counted, and none on any
 //! other, so the host's own threads cannot move the count.
 
@@ -11,10 +11,10 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use weivel_rust::host::{
-    BoundDefinition, FunctionKind, Host, HostOptions, HostScheduler, Inputs, LibraryAnswer,
-    LibraryDeclaration, LibraryFunction, LibraryService, LibraryServiceDeclaration, Members, Value,
+    BoundDefinition, Host, HostOptions, HostScheduler, Inputs, LibraryAnswer, LibraryDeclaration,
+    LibraryFunction, LibraryService, LibraryServiceDeclaration, Members, Value,
 };
-use weivel_rust::standard::StandardDescriptions;
+use weivel_rust::standard::StandardContractsReader;
 
 struct CountingOnThisThread;
 
@@ -70,29 +70,14 @@ fn allocations_per_call(mut call: impl FnMut()) -> f64 {
     (ALLOCATIONS.with(Cell::get) - before) as f64 / CALLS as f64
 }
 
-fn definition(id: &str, symbol: &str, description: Option<&str>) -> LibraryServiceDeclaration {
-    LibraryServiceDeclaration {
-        revision: 1,
-        host_only: false,
-        id: id.to_owned(),
-        functions: vec![LibraryFunction {
-            name: "definition".to_owned(),
-            symbol: symbol.to_owned(),
-            kind: FunctionKind::Definition,
-            context: 0,
-        }],
-        description: description.map(str::to_owned),
-    }
-}
-
 fn host() -> Host {
-    let check = StandardDescriptions::load(support::shared_library("weivel_standard"))
-        .expect("the standard's description checks load");
+    let reader = StandardContractsReader::load(support::shared_library("weivel_standard"))
+        .expect("the standard's reader loads");
     Host::create(
         &support::core_binary(),
         HostOptions {
             scheduler: HostScheduler::NoClock,
-            description_check: Some(Arc::new(check)),
+            contracts_reader: Some(Arc::new(reader)),
             ..HostOptions::default()
         },
     )
@@ -100,20 +85,9 @@ fn host() -> Host {
 }
 
 fn mirror(host: &Host) -> BoundDefinition {
-    let declaration = LibraryDeclaration {
-        import_name: "described".to_owned(),
-        version: "1.0.0".to_owned(),
-        release: None,
-        services: vec![definition(
-            "described-mirror",
-            "described_mirror_definition",
-            Some("described_mirror_description"),
-        )],
-        contracts: Vec::new(),
-    };
     host.load_library(
         &support::shared_library("weivel_standard_described"),
-        &declaration,
+        &support::described_declaration(),
     )
     .expect("the described library loads")
     .described("described-mirror")
@@ -178,15 +152,16 @@ fn a_library_call_allocates_no_more_than_it_was_pinned_at() {
             functions: vec![LibraryFunction {
                 name: "echo".to_owned(),
                 symbol: "echo_echo".to_owned(),
-                kind: FunctionKind::Bytes,
                 context: 0,
             }],
-            description: None,
         }],
-        contracts: Vec::new(),
+        ..LibraryDeclaration::default()
     };
     let loaded = host
-        .load_library(&support::shared_library("echo"), &declaration)
+        .load_library(
+            &support::shared_library("weivel_standard_echo"),
+            &declaration,
+        )
         .expect("the echo library loads");
     let (_, object) = loaded.services().remove(0);
     let service = object

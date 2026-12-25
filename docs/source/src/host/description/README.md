@@ -1,4 +1,4 @@
-The described definitions of the `host` module: a C library's definition bound from the description it answers, its layouts and plans built at the load, and each call made from them. The memory walk, the standard's calls, the closures of a handed or served definition and the reading of a description are the module's `unsafe`; every other file here forbids it. What it guarantees is [the descriptions doc](../../../../descriptions.md)'s.
+The described definitions of the `host` module: a library's definition bound from what its text says, its layouts and plans built at the load, and each call made from them. The memory walk, the standard's calls, the closures of a handed or served definition and the reading of a description are the module's `unsafe`; every other file here forbids it. What it guarantees is [the descriptions doc](../../../../descriptions.md)'s.
 
 <!-- generated: source-children -->
 - [abi.rs](../../../../../src/host/description/abi.rs) - `description.h` and `value.h`, declared by hand, and the kinds, roles and value kinds they number

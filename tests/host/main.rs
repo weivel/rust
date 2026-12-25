@@ -1,4 +1,4 @@
-//! The host's own tests beside the layer suite: plugins across the plugin seam, C libraries and their descriptions,
+//! The host's own tests beside the layer suite: plugins across the plugin seam, libraries and their descriptions,
 //! definitions bound from a description, and the races between a release, a settling activate and the destroy.
 
 #[path = "../support/mod.rs"]
@@ -19,7 +19,7 @@ use weivel_rust::context::{Context, HostLog, LogRecord, Pending, pending};
 use weivel_rust::core::{CoreOptions, ErrorSink, Failure, Manifest, ServiceOffer, ServiceWant};
 use weivel_rust::host::{Entry, Finished, Host, HostOptions, HostScheduler};
 
-/// A process maps a library once however often it is opened, so the tests that load the same C library take turns.
+/// A process maps a library once however often it is opened, so the tests that load the same library take turns.
 pub static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 /// Every record the host's log and its error sink received.

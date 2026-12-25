@@ -1,4 +1,4 @@
-//! Definitions bound from the description their C library answers, so a Rust plugin calls a library that ships no
+//! Definitions bound from what their library's text says, so a Rust plugin calls a library that ships no
 //! Rust source: every struct laid out by this platform's rules and held against the description at the load, one plan
 //! per operation built then, and each call made from those plans through the standard's calls.
 

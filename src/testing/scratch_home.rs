@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use super::TestingFailure;
 use super::variables::{VariablesSet, set_variables};
 
-/// The name of a C library's declaration, which lies in the library's folder beside its one binary.
+/// The name of a library's declaration, which lies in the library's folder beside its one binary.
 pub const LIBRARY_DECLARATION: &str = "library.json";
 
 /// A file a layout has written into its home.

@@ -1,11 +1,12 @@
-//! A C library a host loads as host services: its binary opened by path, each declared symbol resolved by name, a
-//! bytes function called, a definition and a description answered once at the load.
+//! A library a host loads as host services: its binary opened by path, each declared symbol resolved by name, a bytes
+//! function called, its text and each definition answered once at the load.
 
-use std::ffi::{CString, c_void};
+use std::any::Any;
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::fmt;
 use std::ops::Deref;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use super::answer::Answer;
 use super::binary::SharedLibrary;
@@ -14,17 +15,16 @@ type BytesSymbol = unsafe extern "C" fn(*const u8, usize, *mut *mut u8, *mut usi
 type ReleaseSymbol = unsafe extern "C" fn(*mut u8);
 type AddressSymbol = unsafe extern "C" fn() -> *const c_void;
 
-/// The smallest `size` a definition's struct may have: its `size` and one pointer under the platform's alignment.
-pub(crate) const DEFINITION_FLOOR: usize = 2 * size_of::<*const c_void>();
-
 /// What runs when the platform refuses to close a library's binary.
 pub(crate) type RefusedClose = Box<dyn Fn() + Send + Sync>;
 
 /// An open library binary. Every holder of it holds an `Arc`, so the binary closes when the last one is dropped.
 pub(crate) struct LibraryBinary {
     library: Option<SharedLibrary>,
-    release: Option<ReleaseSymbol>,
+    release: OnceLock<ReleaseSymbol>,
     refused_close: RefusedClose,
+    /// What its text was read into, which everything bound from the text points into.
+    contracts: OnceLock<Box<dyn Any + Send + Sync>>,
 }
 
 /// A bytes function, resolved from a binary its caller keeps open across each call.
@@ -37,7 +37,7 @@ pub(crate) struct BytesCall {
     pub(crate) body: LibraryBytes,
 }
 
-/// Bytes a C library's function answered, read in place and released through the library's release symbol when
+/// Bytes a library's function answered, read in place and released through the library's release symbol when
 /// dropped. They keep the library's binary open until then, so they are never read after their release.
 pub struct LibraryBytes {
     binary: Arc<LibraryBinary>,
@@ -51,8 +51,7 @@ unsafe impl Send for LibraryBytes {}
 // SAFETY: as above; a shared reference only reads them.
 unsafe impl Sync for LibraryBytes {}
 
-/// A definition and the description its service declares for it, both addresses a library answered at the load. A
-/// check reads the description through them while the library is open; neither is valid once its binary closes.
+/// A definition and the description that lays it out, both as addresses, valid while what answered them is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DescribedDefinition {
     description: usize,
@@ -68,12 +67,12 @@ impl DescribedDefinition {
         }
     }
 
-    /// The address of the `weivel_standard_description` the description symbol answered.
+    /// The address of the `weivel_standard_description` that describes it.
     pub fn description_address(&self) -> usize {
         self.description
     }
 
-    /// The address the definition symbol answered.
+    /// The address of the definition.
     pub fn definition_address(&self) -> usize {
         self.definition
     }
@@ -88,10 +87,9 @@ fn symbol_name(symbol: &str) -> Result<CString, Answer> {
 }
 
 impl LibraryBinary {
-    /// Opens the binary at `path` and resolves its release symbol when the declaration names one.
+    /// Opens the binary at `path`.
     pub(crate) fn open(
         path: &Path,
-        release: Option<&str>,
         refused_close: RefusedClose,
     ) -> Result<Arc<LibraryBinary>, Answer> {
         let library = SharedLibrary::open(path).ok_or_else(|| {
@@ -100,18 +98,21 @@ impl LibraryBinary {
                 path.display()
             ))
         })?;
-        let mut binary = LibraryBinary {
+        Ok(Arc::new(LibraryBinary {
             library: Some(library),
-            release: None,
+            release: OnceLock::new(),
             refused_close,
-        };
-        if let Some(release) = release {
-            let address = binary.address(release)?;
-            // SAFETY: `library.h` declares a release symbol as `void release(uint8_t *buffer)`.
-            binary.release =
-                Some(unsafe { std::mem::transmute::<*mut c_void, ReleaseSymbol>(address) });
-        }
-        Ok(Arc::new(binary))
+            contracts: OnceLock::new(),
+        }))
+    }
+
+    /// Resolves the symbol that frees what the library's bytes functions answer, before any of them is called.
+    pub(crate) fn bind_release(&self, symbol: &str) -> Result<(), Answer> {
+        let address = self.address(symbol)?;
+        // SAFETY: `library.h` declares a release symbol as `void release(uint8_t *buffer)`.
+        let release = unsafe { std::mem::transmute::<*mut c_void, ReleaseSymbol>(address) };
+        let _ = self.release.set(release);
+        Ok(())
     }
 
     fn address(&self, symbol: &str) -> Result<*mut c_void, Answer> {
@@ -138,50 +139,29 @@ impl LibraryBinary {
         }))
     }
 
-    fn answered_address(&self, symbol: &str) -> Result<usize, Answer> {
+    /// Calls the function `symbol` exports once, answering the address it answered.
+    pub(crate) fn definition(&self, symbol: &str) -> Result<usize, Answer> {
         let address = self.address(symbol)?;
-        // SAFETY: `library.h` declares a definition, and `description.h` a description, as `const void *f(void)`.
+        // SAFETY: `contracts.h` declares a function answering a contract's table, and one answering a text, as a
+        // function of no parameter answering one pointer.
         let answer = unsafe { std::mem::transmute::<*mut c_void, AddressSymbol>(address)() };
         Ok(answer as usize)
     }
 
-    /// Calls a definition's symbol once and answers the address of its struct, refusing NULL and a struct whose
-    /// `size` lies below the floor as the caller's mistake.
-    pub(crate) fn definition(&self, symbol: &str) -> Result<usize, Answer> {
-        let address = self.answered_address(symbol)?;
+    /// Calls the function answering the library's text once; the text lives while the binary is open.
+    pub(crate) fn text(&self, symbol: &str) -> Result<&CStr, Answer> {
+        let address = self.definition(symbol)?;
         if address == 0 {
-            return Err(Answer::Mistake(format!(
-                "the definition {symbol} answered NULL"
-            )));
+            return Err(Answer::Mistake(format!("the text {symbol} answered NULL")));
         }
-        // SAFETY: a definition answers a struct that begins with its `uint32_t size`, which lives while the binary is
-        // open.
-        let size = unsafe { std::ptr::read(address as *const u32) } as usize;
-        if size < DEFINITION_FLOOR {
-            return Err(Answer::Mistake(format!(
-                "the definition {symbol} answered a struct of size {size}, below the {DEFINITION_FLOOR} bytes of its \
-                 size and one pointer"
-            )));
-        }
-        Ok(address)
+        // SAFETY: `library.h` declares the symbol as `const char *f(void)`, answering a NUL-terminated text of the
+        // library's own.
+        Ok(unsafe { CStr::from_ptr(address as *const c_char) })
     }
 
-    /// Calls a description's symbol once and pairs what it answered with the definition it describes.
-    pub(crate) fn described(
-        &self,
-        symbol: &str,
-        definition: usize,
-    ) -> Result<DescribedDefinition, Answer> {
-        let description = self.answered_address(symbol)?;
-        if description == 0 {
-            return Err(Answer::Mistake(format!(
-                "the description {symbol} answered NULL"
-            )));
-        }
-        Ok(DescribedDefinition {
-            description,
-            definition,
-        })
+    /// Keeps what the library's text was read into for as long as the binary is open.
+    pub(crate) fn keep_contracts(&self, contracts: Box<dyn Any + Send + Sync>) {
+        let _ = self.contracts.set(contracts);
     }
 
     /// Calls a bytes function with `input` lent for the call, answering its status and its body in place, the body
@@ -255,7 +235,7 @@ impl Drop for LibraryBytes {
         if self.pointer.is_null() {
             return;
         }
-        if let Some(release) = self.binary.release {
+        if let Some(release) = self.binary.release.get() {
             // SAFETY: the pointer is a body the library answered, released exactly once, here.
             unsafe { release(self.pointer) };
         }

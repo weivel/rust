@@ -122,17 +122,17 @@ pub(crate) struct SeamRegistry {
     completions: Mutex<BTreeMap<u64, Arc<CompletionRecord>>>,
     described: Mutex<BTreeMap<usize, (usize, u64)>>,
     mappings: Mutex<BTreeMap<u64, MappingRecord>>,
-    /// The host's description check, which a C definition a plugin provides with its description is held to.
-    description_check: Option<Arc<dyn crate::host::DescriptionCheck>>,
+    /// The host's reader, which checks the description a C definition a plugin provides comes with.
+    contracts_reader: Option<Arc<dyn crate::host::ContractsReader>>,
 }
 
 impl SeamRegistry {
-    /// A registry holding what plugins provide to `description_check`.
-    pub(crate) fn checking(
-        description_check: Option<Arc<dyn crate::host::DescriptionCheck>>,
+    /// A registry whose plugins' definitions `contracts_reader` checks.
+    pub(crate) fn reading(
+        contracts_reader: Option<Arc<dyn crate::host::ContractsReader>>,
     ) -> SeamRegistry {
         SeamRegistry {
-            description_check,
+            contracts_reader,
             ..SeamRegistry::default()
         }
     }
@@ -884,19 +884,19 @@ impl ContextBox {
     }
 
     /// Binds the C definition the plugin offers at `address` from its description at `description`, checked by the
-    /// host's own description check, as one crossing of it the plugin counted, counted on the entry's one stand-in of
+    /// host's own reader, as one crossing of it the plugin counted, counted on the entry's one stand-in of
     /// that address as a value tree's crossing is. The binding answered keeps that stand-in, and with it the plugin's
     /// entry, and has a close gate of its own, so releasing one plugin of the entry closes only what it provided.
     fn bind_offered(&self, address: usize, description: usize) -> Result<Object, Answer> {
         let registry = self.registry.upgrade().ok_or(Answer::Destroyed)?;
-        let check = registry.description_check.as_ref().ok_or_else(|| {
+        let reader = registry.contracts_reader.as_ref().ok_or_else(|| {
             Answer::Mistake(
-                "a plugin provided a C definition with its description, and the host was given no description check \
-                 to run on it: create it with HostOptions::description_check"
+                "a plugin provided a C definition with its description, and the host was given nothing to check it \
+                 with: create it with HostOptions::contracts_reader"
                     .to_owned(),
             )
         })?;
-        check.check_alone(&DescribedDefinition::pair(description, address))?;
+        reader.check_description(&DescribedDefinition::pair(description, address))?;
         // SAFETY: the check passed the description, and the plugin keeps the definition and its description until the
         // host lets go of the crossing the stand-in counts.
         let candidate = unsafe { bound_crossing(address, description) }.map_err(Answer::Mistake)?;

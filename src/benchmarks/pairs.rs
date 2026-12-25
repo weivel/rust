@@ -13,7 +13,7 @@ use super::world::{
     ARITHMETIC_ID, BenchmarkFiles, ECHO_DEFINITION_ID, ECHO_ID, MIRROR_ID, World, echo_declaration,
     echo_definition_declaration, mirror_declaration,
 };
-use crate::context::{ForeignObject, Object};
+use crate::context::Object;
 use crate::host::{
     BoundDefinition, DescribedAnswer, Inputs, LibraryAnswer, LibraryService,
     LibraryServiceFunction, Value,
@@ -293,9 +293,9 @@ pub fn benchmark_definition_call(
     )?;
     let resolved = world.resolved(ECHO_DEFINITION_ID)?;
     let resolved_address = resolved
-        .downcast_ref::<ForeignObject>()
-        .map(ForeignObject::address)
-        .ok_or_else(|| failure("the echo definition is no ForeignObject"))?;
+        .downcast_ref::<BoundDefinition>()
+        .map(BoundDefinition::address)
+        .ok_or_else(|| failure("the echo definition is no BoundDefinition"))?;
     let bare_echo = BareEcho::open(&files.echo)
         .ok_or_else(|| failure("the echo library did not open through the platform's loader"))?;
     let answered = bare_echo

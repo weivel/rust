@@ -34,7 +34,7 @@ fn a_scopes_definition_kept_across_the_seam_is_refused_once_the_scope_is_release
     let (host, _) = kept_host(
         HostScheduler::NoClock,
         HostOptions {
-            description_check: Some(Arc::new(standard.descriptions().clone())),
+            contracts_reader: Some(Arc::new(standard.contracts_reader().clone())),
             ..HostOptions::default()
         },
     );

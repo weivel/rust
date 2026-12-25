@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 pub enum RatioGate {
     /// The control call through the wrapper over the same core function called bare.
     ControlCall,
-    /// A C library function through the host's service over the same function called bare.
+    /// A library function through the host's service over the same function called bare.
     LibraryCall,
     /// A described operation through the bound definition over the same operation through a hand binding.
     DescribedCall,

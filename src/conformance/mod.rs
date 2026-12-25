@@ -3,9 +3,9 @@
 //!
 //! [`LayerDriver`] reads the pinned kit's layer vectors through the standard's JSON reader and writes no file; it
 //! builds each vector's plugins as manifest values and entries, drives them through the host's public surface on the
-//! real core, a `want` vector on a clock and scheduler of the suite's own, a `library` vector through the core's
+//! real core, a `want` vector on a clock and scheduler of the suite's own, a `library` vector through the standard's
 //! `echo` test library, whose definition `echo` reads as its header lays it out, a `description` vector through the
-//! standard's `described` test library on the standard's description check, and answers a [`LayerWitness`] in the
+//! standard's `described` test library on the standard's reader of its text, and answers a [`LayerWitness`] in the
 //! shape of the vector's `then`, so the witness equals the `then` exactly when the run witnessed the vector.
 
 #[forbid(unsafe_code)]

@@ -1,6 +1,6 @@
 # Described definitions
 
-How the `host` module binds a definition service from the description its C library answers, so a Rust plugin calls a
+How the `host` module binds a definition service from what its library's text says of it, so a Rust plugin calls a
 library that ships no Rust source: the load, the bound object, the values it takes and answers, handles, carried
 definitions, enums and which thread a call runs on. What a description is, and the check that holds it, are the
 standard's `docs/descriptions.md`. The code is in [src/host/description/](source/src/host/description/README.md). When
@@ -8,12 +8,13 @@ the binary closes and how a holder lets go is the same for a bound definition as
 
 ## The load
 
-- **The check is the caller's.** The host never loads the standard, so it runs the `DescriptionCheck` its caller hands
-  it in `HostOptions`, as `standard::StandardDescriptions` provides it, before it reads anything else of a
-  description: `weivel_standard_description_check`, then `weivel_standard_description_answers` with the definition the
-  service's symbol answered, so a description of another definition refuses the load even when both share one struct.
-  The kinds each role takes, the shape of a refusal and a release, and where the context lies are the check's rules,
-  which the binding does not repeat.
+- **The reader is the caller's.** The host never loads the standard, so a library's text is read by the
+  `ContractsReader` its caller hands it in `HostOptions`, as `standard::StandardContractsReader` provides it. The host
+  asks it in the order the core's `docs/contract/host.md` gives: the text is read, compared with the declaration, and
+  each definition the library answered compared with what the text says of it, before anything is bound. The contracts
+  read are kept for as long as the library's binary is open, which every bound definition that can still be called
+  holds, so nothing a caller lets go of leaves one without its description. The kinds each role takes, the shape of a
+  refusal and a release, and where the context lies are the reader's rules, which the binding does not repeat.
 - **The layout is the platform's.** The description is then read once into Rust values, and every struct it names is
   laid out by this platform's C rules from its members in order, a definition's operations among its members by
   offset: every member's offset and size, and every struct's size, must be what the description states, or the load is
@@ -29,7 +30,7 @@ the binary closes and how a holder lets go is the same for a bound definition as
   lies in releases while it is still mapped, since freeing them reads the description; a call through a definition
   kept past that unload answers that the binary was unloaded. The described
   definition is registered awaiting releases as its `BoundDefinition`, whose `address` is the very address its
-  definition's symbol answered, which is also the address it crosses the plugin seam as.
+  definition's function answered, which is also the address it crosses the plugin seam as.
 
 ## Calls and values
 
@@ -84,9 +85,9 @@ answer carrying a definition; an answer naming no release, as a text the provide
 - **A definition described beside its description is bound only when read.** A DESCRIBED_DEFINITION member is an
   `UnboundDefinition`, its DESCRIPTION member, the one its `type` names, carried with it and never a member of its own.
   Nothing of it is checked or bound while the answer holding it is read, so a definition reaching itself through such
-  members never recurses: `UnboundDefinition::bind` hands the description to the host's `DescriptionCheck::check_alone`,
-  the standard's `weivel_standard_description_check` alone, its `answered_by` never read since no function answers a
-  definition made at run time, and only then binds the definition through it. It lives, as everything bound of it
+  members never recurses: `UnboundDefinition::bind` has the host's
+  `ContractsReader::check_description` pass the description, the standard's `weivel_standard_description_check`, and
+  only then binds the definition through it. It lives, as everything bound of it
   does, as long as the answer that carried it. What stands in the way is an `UnboundRefusal`, told apart: no
   description beside it, the answer that carried it ended, the check's refusal, or a description the check passed that
   this binding cannot bind.

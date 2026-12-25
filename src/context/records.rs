@@ -53,7 +53,7 @@ pub struct Revocation {
     pub awaits_release: bool,
 }
 
-/// An address a provider in another binary or language registered as its object: a C library's definition, or the
+/// An address a provider in another binary or language registered as its object: a library's definition, or the
 /// object a plugin across the plugin seam registered. Identity is the address, so two of them name one provider's
 /// object exactly when their addresses are equal. Reading through it is the reader's `unsafe`, as a C plugin's cast
 /// is, and it is valid only while what answered it keeps it so. One that crossed the seam with the methods its

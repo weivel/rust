@@ -1,15 +1,18 @@
-//! C libraries as host services: loaded from a declaration and a path, each service registered under `WEIVEL_HOST`,
+//! Libraries as host services: loaded from a declaration and a path, each service registered under `WEIVEL_HOST`,
 //! unloaded at once, and each binary closed once nothing of it can run.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
+use super::contracts::{LibraryContracts, ReadLibraryContract};
 use super::declaration::{LibraryDeclaration, LibraryServiceDeclaration, mistake_in};
 use super::description::{BoundDefinition, Holdings, Mapping, bind_described, contract_of};
 use super::state::{Host, HostShared, change_count};
-use crate::context::{ForeignObject, Object, ServiceRegistration};
-use crate::core::{Answer, BytesFunction, FailureKind, LibraryBinary, LibraryBytes};
+use crate::context::{Object, ServiceRegistration};
+use crate::core::{
+    Answer, BytesFunction, DescribedDefinition, FailureKind, LibraryBinary, LibraryBytes,
+};
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
@@ -68,7 +71,7 @@ pub enum LibraryAnswer {
     NoSuchFunction,
 }
 
-/// A service of bytes functions a C library declares: the object a consumer resolves, each function called by its
+/// A service of bytes functions a library declares: the object a consumer resolves, each function called by its
 /// declared name as a plain call into the library.
 pub struct LibraryService {
     id: String,
@@ -143,6 +146,8 @@ struct LoadedInner {
     declaration: LibraryDeclaration,
     objects: Vec<(String, Object)>,
     lifetime: Arc<Lifetime>,
+    /// What its text says, kept by its binary alone; `None` for one that carries none.
+    text: Option<Weak<dyn LibraryContracts>>,
     /// Every handle and kept answer its bound definitions answered that nobody has released yet.
     holdings: Arc<Holdings>,
     /// The ids it registers for no plugin, so only the caller that loaded it reaches them.
@@ -153,7 +158,7 @@ struct LoadedInner {
     registrations: Mutex<Option<Vec<(String, ServiceRegistration)>>>,
 }
 
-/// A C library a host loaded. Cloning it shares it.
+/// A library a host loaded. Cloning it shares it.
 #[derive(Clone)]
 pub struct LoadedLibrary {
     inner: Arc<LoadedInner>,
@@ -175,15 +180,14 @@ impl LoadedLibrary {
         &self.inner.declaration
     }
 
-    /// Each service's id and the object registered under it: a [`LibraryService`], a [`ForeignObject`] carrying the
-    /// address a definition declaring no description answered, which dies with the binary, since holding this keeps
-    /// nothing open, or the [`BoundDefinition`](super::BoundDefinition) a described definition was bound as.
+    /// Each service's id and the object registered under it: a [`LibraryService`], or the
+    /// [`BoundDefinition`](super::BoundDefinition) its definition was bound as.
     pub fn services(&self) -> Vec<(String, Object)> {
         self.inner.objects.clone()
     }
 
-    /// The definition it bound for the service `id` from the description the service declares, a withheld one
-    /// included; `None` for an id it declares no described definition under.
+    /// The definition it bound for the service `id`, a withheld one included; `None` for an id it declares no definition
+    /// under.
     pub fn described(&self, id: &str) -> Option<BoundDefinition> {
         self.inner
             .objects
@@ -193,19 +197,30 @@ impl LoadedLibrary {
             .cloned()
     }
 
-    /// The address of the `weivel_standard_description` of the contract it publishes for `capability`, valid while it
-    /// is loaded; `None` for a capability it publishes no contract for, or once it is unloaded.
-    pub(crate) fn contract_description(&self, capability: &str) -> Option<usize> {
-        let contract = self
-            .declaration()
+    /// Hands `read` the address of the `weivel_standard_description` of the contract it publishes for `capability`, with
+    /// the library held open meanwhile; `None` for a capability it publishes no contract for, or once it is unloaded.
+    pub(crate) fn with_contract_description<T>(
+        &self,
+        capability: &str,
+        read: impl FnOnce(usize) -> T,
+    ) -> Option<T> {
+        let open = self.inner.lifetime.binary()?;
+        let contract = self.contract(&open, capability)?;
+        Some(read(contract.description))
+    }
+
+    /// The contract it publishes for `capability`, as its text describes it. Its description is read only while `_open`,
+    /// the library's binary, is held, since the text goes with it.
+    fn contract(
+        &self,
+        _open: &Arc<LibraryBinary>,
+        capability: &str,
+    ) -> Option<ReadLibraryContract> {
+        self.declaration()
             .contracts
             .iter()
             .find(|contract| contract.capability == capability)?;
-        let binary = self.inner.lifetime.binary()?;
-        binary
-            .described(&contract.description, 0)
-            .ok()
-            .map(|described| described.description_address())
+        self.inner.text.as_ref()?.upgrade()?.named(capability)
     }
 
     /// Whether it declares the service `id`, other than one it withholds, and has not been unloaded.
@@ -244,17 +259,6 @@ impl LoadedLibrary {
     }
 }
 
-/// Refuses `id` declared at another revision than its description states, since a plugin is told what it is offered from
-/// the declaration.
-fn stated_alike(id: &str, declared: u32, described: u32) -> Result<(), Answer> {
-    if declared == described {
-        return Ok(());
-    }
-    Err(Answer::Mistake(format!(
-        "{id} is declared at revision {declared}, and its description says {described}"
-    )))
-}
-
 fn taken_id_text(id: &str) -> String {
     format!(
         "the service id {id} is registered under this host already, and a registration under WEIVEL_HOST would \
@@ -263,18 +267,18 @@ fn taken_id_text(id: &str) -> String {
 }
 
 impl Host {
-    /// Loads a C library and registers each service it declares under `WEIVEL_HOST`: a service of bytes functions as a
-    /// [`LibraryService`], and a definition service, registered awaiting releases, as a [`ForeignObject`] carrying
-    /// the address its definition's symbol answered, called once here, or, for one declaring a description, as the
-    /// [`BoundDefinition`](super::BoundDefinition) bound from it once the host's description check has passed it. An activation plan counts each as provided by the host, and a consumer
+    /// Loads a library and registers each service it declares under `WEIVEL_HOST`: a service of bytes functions as a
+    /// [`LibraryService`], and a definition service, registered awaiting releases, as the
+    /// [`BoundDefinition`](super::BoundDefinition) bound to the address its function answered, called once here. The
+    /// library's text is read and compared with the declaration first, then every definition with the text, by the
+    /// host's [`ContractsReader`](super::ContractsReader). An activation plan counts each as provided by the host, and a consumer
     /// resolving one receives that very object. A declaration of contracts alone loads and registers nothing. A load
     /// that fails once a service is registered is undone as an unload.
     ///
     /// Answers the library; [`Answer::Mistake`], told to no sink, for a declaration [`LibraryDeclaration`]'s rules
     /// refuse, an id a registration under this host holds already, a path that names no library, a library lacking a
-    /// declared symbol, a definition answering NULL or a struct whose `size` is below `2 * sizeof(void *)`, a
-    /// description declared on a host given no description check, one the check refuses, or one this platform's
-    /// layout disagrees with or the binding cannot bind; the core's refusal of a
+    /// symbol its declaration or its text names, a text on a host given no reader, whatever the reader refuses, or a
+    /// definition this platform's layout disagrees with or the binding cannot bind; the core's refusal of a
     /// registration; [`Answer::Destroyed`] once the destroy has been called, before any mistake is judged.
     pub fn load_library(
         &self,
@@ -284,10 +288,9 @@ impl Host {
         self.load_library_withholding(path, declaration, &[])
     }
 
-    /// Loads a C library as [`Host::load_library`] does, binding every service it declares, but registering none of
+    /// Loads a library as [`Host::load_library`] does, binding every service it declares, but registering none of
     /// the ids `withheld` names nor one it declares host only, so only its caller reaches those, through [`LoadedLibrary::described`] or
-    /// [`LoadedLibrary::services`]. Each contract the declaration publishes, its description checked by the host's
-    /// description check, is published to the plugins' contexts until the unload, so a plugin's provide of its
+    /// [`LoadedLibrary::services`]. Each contract the declaration publishes is published to the plugins' contexts until the unload, so a plugin's provide of its
     /// capability is refused as [`Answer::ContractMismatch`] when the implementation does not offer every operation the
     /// description lists but its releases. Answers as [`Host::load_library`] does, and [`Answer::Mistake`] for a
     /// contract another live library publishes for the same capability.
@@ -303,14 +306,18 @@ impl Host {
         if let Some(mistake) = mistake_in(declaration) {
             return Err(Answer::Mistake(mistake));
         }
+        if declaration.described_by.is_some() && self.shared.contracts_reader.is_none() {
+            return Err(Answer::Mistake(format!(
+                "the library {} carries its contracts in a text, and the host was given nothing to read it with: \
+                 create it with HostOptions::contracts_reader",
+                declaration.import_name
+            )));
+        }
         if let Some(id) = self.registered_already(declaration, withheld) {
             return Err(Answer::Mistake(taken_id_text(&id)));
         }
-        let binary = LibraryBinary::open(
-            path,
-            declaration.release.as_deref(),
-            refused_close(&self.shared, &declaration.import_name),
-        )?;
+        let binary =
+            LibraryBinary::open(path, refused_close(&self.shared, &declaration.import_name))?;
         let library = self.built(binary, declaration, withheld)?;
         self.kept(&library)?;
         let registered = self
@@ -357,6 +364,23 @@ impl Host {
             .map(|service| service.id.clone())
     }
 
+    /// Reads the library's text and compares the declaration with it, `None` for a library that carries none.
+    fn read_text(
+        &self,
+        binary: &LibraryBinary,
+        declaration: &LibraryDeclaration,
+    ) -> Result<Option<Arc<dyn LibraryContracts>>, Answer> {
+        let (Some(symbol), Some(reader)) =
+            (&declaration.described_by, &self.shared.contracts_reader)
+        else {
+            return Ok(None);
+        };
+        let text: Arc<dyn LibraryContracts> = Arc::from(reader.read(binary.text(symbol)?)?);
+        text.check(declaration)?;
+        binary.keep_contracts(Box::new(text.clone()));
+        Ok(Some(text))
+    }
+
     /// Binds every declared function and calls every definition once, before anything is registered; the binary
     /// closes again with the last reference when one is refused.
     fn built(
@@ -365,16 +389,24 @@ impl Host {
         declaration: &LibraryDeclaration,
         withheld: &[&str],
     ) -> Result<LoadedLibrary, Answer> {
+        let text = self.read_text(&binary, declaration)?;
+        let definitions = match &text {
+            Some(text) => definitions_of(&binary, declaration, text.as_ref())?,
+            None => vec![None; declaration.services.len()],
+        };
+        if let Some(release) = &declaration.release {
+            binary.bind_release(release)?;
+        }
         let lifetime = Arc::new(Lifetime::new(&binary));
         let holdings = Holdings::of_a_library();
         let objects = declaration
             .services
             .iter()
-            .map(|service| {
-                let object = if service.is_a_definition() {
-                    self.definition(&binary, service, &holdings)?
-                } else {
-                    bytes_service(&binary, service, &lifetime)?
+            .zip(&definitions)
+            .map(|(service, definition)| {
+                let object = match definition {
+                    Some(described) => Arc::new(self.bound(&binary, described, &holdings)?),
+                    None => bytes_service(&binary, service, &lifetime)?,
                 };
                 Ok((service.id.clone(), object))
             })
@@ -386,6 +418,7 @@ impl Host {
                 declaration: declaration.clone(),
                 objects,
                 lifetime,
+                text: text.as_ref().map(Arc::downgrade),
                 holdings,
                 withheld: withheld
                     .iter()
@@ -404,28 +437,21 @@ impl Host {
         })
     }
 
-    /// Checks and reads each contract the library publishes, then publishes every one, refusing a capability whose
-    /// contract another live library publishes.
+    /// Publishes every contract the library publishes, refusing a capability whose contract another live library
+    /// publishes.
     fn publish_contracts(&self, library: &LoadedLibrary) -> Result<(), Answer> {
         let binary = library.inner.lifetime.binary().ok_or(Answer::Destroyed)?;
-        for contract in &library.declaration().contracts {
-            let Some(check) = &self.shared.description_check else {
-                return Err(Answer::Mistake(format!(
-                    "the contract of {} is published by its description, and the host was given no description \
-                     check to run on it: create it with HostOptions::description_check",
-                    contract.capability
-                )));
-            };
-            let described = binary.described(&contract.description, 0)?;
-            check.check_alone(&described)?;
-            let read = contract_of(&described).map_err(Answer::Mistake)?;
-            stated_alike(&contract.capability, contract.revision, read.revision)?;
-            self.shared.contexts.publish_contract(
-                &contract.capability,
-                read.operations,
-                read.enums,
-            )?;
-            locked(&library.inner.contracts).push(contract.capability.clone());
+        for declared in &library.declaration().contracts {
+            let capability = &declared.capability;
+            let contract = library
+                .contract(&binary, capability)
+                .ok_or_else(|| no_contract(capability))?;
+            let read = contract_of(&DescribedDefinition::pair(contract.description, 0))
+                .map_err(Answer::Mistake)?;
+            self.shared
+                .contexts
+                .publish_contract(capability, read.operations, read.enums)?;
+            locked(&library.inner.contracts).push(capability.clone());
         }
         Ok(())
     }
@@ -440,48 +466,24 @@ impl Host {
         capability: &str,
         definition: usize,
     ) -> Result<BoundDefinition, Answer> {
-        let contract = library
-            .declaration()
-            .contracts
-            .iter()
-            .find(|contract| contract.capability == capability)
-            .ok_or_else(|| {
-                Answer::Mistake(format!(
-                    "the library publishes no contract for {capability}"
-                ))
-            })?;
         let binary = library.inner.lifetime.binary().ok_or(Answer::Destroyed)?;
-        let described = binary.described(&contract.description, definition)?;
-        self.shared.seam.remember_described(&described, &binary);
-        let mapping = Mapping::Library(Arc::downgrade(&binary));
-        bind_described(&described, mapping, library.inner.holdings.clone()).map_err(Answer::Mistake)
+        let contract = library
+            .contract(&binary, capability)
+            .ok_or_else(|| no_contract(capability))?;
+        let described = DescribedDefinition::pair(contract.description, definition);
+        self.bound(&binary, &described, &library.inner.holdings)
     }
 
-    fn definition(
+    /// Binds a definition of the library `binary` holds, everything got through it among `holdings`.
+    fn bound(
         &self,
         binary: &Arc<LibraryBinary>,
-        service: &LibraryServiceDeclaration,
+        described: &DescribedDefinition,
         holdings: &Arc<Holdings>,
-    ) -> Result<Object, Answer> {
-        let address = binary.definition(&service.functions[0].symbol)?;
-        if let Some(symbol) = &service.description {
-            let Some(check) = &self.shared.description_check else {
-                return Err(Answer::Mistake(format!(
-                    "the service {} declares a description, and the host was given no description check to run on \
-                     it: create it with HostOptions::description_check",
-                    service.id
-                )));
-            };
-            let described = binary.described(symbol, address)?;
-            check.check(&described)?;
-            self.shared.seam.remember_described(&described, binary);
-            let mapping = Mapping::Library(Arc::downgrade(binary));
-            let bound =
-                bind_described(&described, mapping, holdings.clone()).map_err(Answer::Mistake)?;
-            stated_alike(&service.id, service.revision, bound.revision())?;
-            return Ok(Arc::new(bound));
-        }
-        Ok(Arc::new(ForeignObject::at(address)))
+    ) -> Result<BoundDefinition, Answer> {
+        self.shared.seam.remember_described(described, binary);
+        let mapping = Mapping::Library(Arc::downgrade(binary));
+        bind_described(described, mapping, holdings.clone()).map_err(Answer::Mistake)
     }
 
     /// Keeps the library among the host's before anything of it is registered, so every later ending of it finds it,
@@ -557,10 +559,50 @@ impl Host {
     }
 }
 
+fn no_contract(capability: &str) -> Answer {
+    Answer::Mistake(format!(
+        "the library publishes no contract for {capability}"
+    ))
+}
+
+/// Calls the function of each definition once and has each held to the text before anything is bound: for each of the
+/// declaration's services its definition beside its description, `None` for one of bytes functions.
+fn definitions_of(
+    binary: &LibraryBinary,
+    declaration: &LibraryDeclaration,
+    text: &dyn LibraryContracts,
+) -> Result<Vec<Option<DescribedDefinition>>, Answer> {
+    let answered = declaration
+        .services
+        .iter()
+        .map(|service| {
+            let Some(contract) = service
+                .is_a_definition()
+                .then(|| text.named(&service.id))
+                .flatten()
+            else {
+                return Ok(None);
+            };
+            let symbol = contract.answered_by.as_deref().unwrap_or_default();
+            let address = binary.definition(symbol)?;
+            Ok(Some(DescribedDefinition::pair(
+                contract.description,
+                address,
+            )))
+        })
+        .collect::<Result<Vec<_>, Answer>>()?;
+    let addresses: Vec<usize> = answered
+        .iter()
+        .map(|described| described.map_or(0, |described| described.definition_address()))
+        .collect();
+    text.check_definitions(declaration, &addresses)?;
+    Ok(answered)
+}
+
 /// What tells the sink that a library's binary did not close, unless the host's destroy has finished.
 fn refused_close(shared: &Arc<HostShared>, import_name: &str) -> crate::core::RefusedClose {
     let host = Arc::downgrade(shared);
-    let text = format!("the C library {import_name} could not be closed");
+    let text = format!("the library {import_name} could not be closed");
     Box::new(move || {
         if let Some(shared) = host.upgrade()
             && !shared.records().destroy_finished
@@ -627,9 +669,7 @@ impl HostShared {
         {
             self.report(
                 FailureKind::LayerDefect,
-                format!(
-                    "the host did not unregister a service of a C library it unloaded: {answer}"
-                ),
+                format!("the host did not unregister a service of a library it unloaded: {answer}"),
             );
         }
     }

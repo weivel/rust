@@ -1,4 +1,4 @@
-//! Drives a `library` vector: the core's `echo` library loaded through the host, each owner and holder a plugin
+//! Drives a `library` vector: the standard's `echo` library loaded through the host, each owner and holder a plugin
 //! opened with its activate left in flight, and every step run on the suite's thread through the host's and the
 //! contexts' public surface, so once a step returns the crate has nothing left to run from it.
 //!
@@ -16,15 +16,14 @@ use super::echo;
 use super::observations::Observer;
 use super::shapes::{self, DriverFailure, Members, texts_json};
 use super::world::{DriverWorld, manifest};
-use crate::context::{
-    Context, ForeignObject, Object, Pending, PluginEvent, Revocation, Settle, pending,
-};
+use crate::context::{Context, Object, Pending, PluginEvent, Revocation, Settle, pending};
 use crate::core::{Answer, EdgeSource};
 use crate::host::{
-    Entry, Finished, FunctionKind, LibraryAnswer, LibraryContract, LibraryDeclaration,
-    LibraryFunction, LibraryService, LibraryServiceDeclaration, LoadedLibrary,
+    BoundDefinition, Entry, Finished, LibraryAnswer, LibraryContract, LibraryDeclaration,
+    LibraryFunction, LibraryMadeAtRunTime, LibraryService, LibraryServiceDeclaration,
+    LoadedLibrary,
 };
-use crate::standard::Json;
+use crate::standard::{Json, StandardContractsReader};
 
 const STEPS: &[&str] = &[
     "load",
@@ -93,6 +92,7 @@ impl Heard {
 
 pub(crate) struct LibraryRun {
     echo_binary: PathBuf,
+    reader: StandardContractsReader,
     declaration: Option<LibraryDeclaration>,
     activates: HashMap<String, Arc<HeldActivate>>,
     heard: Arc<Mutex<Heard>>,
@@ -110,6 +110,7 @@ pub(crate) fn drive(
     given: &Members,
     world: &mut DriverWorld,
     echo_binary: &Path,
+    reader: &StandardContractsReader,
 ) -> Result<LibraryRun, DriverFailure> {
     let place = "the vector's given";
     shapes::refuse_unknown_keys(place, given, &["declaration", "owners", "holders", "steps"])?;
@@ -122,6 +123,7 @@ pub(crate) fn drive(
     };
     let mut run = LibraryRun {
         echo_binary: echo_binary.to_owned(),
+        reader: reader.clone(),
         declaration,
         activates: HashMap::new(),
         heard: Arc::default(),
@@ -153,7 +155,7 @@ pub(crate) fn drive(
     Ok(run)
 }
 
-/// A declaration as a vector writes it, a service's `description` symbol and its contracts included.
+/// A declaration as a vector writes it.
 pub(crate) fn declaration_of(
     place: &str,
     declaration: &Members,
@@ -162,7 +164,15 @@ pub(crate) fn declaration_of(
     shapes::refuse_unknown_keys(
         &place,
         declaration,
-        &["importName", "version", "release", "services", "contracts"],
+        &[
+            "importName",
+            "version",
+            "release",
+            "describedBy",
+            "services",
+            "contracts",
+            "madeAtRunTime",
+        ],
     )?;
     let services = listed(&place, declaration, "services")?
         .into_iter()
@@ -171,17 +181,18 @@ pub(crate) fn declaration_of(
     let contracts = listed(&place, declaration, "contracts")?
         .into_iter()
         .map(|contract| {
-            let contract_place = format!("{place}'s contract");
-            shapes::refuse_unknown_keys(
-                &contract_place,
-                contract,
-                &["capability", "revision", "description"],
-            )?;
+            let (capability, revision) = revised(&place, contract, "capability")?;
             Ok(LibraryContract {
-                capability: shapes::text(&contract_place, contract, "capability")?,
-                description: shapes::text(&contract_place, contract, "description")?,
-                revision: revision_of(&contract_place, contract)?,
+                capability,
+                revision,
             })
+        })
+        .collect::<Result<Vec<_>, DriverFailure>>()?;
+    let made_at_run_time = listed(&place, declaration, "madeAtRunTime")?
+        .into_iter()
+        .map(|made| {
+            let (id, revision) = revised(&place, made, "id")?;
+            Ok(LibraryMadeAtRunTime { id, revision })
         })
         .collect::<Result<Vec<_>, DriverFailure>>()?;
     Ok(LibraryDeclaration {
@@ -190,24 +201,46 @@ pub(crate) fn declaration_of(
         release: optional_text(&place, declaration, "release")?,
         services,
         contracts,
+        made_at_run_time,
+        described_by: optional_text(&place, declaration, "describedBy")?,
     })
+}
+
+/// An entry of a declaration's list that is an id, written under `key`, and its revision.
+fn revised(place: &str, entry: &Members, key: &str) -> Result<(String, u32), DriverFailure> {
+    let place = format!("{place}'s {key}");
+    shapes::refuse_unknown_keys(&place, entry, &[key, "revision"])?;
+    Ok((
+        shapes::text(&place, entry, key)?,
+        revision_of(&place, entry)?,
+    ))
 }
 
 fn service_of(place: &str, service: &Members) -> Result<LibraryServiceDeclaration, DriverFailure> {
     let place = format!("{place}'s service");
-    shapes::refuse_unknown_keys(
-        &place,
-        service,
-        &["id", "revision", "description", "functions"],
-    )?;
-    let functions = shapes::objects(&place, service, "functions")?
+    shapes::refuse_unknown_keys(&place, service, &["id", "revision", "kind", "functions"])?;
+    match optional_text(&place, service, "kind")?.as_deref() {
+        None => {}
+        Some("definition") if !service.contains_key("functions") => {}
+        Some(other) => {
+            return Err(format!(
+                "{place} is of the kind {other}, which no driver knows beside what it lists"
+            ));
+        }
+    }
+    let functions = listed(&place, service, "functions")?
         .into_iter()
         .map(|function| {
             shapes::refuse_unknown_keys(&place, function, &["name", "symbol", "kind"])?;
+            let kind = shapes::text(&place, function, "kind")?;
+            if kind != "bytes" {
+                return Err(format!(
+                    "{place} lists a function of the kind {kind}, which no driver knows"
+                ));
+            }
             Ok(LibraryFunction {
                 name: shapes::text(&place, function, "name")?,
                 symbol: shapes::text(&place, function, "symbol")?,
-                kind: kind_of(&place, &shapes::text(&place, function, "kind")?)?,
                 context: 0,
             })
         })
@@ -215,7 +248,6 @@ fn service_of(place: &str, service: &Members) -> Result<LibraryServiceDeclaratio
     Ok(LibraryServiceDeclaration {
         id: shapes::text(&place, service, "id")?,
         functions,
-        description: optional_text(&place, service, "description")?,
         revision: revision_of(&place, service)?,
         host_only: false,
     })
@@ -227,16 +259,6 @@ fn revision_of(place: &str, declared: &Members) -> Result<u32, DriverFailure> {
         .and_then(Json::as_number)
         .map(|revision| revision as u32)
         .ok_or_else(|| format!("{place} states no revision"))
-}
-
-fn kind_of(place: &str, kind: &str) -> Result<FunctionKind, DriverFailure> {
-    match kind {
-        "bytes" => Ok(FunctionKind::Bytes),
-        "definition" => Ok(FunctionKind::Definition),
-        other => Err(format!(
-            "{place} names the kind {other}, which no driver knows"
-        )),
-    }
 }
 
 fn listed<'a>(
@@ -437,19 +459,8 @@ impl LibraryRun {
             .ok_or_else(|| format!("{place} loads a library the vector declares none of"))?;
         let load = world.host.load_library(&self.echo_binary, &declaration);
         if load.is_ok() {
-            let definitions: Vec<&LibraryServiceDeclaration> = declaration
-                .services
-                .iter()
-                .filter(|service| service.is_a_definition())
-                .collect();
-            let symbols: Vec<String> = definitions
-                .iter()
-                .map(|service| service.functions[0].symbol.clone())
-                .collect();
-            let addresses = echo::answered_addresses(&self.echo_binary, &symbols)?;
-            for (service, address) in definitions.iter().zip(addresses) {
-                self.answered_addresses.insert(service.id.clone(), address);
-            }
+            self.answered_addresses =
+                echo::answered_addresses(&self.echo_binary, &declaration, &self.reader)?;
         }
         self.load = Some(load);
         Ok(())
@@ -558,8 +569,8 @@ impl LibraryRun {
             .flatten()
             .find_map(|(_, object)| {
                 object
-                    .downcast_ref::<ForeignObject>()
-                    .map(ForeignObject::address)
+                    .downcast_ref::<BoundDefinition>()
+                    .map(BoundDefinition::address)
             })
             .ok_or_else(|| {
                 format!("{holder} resolved no definition before a step that calls through one")
@@ -658,8 +669,8 @@ impl LibraryRun {
             .all(|(id, object)| {
                 self.answered_addresses.get(id).is_none_or(|answered| {
                     object
-                        .downcast_ref::<ForeignObject>()
-                        .is_some_and(|foreign| foreign.address() == *answered)
+                        .downcast_ref::<BoundDefinition>()
+                        .is_some_and(|bound| bound.address() == *answered)
                 })
             })
     }
@@ -681,6 +692,10 @@ impl LibraryRun {
                     Some(Err(Answer::Mistake(_)))
                 )))
             }),
+        );
+        observers.insert(
+            "refusedAt",
+            Box::new(|_| Ok(Json::Text(refused_at(self.load.as_ref())))),
         );
         observers.insert(
             "got",
@@ -728,6 +743,20 @@ impl LibraryRun {
         );
         observers
     }
+}
+
+/// Where the standard says the fault of a refused load is, read out of what the host tells its caller: the text
+/// between the backquotes after `at`; empty for a load that is refused for another reason or not at all.
+pub(crate) fn refused_at(load: Option<&Result<LoadedLibrary, Answer>>) -> String {
+    let Some(Err(Answer::Mistake(mistake))) = load else {
+        return String::new();
+    };
+    mistake
+        .strip_prefix("the standard refused ")
+        .and_then(|refused| refused.split_once(" at `"))
+        .and_then(|(_, at)| at.split_once('`'))
+        .map(|(path, _)| path.to_owned())
+        .unwrap_or_default()
 }
 
 fn pairs_json(pairs: Vec<(String, String)>) -> Json {

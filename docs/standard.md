@@ -3,15 +3,15 @@
 The standard's defaults, reached through the standard's own binary, which its caller names by path, as the core's
 `docs/contract/standard.md` asks of a language's `standard` module. Its files are listed in
 [its source doc](source/src/standard/README.md). It holds the standard's manifest loader, its library declaration
-reader, its service ids, its JSON reader, its description checks and its event bus, typed access to the seven services
+reader, its service ids, its JSON reader, its reader of a library's text and its event bus, typed access to the seven services
 the standard defines, and the list of the standard's structs the crate declares by hand.
 
 `Standard::load` opens the standard's shared binary with the same loader the core's binary is opened with and resolves
 every function the crate calls of it, each declared by hand. `Standard::load_manifest` validates a JSON manifest by the
 standard's schema and rules and reads it only when it is valid, as `weivel_standard_load_manifest` does, into a
 `LoadedManifest`: the core's `Manifest`, and beside it the `language` the manifest names, the weivel implementation that
-loads the plugin, which the core's manifest has no place for; `Standard::read_library` reads a C library's declaration,
-its services, the description each declares and the contracts it publishes, into the host's `LibraryDeclaration`. Either
+loads the plugin, which the core's manifest has no place for; `Standard::read_library` reads a library's declaration,
+its services, the contracts it publishes or makes at run time and the text it names, into the host's `LibraryDeclaration`. Either
 answers a `StandardRefused` naming the standard's code, its detail and fix, and the field's path.
 `Standard::service_ids` are the ids the standard's binary answers, `weivel.config` to `weivel.events`, never ids the
 crate writes itself.
@@ -22,16 +22,16 @@ document writes them in, so the crate reads JSON without a parser of its own and
 reader refuses is answered as a `JsonRefusal` carrying where and why. Nothing of the host or the contexts reads JSON:
 a document reaches them only as values the standard read.
 
-`StandardDescriptions` is the host's `DescriptionCheck`: a description a C library's service declares is checked
-whole with `weivel_standard_description_check`, then held to the definition its service's symbol answered with
-`weivel_standard_description_answers`, and a description no definition's symbol answered is checked whole alone, as a
-contract's is, which describes a definition the library serves none of, and a definition's described beside it, which
-is made at run time. A refusal of either is the caller's mistake naming the check and the path it refused
-at.
+`StandardContractsReader`, `Standard::contracts_reader`, is the host's `ContractsReader`: it reads the text a library
+carries with `weivel_standard_read_contracts` into `StandardContracts`, which holds the library to it with
+`weivel_standard_library_check` and `weivel_standard_library_check_tables`, and checks a definition's description beside
+it, made at run time, with `weivel_standard_description_check`. A refusal is the caller's mistake naming the path it
+refused at. `StandardContractsReader::read_contracts` reads any text of contracts, so a tool lists what one holds with
+`StandardContracts::all`, valid until that value is dropped.
 
 `StandardEvents`, `Standard::events`, is the event bus of `event_bus.h`, resolved from the standard's binary opened as a
 library binary of the host's, and the description of `events.h` the standard ships, which `Standard::load` has the
-check pass once; a bus is made only when it passed. `StandardEvents::bus(queue_capacity, wake)` makes an `EventBus`,
+standard check once; a bus is made only when it passed. `StandardEvents::bus(queue_capacity, wake)` makes an `EventBus`,
 destroyed when dropped, calling `wake` from whichever thread published when a queue fills from empty. `EventBus::open`
 makes one plugin's `PluginEvents` from its identity and the topics it publishes and subscribes to, its definition bound
 through that description as a carried definition whose library is the standard's binary, so it crosses the plugin seam

@@ -252,7 +252,6 @@ mod tests {
             blocking_count: usize::MAX,
             definitions: std::ptr::dangling(),
             definition_count: usize::MAX,
-            answered_by: None,
             borrowing: std::ptr::null(),
             borrowing_count: 0,
             cancels: std::ptr::dangling(),

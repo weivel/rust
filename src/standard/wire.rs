@@ -6,7 +6,7 @@ use std::ffi::{CStr, c_char, c_void};
 use std::path::Path;
 use std::sync::Arc;
 
-use super::description::StandardRefusal;
+use super::contracts::StandardRefusal;
 use crate::core::LoadFailure;
 use crate::core::binary::SharedLibrary;
 

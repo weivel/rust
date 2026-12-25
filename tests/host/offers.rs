@@ -205,17 +205,16 @@ fn the_object_a_plugin_registered_is_answered_to_the_host_by_its_plugin_alone() 
     );
 }
 
-fn contract_of(capability: &str) -> LibraryDeclaration {
+fn the_mirrors_contract() -> LibraryDeclaration {
     LibraryDeclaration {
         import_name: "described".to_owned(),
         version: "1.0.0".to_owned(),
-        release: None,
-        services: Vec::new(),
         contracts: vec![LibraryContract {
             revision: 1,
-            capability: capability.to_owned(),
-            description: "described_mirror_description".to_owned(),
+            capability: "described.mirroring".to_owned(),
         }],
+        described_by: Some("described_published_contracts".to_owned()),
+        ..LibraryDeclaration::default()
     }
 }
 
@@ -227,7 +226,7 @@ fn a_provide_short_of_a_published_contract_is_refused_until_the_contract_is_unlo
     let (host, _) = kept_host(
         HostScheduler::NoClock,
         HostOptions {
-            description_check: Some(Arc::new(crate::support::standard_descriptions())),
+            contracts_reader: Some(Arc::new(crate::support::standard_contracts_reader())),
             ..HostOptions::default()
         },
     );
@@ -245,13 +244,13 @@ fn a_provide_short_of_a_published_contract_is_refused_until_the_contract_is_unlo
     let library = host
         .load_library(
             &shared_library("weivel_standard_described"),
-            &contract_of("described.mirroring"),
+            &the_mirrors_contract(),
         )
         .expect("the contract loads");
     assert!(matches!(
         host.load_library(
             &shared_library("weivel_standard_described"),
-            &contract_of("described.mirroring")
+            &the_mirrors_contract()
         ),
         Err(Answer::Mistake(_))
     ));
@@ -310,25 +309,14 @@ fn a_c_definition_a_plugin_provides_across_the_seam_is_held_to_the_contract_and_
     let (host, _) = kept_host(
         HostScheduler::NoClock,
         HostOptions {
-            description_check: Some(Arc::new(crate::support::standard_descriptions())),
+            contracts_reader: Some(Arc::new(crate::support::standard_contracts_reader())),
             ..HostOptions::default()
         },
     );
-    let probe_contract = LibraryDeclaration {
-        import_name: "wire-contracts".to_owned(),
-        version: "1.0.0".to_owned(),
-        release: None,
-        services: Vec::new(),
-        contracts: vec![LibraryContract {
-            revision: 1,
-            capability: "probe".to_owned(),
-            description: "wire_probe_description".to_owned(),
-        }],
-    };
     let _library = host
         .load_library(
             &shared_library("weivel_standard_wire_probe"),
-            &probe_contract,
+            &crate::support::standards_declaration("wire", "library.json"),
         )
         .expect("the probe's contract loads");
     let entry = host
@@ -341,7 +329,7 @@ fn a_c_definition_a_plugin_provides_across_the_seam_is_held_to_the_contract_and_
         .register(
             Manifest {
                 import_name: "alpha".to_owned(),
-                capabilities_provided: vec!["probe".to_owned()],
+                capabilities_provided: vec!["wire.probe".to_owned()],
                 ..Manifest::default()
             },
             entry,
@@ -360,7 +348,7 @@ fn a_c_definition_a_plugin_provides_across_the_seam_is_held_to_the_contract_and_
     let provided = host
         .context(plugin)
         .expect("the plugin has its context")
-        .implementations("probe")
+        .implementations("wire.probe")
         .expect("the probe is provided");
     let probe = provided
         .iter()
@@ -387,7 +375,7 @@ fn provided_across(symbol: &str, capability: &str) -> (Host, Handle, BoundDefini
     let (host, _) = kept_host(
         HostScheduler::NoClock,
         HostOptions {
-            description_check: Some(Arc::new(crate::support::standard_descriptions())),
+            contracts_reader: Some(Arc::new(crate::support::standard_contracts_reader())),
             ..HostOptions::default()
         },
     );
@@ -440,7 +428,7 @@ fn a_c_definition_a_plugin_provided_answers_unloaded_once_its_plugin_is_released
     let _turn = ONE_AT_A_TIME
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let (host, plugin, probe) = provided_across("c_probe_entry", "probe");
+    let (host, plugin, probe) = provided_across("c_probe_entry", "wire.probe");
     assert!(matches!(
         probe.call("scalars", &probe_scalars()),
         Ok(DescribedAnswer::Answered(_))
@@ -478,7 +466,7 @@ fn releasing_one_plugin_of_an_entry_leaves_what_another_plugin_of_it_provided_ca
     let (host, _) = kept_host(
         HostScheduler::NoClock,
         HostOptions {
-            description_check: Some(Arc::new(crate::support::standard_descriptions())),
+            contracts_reader: Some(Arc::new(crate::support::standard_contracts_reader())),
             ..HostOptions::default()
         },
     );
@@ -495,7 +483,7 @@ fn releasing_one_plugin_of_an_entry_leaves_what_another_plugin_of_it_provided_ca
                 .register(
                     Manifest {
                         import_name: name.to_owned(),
-                        capabilities_provided: vec!["probe".to_owned()],
+                        capabilities_provided: vec!["wire.probe".to_owned()],
                         ..Manifest::default()
                     },
                     entry.clone(),
@@ -509,7 +497,7 @@ fn releasing_one_plugin_of_an_entry_leaves_what_another_plugin_of_it_provided_ca
         })
         .collect();
     let provided_by = |plugin: Handle| {
-        host.implementation_provided_by(plugin, "probe")
+        host.implementation_provided_by(plugin, "wire.probe")
             .and_then(|object| object.downcast_ref::<BoundDefinition>().cloned())
             .expect("the plugin's probe is bound")
     };

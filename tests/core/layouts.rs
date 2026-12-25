@@ -207,6 +207,8 @@ fn the_crate_declares_every_struct_of_the_standard_it_reads_and_writes() {
         "weivel_standard_library_function",
         "weivel_standard_library_service",
         "weivel_standard_library_contract",
+        "weivel_standard_library_made",
+        "weivel_standard_contract",
         "weivel_standard_library",
         "weivel_standard_wire_driver_capability",
         "weivel_standard_wire_driver_callbacks",

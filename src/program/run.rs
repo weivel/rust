@@ -39,7 +39,7 @@ fn names_its_method_malformedly(plan: &HostPlan) -> bool {
     service == Some("") || method == Some("") || service.is_some() != method.is_some()
 }
 
-/// Loads a C library from its binary and the declaration the standard reads, as host services, withholding
+/// Loads a library from its binary and the declaration the standard reads, as host services, withholding
 /// `weivel.host`, `weivel.scope` and `weivel.events` from every plugin: the program binds the first two for itself, a
 /// scope is made for one plugin and handed to no other, and the events a plugin is offered are always the bus's own.
 fn load_declared(
@@ -299,7 +299,7 @@ fn run_on(host: &Host, standard: &Standard, options: &RunHostOptions, starting: 
     };
     let Some(bound) = host_library.described(&standard.service_ids().host) else {
         log.error(format!(
-            "The host program could not run: the host library {} serves no described {}",
+            "The host program could not run: the host library {} serves no {}",
             host_library.declaration().import_name,
             standard.service_ids().host
         ));
@@ -350,7 +350,7 @@ fn run_to_the_end(options: &RunHostOptions, starting: &Starting) -> u32 {
                 HostOptions {
                     log: options.log.clone(),
                     sink: options.sink.clone(),
-                    description_check: Some(Arc::new(standard.descriptions().clone())),
+                    contracts_reader: Some(Arc::new(standard.contracts_reader().clone())),
                     ..HostOptions::default()
                 },
             )

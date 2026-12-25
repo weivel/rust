@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use weivel_rust::context::Object;
-use weivel_rust::host::{BoundDefinition, FunctionKind, Host, HostOptions, LoadedLibrary};
+use weivel_rust::host::{BoundDefinition, Host, HostOptions, LoadedLibrary};
 use weivel_rust::standard::{
     Config, HostOutcome, HostProvider, Log, LogLevel, NextTick, Paths, Scopes, Secrets, Setting,
     Standard, host_modes, plugin_states,
@@ -52,50 +52,62 @@ fn the_service_ids_are_the_ones_the_standard_publishes() {
 }
 
 #[test]
-fn a_declaration_reads_with_its_descriptions_and_its_contracts() {
+fn a_declaration_reads_with_its_text_and_every_list() {
     let standard = standard();
     let declared = standard
         .read_library(&stub_host_file("library.json"))
         .expect("the stub host's declaration reads");
     assert_eq!(declared.import_name, "stub-host");
-    let services: Vec<(&str, Option<&str>, FunctionKind)> = declared
+    assert!(declared.described_by.is_some());
+    let services: Vec<(&str, bool)> = declared
         .services
         .iter()
-        .map(|service| {
-            (
-                service.id.as_str(),
-                service.description.as_deref(),
-                service.functions[0].kind,
+        .map(|service| (service.id.as_str(), service.is_a_definition()))
+        .collect();
+    assert_eq!(services, [("weivel.host", true), ("weivel.scope", true)]);
+    let probes = support::standards_declaration("wire", "library.json");
+    assert_eq!(probes.contracts[0].capability, "wire.probe");
+    assert_eq!(probes.made_at_run_time[0].id, "wire.releasing");
+    assert_eq!(probes.made_at_run_time[0].revision, 1);
+}
+
+#[test]
+fn a_text_reads_into_its_contracts_in_order() {
+    let read = support::standard_contracts_reader()
+        .read_contracts(
+            &std::fs::read(
+                support::repository_root()
+                    .join("siblings/standard/test/contracts/described.contracts"),
             )
-        })
+            .expect("the text reads"),
+        )
+        .expect("the standard takes its own text");
+    let contracts = read.all();
+    let names: Vec<(&str, Option<&str>)> = contracts
+        .iter()
+        .map(|contract| (contract.id.as_str(), contract.answered_by.as_deref()))
         .collect();
     assert_eq!(
-        services,
+        names,
         [
-            (
-                "weivel.host",
-                Some("stub_host_description"),
-                FunctionKind::Definition
-            ),
-            (
-                "weivel.scope",
-                Some("stub_host_scopes_description"),
-                FunctionKind::Definition
-            ),
+            ("described-mirror", Some("described_mirror_definition")),
+            ("described-walker", Some("described_walker_definition")),
+            ("described.mirroring", None),
         ]
     );
-    let contracted = standard
-        .read_library(&stub_host_file("library-declares-a-contract.json"))
-        .expect("the declaration of a contract reads");
-    let contracts: Vec<(&str, &str)> = contracted
-        .contracts
-        .iter()
-        .map(|contract| (contract.capability.as_str(), contract.description.as_str()))
-        .collect();
-    assert_eq!(
-        contracts,
-        [("stub-host.tally", "stub_host_tally_description")]
+    assert!(
+        contracts
+            .iter()
+            .all(|contract| contract.revision == 1 && contract.description != 0)
     );
+}
+
+#[test]
+fn a_text_that_is_none_is_refused_at_its_line() {
+    let refused = support::standard_contracts_reader()
+        .read_contracts(b"weivel-contracts 1\nnothing\nend 2\n")
+        .expect_err("a word the form does not know");
+    assert!(refused.to_string().contains("line 2"), "{refused}");
 }
 
 #[test]
@@ -196,18 +208,14 @@ fn the_typed_services_reach_a_scope_the_stub_host_opens() {
     let host = Host::create(
         &support::core_binary(),
         HostOptions {
-            description_check: Some(Arc::new(standard.descriptions().clone())),
+            contracts_reader: Some(Arc::new(standard.contracts_reader().clone())),
             ..HostOptions::default()
         },
     )
     .expect("the host is created");
     let library = stub_host(&host, &standard);
     let ids = standard.service_ids();
-    let provider = HostProvider::of(
-        library
-            .described(&ids.host)
-            .expect("weivel.host is described"),
-    );
+    let provider = HostProvider::of(library.described(&ids.host).expect("weivel.host is served"));
     let directory = run_directory();
     let plan = provider
         .start(&[directory.to_string_lossy().into_owned(), "token".to_owned()])
@@ -218,7 +226,7 @@ fn the_typed_services_reach_a_scope_the_stub_host_opens() {
     let scope = Scopes::of(
         library
             .described(&ids.scope)
-            .expect("weivel.scope is described"),
+            .expect("weivel.scope is served"),
     )
     .open(&plan.plugins[0].manifest)
     .expect("the scope opens")

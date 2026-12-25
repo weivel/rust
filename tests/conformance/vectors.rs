@@ -11,12 +11,10 @@ use crate::support;
 pub fn driver() -> &'static LayerDriver {
     static DRIVER: OnceLock<LayerDriver> = OnceLock::new();
     DRIVER.get_or_init(|| {
-        LayerDriver::new(support::core_binary(), support::standard_json())
-            .with_echo_library(support::shared_library("echo"))
-            .with_described_library(
-                support::shared_library("weivel_standard_described"),
-                support::standard_descriptions(),
-            )
+        let reader = support::standard_contracts_reader();
+        LayerDriver::new(support::core_binary(), support::standard_json(), reader)
+            .with_echo_library(support::shared_library("weivel_standard_echo"))
+            .with_described_library(support::shared_library("weivel_standard_described"))
             .with_host_program(HostProgramFixtures {
                 stub_host: support::stub_host_library(),
                 core: support::shared_library("weivel_core"),
@@ -102,14 +100,24 @@ macro_rules! layer_vectors {
 layer_vectors! {
     a_broken_count_description_fails_the_load => "description/a-broken-count-description-fails-the-load",
     a_checked_description_registers_the_providers_own_pointer => "description/a-checked-description-registers-the-providers-own-pointer",
-    a_definition_declared_without_its_description_loads_as_before => "description/a-definition-declared-without-its-description-loads-as-before",
     a_definition_described_without_its_nested_description_fails_the_load => "description/a-definition-described-without-its-nested-description-fails-the-load",
-    a_description_answering_another_definition_fails_the_load => "description/a-description-answering-another-definition-fails-the-load",
     a_description_of_another_revision_fails_the_load => "description/a-description-of-another-revision-fails-the-load",
     a_contracts_description_of_another_revision_fails_the_load => "description/a-contracts-description-of-another-revision-fails-the-load",
     a_library_publishing_only_contracts_loads_and_registers_nothing => "description/a-library-publishing-only-contracts-loads-and-registers-nothing",
+    two_contracts_answered_by_one_table_fail_the_load => "description/two-contracts-answered-by-one-table-fail-the-load",
+    a_text_the_library_does_not_export_fails_the_load => "description/a-text-the-library-does-not-export-fails-the-load",
+    a_table_function_the_library_does_not_export_fails_the_load => "description/a-table-function-the-library-does-not-export-fails-the-load",
+    a_declaration_of_two_faults_is_refused_at_the_first => "description/a-declaration-of-two-faults-is-refused-at-the-first",
+    a_declaration_is_compared_before_its_tables => "description/a-declaration-is-compared-before-its-tables",
+    a_text_is_read_before_the_release_is_looked_up => "description/a-text-is-read-before-the-release-is-looked-up",
+    a_text_of_a_newer_form_fails_the_load => "description/a-text-of-a-newer-form-fails-the-load",
+    a_text_cut_off_fails_the_load => "description/a-text-cut-off-fails-the-load",
+    a_table_without_a_text_fails_the_load => "description/a-table-without-a-text-fails-the-load",
+    a_table_of_another_size_fails_the_load => "description/a-table-of-another-size-fails-the-load",
+    a_contract_the_text_lacks_fails_the_load => "description/a-contract-the-text-lacks-fails-the-load",
+    a_contract_the_declaration_lacks_fails_the_load => "description/a-contract-the-declaration-lacks-fails-the-load",
+    a_contract_in_another_list_fails_the_load => "description/a-contract-in-another-list-fails-the-load",
     a_blocking_operation_answers_as_any_does_and_is_reported_blocking => "description/binding/a-blocking-operation-answers-as-any-does-and-is-reported-blocking",
-    a_broken_offset_description_fails_the_load => "description/binding/a-broken-offset-description-fails-the-load",
     a_handle_the_plugin_never_released_is_released_at_the_unload => "description/binding/a-handle-the-plugin-never-released-is-released-at-the-unload",
     a_missing_required_input_answers_malformed => "description/binding/a-missing-required-input-answers-malformed",
     a_nested_definitions_answers_are_released_exactly_once => "description/binding/a-nested-definitions-answers-are-released-exactly-once",
@@ -153,6 +161,7 @@ layer_vectors! {
     a_release_event_after_its_owner_was_quarantined_reaches_no_one => "library/a-release-event-after-its-owner-was-quarantined-reaches-no-one",
     an_owner_hears_the_release_its_own_release_queued => "library/an-owner-hears-the-release-its-own-release-queued",
     an_unload_revokes_every_holding_of_a_definition => "library/an-unload-revokes-every-holding-of-a-definition",
+    a_definition_above_its_size_fails_the_load => "library/a-definition-above-its-size-fails-the-load",
     a_registration_at_the_deadline_loses => "want/a-registration-at-the-deadline-loses",
     a_registration_past_an_unfired_deadline_loses => "want/a-registration-past-an-unfired-deadline-loses",
     a_settled_want_disarms_the_timer => "want/a-settled-want-disarms-the-timer",

@@ -11,7 +11,8 @@ use weivel_rust::host::{
     Tree, TreeDefinition, Value,
 };
 
-use crate::libraries::{ONE_AT_A_TIME, described_declaration, described_host};
+use crate::libraries::{ONE_AT_A_TIME, described_host};
+use crate::support::described_declaration;
 use crate::support::shared_library;
 use crate::{Held, manifest};
 
@@ -30,7 +31,7 @@ impl Described {
         let library = host
             .load_library(
                 &shared_library("weivel_standard_described"),
-                &described_declaration("described_walker_description"),
+                &described_declaration(),
             )
             .expect("the described library loads");
         Described {

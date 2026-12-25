@@ -48,10 +48,29 @@ pub fn standard_json() -> weivel_rust::standard::StandardJson {
         .expect("the pinned standard loads")
 }
 
-/// The pinned standard's description checks, bound from its shared library.
-pub fn standard_descriptions() -> weivel_rust::standard::StandardDescriptions {
-    weivel_rust::standard::StandardDescriptions::load(shared_library("weivel_standard"))
-        .expect("the pinned standard's description checks load")
+/// The pinned standard's reader of the text a library carries, bound from its shared library.
+pub fn standard_contracts_reader() -> weivel_rust::standard::StandardContractsReader {
+    weivel_rust::standard::StandardContractsReader::load(shared_library("weivel_standard"))
+        .expect("the pinned standard's reader loads")
+}
+
+/// The declaration `file` of the pinned standard's test library `library`, as the standard reads it.
+pub fn standards_declaration(library: &str, file: &str) -> weivel_rust::host::LibraryDeclaration {
+    let path = repository_root()
+        .join("siblings/standard/test")
+        .join(library)
+        .join(file);
+    let json =
+        std::fs::read(&path).unwrap_or_else(|error| panic!("{} reads: {error}", path.display()));
+    weivel_rust::standard::Standard::load(shared_library("weivel_standard"))
+        .expect("the pinned standard loads")
+        .read_library(&json)
+        .expect("the declaration is one the standard takes")
+}
+
+/// The declaration of the standard's described library: its mirror, its walker and the contract it publishes.
+pub fn described_declaration() -> weivel_rust::host::LibraryDeclaration {
+    standards_declaration("described", "library.json")
 }
 
 /// The pinned kit's layer vectors, under `siblings/conformance`.

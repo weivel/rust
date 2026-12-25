@@ -11,8 +11,8 @@ use super::world::DriverWorld;
 use super::{consume, description, library, lifecycle, want};
 use crate::context::LogRecord;
 use crate::core::{CoreBinary, CoreOptions, Failure};
-use crate::host::{DescriptionCheck, Tree};
-use crate::standard::{Json, StandardDescriptions, StandardJson};
+use crate::host::Tree;
+use crate::standard::{Json, StandardContractsReader, StandardJson};
 
 /// One layer vector of the kit, as the standard's reader read it.
 #[derive(Debug, Clone, PartialEq)]
@@ -44,23 +44,30 @@ pub struct LayerWitness {
     pub failures: Vec<Failure>,
 }
 
-/// The driver for the layer suite: the core its caller loaded and the standard's JSON reader. One driver runs one
+/// The driver for the layer suite: the core its caller loaded, the standard's JSON reader and its reader of a library's
+/// text. One driver runs one
 /// vector at a time, each on a host of its own.
 #[derive(Debug, Clone)]
 pub struct LayerDriver {
     core: CoreBinary,
     json: StandardJson,
+    contracts_reader: StandardContractsReader,
     echo_library: Option<PathBuf>,
-    described_library: Option<(PathBuf, StandardDescriptions)>,
+    described_library: Option<PathBuf>,
     host_program: Option<HostProgramFixtures>,
 }
 
 impl LayerDriver {
-    /// A driver over the core's binary and the standard's JSON reader, each loaded by its caller.
-    pub fn new(core: CoreBinary, json: StandardJson) -> LayerDriver {
+    /// A driver over the core's binary and the standard's two readers, each loaded by its caller.
+    pub fn new(
+        core: CoreBinary,
+        json: StandardJson,
+        contracts_reader: StandardContractsReader,
+    ) -> LayerDriver {
         LayerDriver {
             core,
             json,
+            contracts_reader,
             echo_library: None,
             described_library: None,
             host_program: None,
@@ -73,20 +80,15 @@ impl LayerDriver {
         self
     }
 
-    /// The driver, with the path of the core's `echo` test library a `library` vector loads.
+    /// The driver, with the path of the standard's `echo` test library a `library` vector loads.
     pub fn with_echo_library(mut self, path: impl Into<PathBuf>) -> LayerDriver {
         self.echo_library = Some(path.into());
         self
     }
 
-    /// The driver, with the path of the standard's `described` test library a `description` vector loads, and the
-    /// description check its host runs, the standard's own.
-    pub fn with_described_library(
-        mut self,
-        path: impl Into<PathBuf>,
-        check: StandardDescriptions,
-    ) -> LayerDriver {
-        self.described_library = Some((path.into(), check));
+    /// The driver, with the path of the standard's `described` test library a `description` vector loads.
+    pub fn with_described_library(mut self, path: impl Into<PathBuf>) -> LayerDriver {
+        self.described_library = Some(path.into());
         self
     }
 
@@ -183,14 +185,8 @@ impl LayerDriver {
         } else {
             CoreOptions::default()
         };
-        let check = match vector.op.as_str() {
-            "description" => self
-                .described_library
-                .as_ref()
-                .map(|(_, check)| Arc::new(check.clone()) as Arc<dyn DescriptionCheck>),
-            _ => None,
-        };
-        let mut world = DriverWorld::new(&self.core, options, check)?;
+        let reader = Arc::new(self.contracts_reader.clone());
+        let mut world = DriverWorld::new(&self.core, options, Some(reader))?;
         let observed = self.drive(vector, given, then, &mut world)?;
         let witness = LayerWitness {
             id: vector.id.clone(),
@@ -219,17 +215,17 @@ impl LayerDriver {
                         vector.id
                     )
                 })?;
-                let run = library::drive(given, world, echo)?;
+                let run = library::drive(given, world, echo, &self.contracts_reader)?;
                 observe(&vector.id, then, &run.observers(world))
             }
             "description" => {
-                let (described, _) = self.described_library.as_ref().ok_or_else(|| {
+                let described = self.described_library.as_deref().ok_or_else(|| {
                     format!(
                         "the vector {} loads the described library, and the driver was given none",
                         vector.id
                     )
                 })?;
-                let run = description::drive(given, world, described)?;
+                let run = description::drive(given, world, described, &self.contracts_reader)?;
                 observe(&vector.id, then, &run.observers(world))
             }
             "consume" => {

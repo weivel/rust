@@ -71,7 +71,7 @@ pub(super) struct Records {
     pub(super) host_services: HashMap<String, u32>,
     /// The ids the host's own registrations have claimed and the core has not answered yet.
     pub(super) host_service_claims: HashMap<String, u32>,
-    /// The C libraries the host loaded and has not unloaded.
+    /// The libraries the host loaded and has not unloaded.
     pub(super) libraries: Vec<LoadedLibrary>,
 }
 
@@ -103,7 +103,7 @@ pub(super) struct HostShared {
     pub(super) timer: Arc<CoreTimer>,
     pub(super) contexts: Contexts,
     pub(super) system_scheduler: Mutex<Option<Arc<SystemScheduler>>>,
-    pub(super) description_check: Option<Arc<dyn super::DescriptionCheck>>,
+    pub(super) contracts_reader: Option<Arc<dyn super::ContractsReader>>,
     pub(super) records: Mutex<Records>,
     /// What the host keeps of the plugin seam, dropped with the host.
     pub(super) seam: Arc<super::seam::SeamRegistry>,
@@ -111,7 +111,7 @@ pub(super) struct HostShared {
     pub(super) offered: Mutex<HashMap<String, super::offers::Offered>>,
 }
 
-/// Registers plugins written in Rust, activates, verifies and releases them, offers host services, loads C libraries
+/// Registers plugins written in Rust, activates, verifies and releases them, offers host services, loads libraries
 /// as host services, and destroys them with the core, as the core's `docs/contract/host.md` asks. Cloning it shares
 /// the host. Any thread may call.
 #[derive(Clone)]
@@ -158,10 +158,10 @@ impl Host {
                 timer,
                 contexts,
                 system_scheduler: Mutex::new(system),
-                description_check: options.description_check.clone(),
+                contracts_reader: options.contracts_reader.clone(),
                 records: Mutex::new(Records::default()),
-                seam: Arc::new(super::seam::SeamRegistry::checking(
-                    options.description_check.clone(),
+                seam: Arc::new(super::seam::SeamRegistry::reading(
+                    options.contracts_reader.clone(),
                 )),
                 offered: Mutex::new(HashMap::new()),
             }),
@@ -244,7 +244,7 @@ impl Host {
 
     /// Destroys the host: releases every plugin it opened in the reverse of the order it opened them, one whose
     /// activate is in flight and one quarantined included, lets every event and deferred step of those releases run,
-    /// waits for every open, settling and release under way, closes every C library it loaded to calls, then disarms
+    /// waits for every open, settling and release under way, closes every library it loaded to calls, then disarms
     /// the timer and destroys the core. The result settles once all of it has run; a second destroy answers the first
     /// one's.
     pub fn destroy(&self) -> Pending<()> {
