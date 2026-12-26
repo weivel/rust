@@ -107,7 +107,9 @@ thread of the driver as the method of the operation's name, handed a record of t
 contract's description: a number for every scalar and handle (a handle as the number its provider answered), a text or
 null, a list for texts, bytes and arrays, a record for a struct, and a value tree as itself, a parameter counting
 another left out. It answers a record of the answers by name, each written by the description into memory the program
-keeps for it, OK; nothing or null, NONE; or it fails, REFUSED with the failure as the refusal's detail. What it
+keeps for it, OK; nothing or null, NONE; or it fails, REFUSED with the failure as the refusal's detail, so a method that
+calls another program and is told an unknown outcome says so in that text. An answer the contract cannot carry is
+answered OUTCOME_UNKNOWN and logged, since the method ran. What it
 answered is kept until the engine's release of that answer, or for an answer its operation names no release for, which
 is the provider's, as long as the provider is served. A release of a handle the method answered calls the method of
 the release's name with the handle under its parameter's name. A plugin providing several capabilities of one export
@@ -121,7 +123,7 @@ lies in, as any answer does. The host watches each capability an export serves f
 (`Host::host_context`), so a provider whose plugin leaves ACTIVE mid-run, quarantined or released, is withdrawn on the
 core's word that its implementation left. Before `stop` the program stops those watches, withdraws every provider and
 ends every connection the driver lists as accepted for its exports and not yet ended (one whose handshake is still to
-finish among them), which fails each call waiting on one at once and runs the cancel a description names (`@cancels`)
+finish among them), which ends each call waiting on one at once, its outcome unknown to its caller unless the call never left, and runs the cancel a description names (`@cancels`)
 for each call served on it; it waits until the driver reports (`cancels_ran`) that each connection it ended ran every
 cancel its drop queued, since a cancel reaches its provider only while its plugin is active, but never for the calls
 they cancel, warning after 5 seconds and every 60 after that; then it releases the plan's plugins, whose deactivation

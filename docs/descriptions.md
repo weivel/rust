@@ -58,7 +58,8 @@ A call answers `Ok(DescribedAnswer::Answered(answers))` on OK, each answer by na
 NULL definition and a value of kind NONE left out, `Answers::value` reading an operation's one answer; and
 `Ok(DescribedAnswer::None)` on NONE. Anything else is a `DescribedCallError` carrying the `operation`, its `status` as
 a `CallStatus`, and `detail` and `fix`: `Returned` with the provider's own `weivel_status`, its refusal's texts for
-REFUSED; `CallersMistake` for what was refused before anything was called, an operation the definition has none of or
+REFUSED, and `is_outcome_unknown` for a call that may have been carried out, since it left for another program and no
+usable answer came back; `CallersMistake` for what was refused before anything was called, an operation the definition has none of or
 its provider does not offer (its pointer past the `size` the definition answered, or NULL there) included;
 `Unloaded` once the library's binary has closed; and `ProviderFault` for an answer the binding cannot read, as one
 nesting deeper than the limit, a record holding a key twice or a text that is not UTF-8, which is never replaced; the

@@ -312,19 +312,15 @@ fn count(
     line
 }
 
-fn wait(relay: &BoundDefinition, ticket: u64, detail_shown: bool) -> String {
+fn wait(relay: &BoundDefinition, ticket: u64) -> String {
     let inputs = Inputs::from([("ticket".to_owned(), Value::U64(ticket))]);
     match relay.call("wait", &inputs) {
         Ok(_) => format!("waited {ticket} ok"),
-        Err(refused) => {
-            let detail = refusal_detail(&refused);
-            match (detail_shown, detail.is_empty()) {
-                (true, true) => format!("waited {ticket} refused"),
-                (true, false) => format!("waited {ticket} refused: {detail}"),
-                (false, true) => format!("waited {ticket} refused no-detail"),
-                (false, false) => format!("waited {ticket} refused detail"),
-            }
-        }
+        Err(lost) if lost.is_outcome_unknown() => format!("waited {ticket} outcome-unknown"),
+        Err(refused) => match refusal_detail(&refused) {
+            detail if detail.is_empty() => format!("waited {ticket} refused"),
+            detail => format!("waited {ticket} refused: {detail}"),
+        },
     }
 }
 
@@ -345,7 +341,7 @@ fn cancels(relay: &BoundDefinition, ticket: u64) -> bool {
 fn wait_and_cancel(relay: &BoundDefinition, ticket: u64) -> Vec<String> {
     let cancelling = relay.clone();
     let canceller = std::thread::spawn(move || cancels(&cancelling, ticket));
-    let waited = wait(relay, ticket, true);
+    let waited = wait(relay, ticket);
     let reached = canceller.join().unwrap_or(false);
     let reached = if reached {
         "cancel reached"
@@ -386,7 +382,7 @@ pub fn relay_step(
             },
         ]);
     }
-    let (kind, value) = ["greet", "count", "wait", "waitForTheEnd", "waitAndCancel"]
+    let (kind, value) = ["greet", "count", "wait", "waitAndCancel"]
         .iter()
         .find_map(|kind| step.get(*kind).map(|value| (*kind, value)))?;
     let Some(relay) = relay_reached(context) else {
@@ -400,8 +396,7 @@ pub fn relay_step(
             value.as_object().unwrap_or(&BTreeMap::new()),
             kept,
         )],
-        "wait" => vec![wait(&relay, ticket, true)],
-        "waitForTheEnd" => vec![wait(&relay, ticket, false)],
+        "wait" => vec![wait(&relay, ticket)],
         _ => wait_and_cancel(&relay, ticket),
     })
 }

@@ -49,7 +49,6 @@ const STEP_KINDS: &[&str] = &[
     "greetAs",
     "count",
     "wait",
-    "waitForTheEnd",
     "waitAndCancel",
     "awaitWithdrawn",
     "mirror",

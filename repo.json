@@ -14,7 +14,7 @@
       "standards": [
         {
           "name": "kit",
-          "version": 12
+          "version": 13
         }
       ]
     },
@@ -26,7 +26,7 @@
       "standards": [
         {
           "name": "core",
-          "version": 4
+          "version": 5
         }
       ]
     },
@@ -38,7 +38,7 @@
       "standards": [
         {
           "name": "standard",
-          "version": 17
+          "version": 18
         }
       ]
     }
@@ -49,7 +49,7 @@
       "at": [
         "github:1455223370"
       ],
-      "commit": "2d3e5fcec08f7573f445bebafe6bad6c16122386",
+      "commit": "9c872be0a01b720cc146ebdbb04440a926b97cf0",
       "path": "siblings/core"
     },
     {
@@ -57,7 +57,7 @@
       "at": [
         "github:1456093642"
       ],
-      "commit": "f10d05d1f3d23a64e7ffd4bdac29e472488054cb",
+      "commit": "449004c12bca9bf38861b945ade33255807b4512",
       "path": "siblings/standard"
     },
     {
@@ -65,7 +65,7 @@
       "at": [
         "github:1426141679"
       ],
-      "commit": "3e4d6c345bcc3ad74aa592aca23c7e74b512e212",
+      "commit": "b4c49c4bc81ec3cc94281bd6a63ee18b88dbd33f",
       "path": "siblings/conformance"
     },
     {

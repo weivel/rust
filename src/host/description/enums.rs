@@ -5,7 +5,10 @@ use std::collections::BTreeMap;
 use super::described::{Description, Enum};
 use super::layouts::LayoutRefusal;
 use crate::context::DescribedEnums;
-use crate::core::{STATUS_MALFORMED, STATUS_NONE, STATUS_OK, STATUS_OUT_OF_MEMORY, STATUS_REFUSED};
+use crate::core::{
+    STATUS_MALFORMED, STATUS_NONE, STATUS_OK, STATUS_OUT_OF_MEMORY, STATUS_OUTCOME_UNKNOWN,
+    STATUS_REFUSED,
+};
 
 const STATUS_NAME: &str = "weivel_status";
 
@@ -21,6 +24,7 @@ fn core_status() -> Enum {
             entry("WEIVEL_STATUS_MALFORMED", STATUS_MALFORMED),
             entry("WEIVEL_STATUS_REFUSED", STATUS_REFUSED),
             entry("WEIVEL_STATUS_OUT_OF_MEMORY", STATUS_OUT_OF_MEMORY),
+            entry("WEIVEL_STATUS_OUTCOME_UNKNOWN", STATUS_OUTCOME_UNKNOWN),
         ],
     }
 }
