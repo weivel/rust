@@ -95,15 +95,15 @@ answer carrying a definition; an answer naming no release, as a text the provide
 - **A definition handed in is made in Rust.** A DEFINITION input is a `HandedDefinition`, which
   `BoundDefinition::hand_in(operation, input, operations)` lays out by the description nested for the input's type: its
   `size`, its context the handed definition itself, and each operation of `HandedOperations` a closure over the
-  operation's inputs by name, reached through a closure the standard makes from the description
-  (`weivel/closures.h`), since Rust makes no function at run time, so no count of operations, inputs or doubles limits
-  it beyond libffi's own. An operation it leaves out is NULL. A handed operation reads inputs only, each as a served
-  call's input is read; one taking an answer or a refusal, or a definition the standard's closures cannot make (where
-  the system forbids executable memory), is the caller's mistake at `hand_in`. It answers OK,
-  the status its closure gives instead, or REFUSED for one that panicked. The operation borrows the struct for the call
-  and its provider copies what it keeps, so the caller keeps the handed definition, or a clone, until whatever the
-  provider answered for it is released; a call already running holds the context alive past a release it makes itself.
-  Handed where its input takes another struct, or anywhere but as an input, it is the caller's mistake.
+  operation's inputs by name, reached through a closure the standard makes from the description (`weivel/closures.h`),
+  since Rust makes no function at run time, so no count of operations, inputs or doubles limits it beyond libffi's own.
+  An operation it leaves out is NULL. A handed operation reads inputs only, each as a served call's input is read; one
+  taking an answer or a refusal, or a definition the standard's closures cannot make (where the system forbids
+  executable memory), is the caller's mistake at `hand_in`. It answers OK, the status its closure gives instead, or
+  OUTCOME_UNKNOWN for one that panicked, since it may have done part of its work. The operation borrows the struct for
+  the call and its provider copies what it keeps, so the caller keeps the handed definition, or a clone, until whatever
+  the provider answered for it is released; a call already running holds the context alive past a release it makes
+  itself. Handed where its input takes another struct, or anywhere but as an input, it is the caller's mistake.
 - **Methods may stand for a definition.** `BoundDefinition::serve_nested(type_name, methods)` lays out the definition
   its description nests as `type_name` in C by the standard's closures, each operation, releases among them, handing
   the call, laid out as the wire engine hands a HOST_NATIVE provider one, to the method of its name: a record of its
