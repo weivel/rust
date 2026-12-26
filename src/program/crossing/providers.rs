@@ -49,10 +49,10 @@ pub(super) unsafe extern "C" fn on_serve(
                     .contract
                     .serve(&served.methods, operation, native.cast_const().cast())
             };
-            if let Some(why) = call.lost {
+            if let Some(why) = call.unknown {
                 shared.log.warn(format!(
-                    "A call another program made into a provider of this one was carried out and its answer could not \
-                     be handed over, so its outcome is unknown there: {why}"
+                    "A call another program made into a provider of this one is answered there as an unknown \
+                     outcome, since it may have been carried out: {why}"
                 ));
             }
             call.status

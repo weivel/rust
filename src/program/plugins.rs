@@ -373,7 +373,7 @@ impl PluginRun {
         Ok(Box::new(move |arguments| {
             actions
                 .call(&name, arguments)
-                .unwrap_or_else(|| Err(format!("the action {name} is offered no longer")))
+                .unwrap_or_else(|| Err(format!("the action {name} is offered no longer").into()))
         }))
     }
 
@@ -399,7 +399,7 @@ impl PluginRun {
         Ok(Box::new(move |arguments| {
             methods
                 .call(&method, arguments)
-                .unwrap_or_else(|| Err(format!("the method {method} is offered no longer")))
+                .unwrap_or_else(|| Err(format!("the method {method} is offered no longer").into()))
         }))
     }
 

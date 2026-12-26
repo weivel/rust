@@ -17,7 +17,8 @@ use crate::core::{
     Answer, CoreBinary, EdgeSource, Handle, Manifest, Refusal, RefusalCode, RefusalStatus,
 };
 use crate::host::{
-    Entry, Finished, Host, HostOptions, HostScheduler, MethodResult, Methods, Tree, TreeDefinition,
+    Entry, Finished, Host, HostOptions, HostScheduler, MethodFailure, MethodResult, Methods, Tree,
+    TreeDefinition,
 };
 
 /// Reads back what `answered` lends, as the other side of the seam would.
@@ -163,7 +164,12 @@ fn a_methods_answer_its_nothing_and_its_failure_cross_as_they_ended() {
     use super::trees::{NoDefinitions, answering_of, result_of};
     use crate::host::Tree;
     let tree = Tree::Record(vec![("user".to_owned(), Tree::Text("someone".to_owned()))]);
-    for ended in [Ok(Some(tree)), Ok(None), Err("it threw".to_owned())] {
+    for ended in [
+        Ok(Some(tree)),
+        Ok(None),
+        Err("it threw".into()),
+        Err(MethodFailure::OutcomeUnknown("its call broke".to_owned())),
+    ] {
         let read = result_of(
             crossed(answering_of(Some(ended.clone()), &NoDefinitions)),
             "login",
@@ -176,7 +182,32 @@ fn a_methods_answer_its_nothing_and_its_failure_cross_as_they_ended() {
         "login",
         &NoDefinitions,
     );
-    assert!(not_offered.is_err_and(|failure| failure.contains("no method login")));
+    assert!(
+        not_offered.is_err_and(|failure| failure == "the plugin offers no method login".into())
+    );
+}
+
+#[test]
+fn an_answer_of_a_method_that_ran_and_cannot_cross_is_an_unknown_outcome() {
+    use super::trees::{NoDefinitions, answering_of, result_of};
+    use crate::host::Tree;
+    let unwritable = Tree::Definition(TreeDefinition::Methods(Arc::new(Methods::new())));
+    let unreadable = Answering {
+        number: 1,
+        bytes: vec![u8::MAX],
+        ..Answering::default()
+    };
+    for answered in [
+        answering_of(Some(Ok(Some(unwritable))), &NoDefinitions),
+        Ok(unreadable),
+        Err(Answer::Defect("the other side answered nothing".to_owned())),
+    ] {
+        let read = result_of(crossed(answered), "login", &NoDefinitions);
+        assert!(
+            matches!(read, Err(MethodFailure::OutcomeUnknown(_))),
+            "{read:?}"
+        );
+    }
 }
 
 static FINISHED: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
@@ -684,15 +715,15 @@ impl Entry for Lending {
                         Tree::Definition(TreeDefinition::Methods(first)),
                         Tree::Definition(TreeDefinition::Methods(second)),
                     ] => Ok(Some(Tree::Boolean(Arc::ptr_eq(first, second)))),
-                    other => Err(format!("compare was handed {other:?}")),
+                    other => Err(format!("compare was handed {other:?}").into()),
                 },
-                other => Err(format!("compare was handed {other:?}")),
+                other => Err(format!("compare was handed {other:?}").into()),
             })
             .with("call_back", |arguments| match arguments {
                 Some(Tree::Definition(TreeDefinition::Methods(handed))) => handed
                     .call("ping", None)
-                    .unwrap_or_else(|| Err("the handed methods offer no ping".to_owned())),
-                other => Err(format!("call_back was handed {other:?}")),
+                    .unwrap_or_else(|| Err("the handed methods offer no ping".into())),
+                other => Err(format!("call_back was handed {other:?}").into()),
             })
     }
 }

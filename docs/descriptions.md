@@ -107,8 +107,9 @@ answer carrying a definition; an answer naming no release, as a text the provide
 - **Methods may stand for a definition.** `BoundDefinition::serve_nested(type_name, methods)` lays out the definition
   its description nests as `type_name` in C by the standard's closures, each operation, releases among them, handing
   the call, laid out as the wire engine hands a HOST_NATIVE provider one, to the method of its name: a record of its
-  inputs by name in, a record of its answers by name, nothing or null for NONE, or a failure for REFUSED out, exactly
-  as a `Methods` provider across is served. One the standard's closures cannot make is the caller's mistake.
+  inputs by name in, a record of its answers by name, nothing or null for NONE, or a failure for
+  REFUSED or OUTCOME_UNKNOWN out, exactly as a `Methods` provider across is served. One the standard's closures cannot
+  make is the caller's mistake.
   `HandedDefinition::bound` binds a handed definition as a C caller sees it.
 - **A value tree holds definitions.** `Tree::Definition` is a `TreeDefinition`: `Bound`, a definition a method was
   handed, bound by the description its contract nests so it is called as any other; `Handed`, one made in Rust; or

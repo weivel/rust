@@ -440,7 +440,7 @@ impl Entry for TreeStashing {
                     *TREE_STASH.lock().unwrap() = Some(bound.clone());
                     Ok(None)
                 }
-                other => Err(format!("stash was handed {other:?}")),
+                other => Err(format!("stash was handed {other:?}").into()),
             })
             .with("call_stashed", |_| {
                 let stashed = TREE_STASH.lock().unwrap().clone();
@@ -465,7 +465,7 @@ impl Entry for TreeStashing {
                             .extend(answers.value().cloned());
                         Ok(None)
                     }
-                    other => Err(format!("open answered {other:?}")),
+                    other => Err(format!("open answered {other:?}").into()),
                 }
             })
             .with("serve_counter", |_| {
@@ -559,7 +559,7 @@ impl Entry for ConfigKeeping {
                 weivel_rust::standard::Config::of(&object).ok_or("the config is not bound")?;
             match config.get("greeting") {
                 Ok(setting) => Ok(Some(weivel_rust::host::Tree::Text(format!("{setting:?}")))),
-                Err(refused) => Err(refused.to_string()),
+                Err(refused) => Err(refused.into()),
             }
         })
     }

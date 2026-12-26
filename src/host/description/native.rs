@@ -22,7 +22,7 @@ use super::served::served;
 use super::value::{Members, Tree, TreeDefinition, Value};
 use super::write::Writer;
 use crate::core::{STATUS_NONE, STATUS_OK, STATUS_OUTCOME_UNKNOWN, STATUS_REFUSED};
-use crate::host::Methods;
+use crate::host::{MethodFailure, Methods};
 
 /// A refusal's member a refused method's text is written to.
 const REFUSAL_DETAIL: &str = "detail";
@@ -63,20 +63,23 @@ pub(crate) struct NativeContract {
 pub(crate) struct ServedCall {
     /// The `weivel_status` to answer it with.
     pub(crate) status: i32,
-    /// Why what the method answered could not be handed over, which an unknown outcome has no refusal to tell.
-    pub(crate) lost: Option<String>,
+    /// Why its outcome is unknown, which has no refusal to tell it.
+    pub(crate) unknown: Option<String>,
 }
 
 impl ServedCall {
     fn answered(status: i32) -> ServedCall {
-        ServedCall { status, lost: None }
+        ServedCall {
+            status,
+            unknown: None,
+        }
     }
 
-    /// The method ran, so its caller is not told that nothing happened.
-    fn lost(why: String) -> ServedCall {
+    /// The work may have been done, so its caller is not told that nothing happened.
+    fn unknown(why: String) -> ServedCall {
         ServedCall {
             status: STATUS_OUTCOME_UNKNOWN,
-            lost: Some(why),
+            unknown: Some(why),
         }
     }
 }
@@ -395,7 +398,8 @@ impl NativeContract {
     /// Calls the method of `methods` the operation at `operation` names with the inputs `native` holds, and writes what
     /// it answered where the answers' pointers point: OK with the record of its answers, NONE when it answered nothing
     /// or null, REFUSED with its failure as the refusal's detail, REFUSED for an operation the object does not offer or
-    /// an input it cannot read, and OUTCOME_UNKNOWN for an answer it cannot carry, since the method ran.
+    /// an input it cannot read, and OUTCOME_UNKNOWN for an answer it cannot carry, since the method ran, and for a
+    /// failure that says so.
     ///
     /// # Safety
     /// `native` is a SERVE record's native arguments for the operation, the engine's until the call is answered.
@@ -420,7 +424,7 @@ impl NativeContract {
         };
         let answered = methods
             .call(&operation.name, Some(&Tree::Record(inputs)))
-            .unwrap_or_else(|| Err(format!("the provider offers no {}", operation.name)));
+            .unwrap_or_else(|| Err(format!("the provider offers no {}", operation.name).into()));
         if matches!(answered, Ok(None) | Ok(Some(Tree::Null)))
             && operation.returns == RETURNS_STATUS
         {
@@ -428,7 +432,10 @@ impl NativeContract {
         }
         let answered = match answered {
             Ok(answered) => answered,
-            Err(detail) => return self.refuse(operation, parameters, &places, &detail),
+            Err(MethodFailure::OutcomeUnknown(why)) => return ServedCall::unknown(why),
+            Err(MethodFailure::Refused(why)) => {
+                return self.refuse(operation, parameters, &places, &why);
+            }
         };
         let written = answers_of(answered).and_then(|answers| {
             // SAFETY: each answer's place is an empty place of its kind.
@@ -436,7 +443,7 @@ impl NativeContract {
         });
         match written {
             Ok(()) => ServedCall::answered(STATUS_OK),
-            Err(why) => ServedCall::lost(why),
+            Err(why) => ServedCall::unknown(why),
         }
     }
 
@@ -729,7 +736,7 @@ mod tests {
     use crate::host::description::definition::Binding;
     use crate::host::description::described::{Description, Operation, Parameter};
     use crate::host::description::holdings::{Holdings, Mapping};
-    use crate::host::description::value::Tree;
+    use crate::host::description::value::{CallStatus, DescribedCallError, Tree};
     use crate::host::{MethodResult, Methods};
 
     fn parameter(name: &str, kind: u32, role: u32) -> Parameter {
@@ -831,12 +838,40 @@ mod tests {
         for ended in [unwritable, no_record] {
             let served = told(ended);
             assert_eq!(served.status, STATUS_OUTCOME_UNKNOWN);
-            assert!(served.lost.is_some());
+            assert!(served.unknown.is_some());
         }
         assert_eq!(
-            told(|| Err("nothing done".to_owned())),
+            told(|| Err("nothing done".into())),
             ServedCall::answered(STATUS_REFUSED)
         );
+    }
+
+    /// What a call of another program's `find` ended with, as a method that made it is told.
+    fn nested(status: CallStatus) -> DescribedCallError {
+        DescribedCallError {
+            operation: "find".to_owned(),
+            status,
+            detail: None,
+            fix: None,
+        }
+    }
+
+    #[test]
+    fn a_method_passes_on_what_the_call_it_made_was_told() {
+        let served = told(|| Err(nested(CallStatus::Returned(STATUS_OUTCOME_UNKNOWN)).into()));
+        assert_eq!(served.status, STATUS_OUTCOME_UNKNOWN);
+        assert!(served.unknown.is_some_and(|why| why.contains("find")));
+        assert_eq!(
+            told(|| Err(nested(CallStatus::ProviderFault).into())).status,
+            STATUS_OUTCOME_UNKNOWN
+        );
+        for nothing_done in [
+            || Err(nested(CallStatus::Returned(STATUS_REFUSED)).into()),
+            || Err(nested(CallStatus::CallersMistake).into()),
+            || Err(nested(CallStatus::Unloaded).into()),
+        ] {
+            assert_eq!(told(nothing_done), ServedCall::answered(STATUS_REFUSED));
+        }
     }
 
     /// The wire probe's `scalars`, as its description lays it out: eleven parameters, the context included.

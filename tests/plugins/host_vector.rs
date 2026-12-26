@@ -216,10 +216,16 @@ impl Run {
         Ok(())
     }
 
+    /// The `described` library's own mirror, for a plugin that consumes it.
+    fn librarys_mirror(&self) -> Option<BoundDefinition> {
+        let object = self.context.get("described-mirror").ok()?;
+        object.downcast_ref::<BoundDefinition>().cloned()
+    }
+
     /// Provides the `described` library's mirror and walker.
     fn provide_mirrors(&self) -> Result<(), String> {
         for (capability, methods) in [
-            (MIRRORING_ID, mirror_methods()),
+            (MIRRORING_ID, mirror_methods(self.librarys_mirror())),
             (WALKING_ID, walker_methods()),
         ] {
             self.context
@@ -293,7 +299,7 @@ impl Run {
             return Ok(Some(answer.clone()));
         }
         if let Some(thrown) = action.get("throw") {
-            return Err(thrown.as_text().unwrap_or_default().to_owned());
+            return Err(thrown.as_text().unwrap_or_default().into());
         }
         Ok(None)
     }

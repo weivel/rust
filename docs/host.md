@@ -17,10 +17,14 @@ for a path that is not a regular file reached through no link or a library that 
 ## Methods by name
 
 Rust reflects no method of an object, so whatever is called by a name read at run time is a `Methods`: named
-functions, each taking a value tree, or none for a value of kind NONE, and answering one, none, or why it failed, a
-panic answered as a failure saying so. An entry's `actions` are a `Methods`, a service that offers methods by name
-registers a `Methods` as its object, and `methods_of` answers the methods of such an object, or of a `ForeignObject` a
-plugin across the seam registered with them. A host program's plan names an action or a method this way
+functions, each taking a value tree, or none for a value of kind NONE, and answering one, none, or a `MethodFailure`, a
+panic answered as one saying so. A method that only has a text writes `Err(text.into())`, a refusal, which says that
+nothing was done. One that called something else writes `?` on that call: a `DescribedCallError` becomes a
+`MethodFailure::OutcomeUnknown` when the call may have been carried out, or its answer could not be read, and a
+refusal otherwise, so work is never told as undone that may be done. Turning such an error into a text by hand loses
+that. An entry's `actions` are a `Methods`, a service that offers methods by name registers a `Methods` as its object,
+and `methods_of` answers the methods of such an object, or of a `ForeignObject` a plugin across the seam registered
+with them. A host program's plan names an action or a method this way
 ([program.md](program.md)).
 
 `Host::activate` asks the core for the plan, every service of the host's own counted as provided by the host, and

@@ -107,9 +107,9 @@ thread of the driver as the method of the operation's name, handed a record of t
 contract's description: a number for every scalar and handle (a handle as the number its provider answered), a text or
 null, a list for texts, bytes and arrays, a record for a struct, and a value tree as itself, a parameter counting
 another left out. It answers a record of the answers by name, each written by the description into memory the program
-keeps for it, OK; nothing or null, NONE; or it fails, REFUSED with the failure as the refusal's detail, so a method that
-calls another program and is told an unknown outcome says so in that text. An answer the contract cannot carry is
-answered OUTCOME_UNKNOWN and logged, since the method ran. What it
+keeps for it, OK; nothing or null, NONE; or it fails, REFUSED with the failure as the refusal's detail, or
+OUTCOME_UNKNOWN when the failure says so, as `?` on a call it made to another program passes on. An answer the contract
+cannot carry is answered OUTCOME_UNKNOWN too, since the method ran. Each of the two is logged with its reason. What it
 answered is kept until the engine's release of that answer, or for an answer its operation names no release for, which
 is the provider's, as long as the provider is served. A release of a handle the method answered calls the method of
 the release's name with the handle under its parameter's name. A plugin providing several capabilities of one export

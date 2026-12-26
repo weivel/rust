@@ -15,6 +15,8 @@ use weivel_rust::standard::Json;
 pub const MIRRORING_ID: &str = "described.mirroring";
 pub const WALKING_ID: &str = "described.walking";
 pub const SUBSCRIPTIONS_ID: &str = "wire.subscriptions";
+/// The key whose outcome the library says nobody knows.
+const LOST_KEY: &str = "lost";
 const COUNTER_START: f64 = 1000.0;
 const COUNTER_REFUSED_AMOUNT: f64 = 13.0;
 const HEARD_ON_SUBSCRIBING: u64 = 7;
@@ -84,8 +86,9 @@ fn outlined(node: &Tree, depth: f64) -> Tree {
     Tree::Record(copied)
 }
 
-/// The mirror's operations by name: each answers from its inputs alone, as the library does.
-pub fn mirror_methods() -> Methods {
+/// The mirror's operations by name: each answers from its inputs alone, as the library does, but for the key `lost`,
+/// which it asks `library`, the library's own mirror, when it has one.
+pub fn mirror_methods(library: Option<BoundDefinition>) -> Methods {
     Methods::new()
         .with("negate", |arguments| {
             answer(
@@ -118,11 +121,16 @@ pub fn mirror_methods() -> Methods {
                 Tree::Number(number_of(member(arguments, "amount")) + 1.0),
             )
         })
-        .with("find", |arguments| match member(arguments, "key") {
+        .with("find", move |arguments| match member(arguments, "key") {
             Some(Tree::Text(key)) if key == "alpha" => {
                 answer("found", Tree::Text("the first letter".to_owned()))
             }
-            Some(Tree::Text(key)) if key == "refuse" => Err("refused on purpose".to_owned()),
+            Some(Tree::Text(key)) if key == LOST_KEY => {
+                let library = library.as_ref().ok_or("no library was asked")?;
+                library.call("find", &input("key", Value::Text(Some(key.clone()))))?;
+                Ok(None)
+            }
+            Some(Tree::Text(key)) if key == "refuse" => Err("refused on purpose".into()),
             _ => Ok(None),
         })
         .with("measure", |arguments| {
@@ -139,7 +147,7 @@ pub fn mirror_methods() -> Methods {
         .with("reflect", |arguments| {
             let sample = member(arguments, "sample");
             if label_of(sample) == Some("refuse") {
-                return Err("the sample asked to be refused".to_owned());
+                return Err("the sample asked to be refused".into());
             }
             let sample = sample.cloned().unwrap_or(Tree::Null);
             answer(
@@ -196,7 +204,7 @@ fn counter_methods() -> Methods {
         .with("add", |arguments| {
             let amount = number_of(member(arguments, "amount"));
             if amount == COUNTER_REFUSED_AMOUNT {
-                return Err(format!("the counter refuses {amount}"));
+                return Err(format!("the counter refuses {amount}").into());
             }
             answer("total", Tree::Number(COUNTER_START + amount))
         })
@@ -289,12 +297,9 @@ pub fn subscriptions_methods(told: impl Fn(&str) + Send + Sync + 'static) -> Met
             let Some(Tree::Definition(TreeDefinition::Bound(listener))) =
                 member(arguments, "heard")
             else {
-                return Err("subscribe was handed no bound listener".to_owned());
+                return Err("subscribe was handed no bound listener".into());
             };
-            let heard = listener.call("hear", &input("value", Value::U64(HEARD_ON_SUBSCRIBING)));
-            if let Err(refused) = heard {
-                return Err(format!("the listener did not hear: {refused}"));
-            }
+            listener.call("hear", &input("value", Value::U64(HEARD_ON_SUBSCRIBING)))?;
             let mut held = held.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             held.0 += 1;
             let subscription = held.0;
@@ -468,6 +473,16 @@ fn refuse(mirror: &BoundDefinition) -> String {
         "reflecting {}",
         shown(one(mirror.call("reflect", &inputs), "reflection"))
     )
+}
+
+fn lost(mirror: &BoundDefinition) -> String {
+    match mirror.call(
+        "find",
+        &input("key", Value::Text(Some(LOST_KEY.to_owned()))),
+    ) {
+        Err(failed) if failed.is_outcome_unknown() => "finding ended unknown".to_owned(),
+        other => format!("finding ended otherwise: {other:?}"),
+    }
 }
 
 fn tree(mirror: &BoundDefinition) -> String {
@@ -672,6 +687,7 @@ pub fn mirror_step(context: &Context, step: &BTreeMap<String, Json>) -> Option<S
         "texts" => texts(&mirror),
         "reflect" => reflect(&mirror),
         "refuse" => refuse(&mirror),
+        "lost" => lost(&mirror),
         "tree" => tree(&mirror),
         "outline" => outline(&mirror),
         other => format!("no mirror step {other}"),

@@ -273,7 +273,7 @@ impl Run<'_> {
         let ran = action.and_then(|action| {
             let ran = action(plan.action_arguments.as_ref());
             plugins.deliver();
-            ran
+            ran.map_err(|failure| failure.to_string())
         });
         match ran {
             Ok(result) => ActionEnding::Answered(result),

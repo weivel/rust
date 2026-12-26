@@ -457,7 +457,8 @@ impl EntryHandle {
         let Some(call) = self.table.call.filter(|_| self.calls_methods()) else {
             return Err(format!(
                 "the plugin's entry table carries no calls of methods, so {name} cannot be called"
-            ));
+            )
+            .into());
         };
         let definitions = DefinitionsOfPlugin {
             entry: self,

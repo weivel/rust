@@ -53,7 +53,7 @@ pub use entry::{
     Activation, ActivationState, Entry, Finished, HostOptions, HostScheduler, Outcome,
 };
 pub use libraries::{LibraryAnswer, LibraryService, LibraryServiceFunction, LoadedLibrary};
-pub use methods::{Method, MethodResult, Methods, methods_of};
+pub use methods::{Method, MethodFailure, MethodResult, Methods, methods_of};
 pub use offers::PluginOffer;
 pub use seam::{
     DEFAULT_ENTRY_SYMBOL, SeamAnswer, SeamAnswered, SeamCapacity, SeamCompletion, SeamContext,

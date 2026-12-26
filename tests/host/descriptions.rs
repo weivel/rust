@@ -269,7 +269,7 @@ fn counted(arguments: Option<&Tree>) -> f64 {
 fn counter_of(walker: &BoundDefinition) -> BoundDefinition {
     let methods = Methods::new()
         .with("add", |arguments| match counted(arguments) {
-            13.0 => Err("thirteen is refused".to_owned()),
+            13.0 => Err("thirteen is refused".into()),
             amount => Ok(Some(Tree::Record(vec![(
                 "total".to_owned(),
                 Tree::Number(1000.0 + amount),
@@ -311,19 +311,17 @@ fn a_methods_takes_a_definition_node_and_answers_one_in_process() {
     let counter = counter_of(&described.bound("described-walker"));
     let relay = Methods::new().with("relay", |arguments| {
         let Some(Tree::Record(members)) = arguments else {
-            return Err("no record".to_owned());
+            return Err("no record".into());
         };
         let Some((_, Tree::Definition(TreeDefinition::Bound(counter)))) = members.first() else {
-            return Err("no counter was handed".to_owned());
+            return Err("no counter was handed".into());
         };
-        let added = counter
-            .call("add", &inputs(&[("amount", Value::U64(1))]))
-            .map_err(|refused| refused.to_string())?;
+        let added = counter.call("add", &inputs(&[("amount", Value::U64(1))]))?;
         let DescribedAnswer::Answered(total) = added else {
-            return Err("add answered NONE".to_owned());
+            return Err("add answered NONE".into());
         };
         let Some(Value::U64(total)) = total.value() else {
-            return Err("add answered no total".to_owned());
+            return Err("add answered no total".into());
         };
         Ok(Some(Tree::Record(vec![
             ("total".to_owned(), Tree::Number(*total as f64)),

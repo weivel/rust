@@ -124,7 +124,7 @@ impl Relay {
     fn greet(&self, arguments: Option<&Tree>) -> MethodResult {
         let name = text_in(arguments, "name");
         if name.is_empty() {
-            return Err(format!("{} greets no one nameless", self.name));
+            return Err(format!("{} greets no one nameless", self.name).into());
         }
         let text = format!("hello {name} from {}", self.name);
         record(vec![(
@@ -201,7 +201,7 @@ impl Relay {
                 .0;
         };
         state.waits.remove(&ticket);
-        Err(detail)
+        Err(detail.into())
     }
 
     /// Tells the wait of the ticket it names to end and answers at once, as a cancel never blocks.
