@@ -10,7 +10,7 @@ use super::handed::HandedDefinition;
 use super::holdings::{DescribedHandle, KeptAnswer};
 
 pub use super::members::{Members, MembersIter};
-use crate::core::STATUS_OUTCOME_UNKNOWN;
+use crate::core::{STATUS_OK, STATUS_OUTCOME_UNKNOWN};
 use crate::host::Methods;
 
 /// An operation's inputs by parameter name.
@@ -293,9 +293,14 @@ impl DescribedCallError {
     }
 
     /// Whether the call may have been carried out and nobody can say: it left for another program and no usable answer
-    /// came back. A caller asks before it does the work again; a refused call did nothing and may be made again.
+    /// came back, its answer could not be read, or it answered a status the core does not publish. A caller asks before
+    /// it does the work again; a refused call did nothing and may be made again.
     pub fn is_outcome_unknown(&self) -> bool {
-        self.status == CallStatus::Returned(STATUS_OUTCOME_UNKNOWN)
+        match self.status {
+            CallStatus::Returned(status) => !(STATUS_OK..STATUS_OUTCOME_UNKNOWN).contains(&status),
+            CallStatus::ProviderFault => true,
+            CallStatus::CallersMistake | CallStatus::Unloaded => false,
+        }
     }
 }
 

@@ -6,7 +6,7 @@ use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-use super::description::{CallStatus, DescribedCallError, Tree};
+use super::description::{DescribedCallError, Tree};
 use crate::context::{ForeignObject, Object};
 use crate::core::panic_text;
 
@@ -51,11 +51,10 @@ impl From<&str> for MethodFailure {
     }
 }
 
-/// A provider whose answer could not be read ran, so it counts as an unknown outcome too.
 impl From<DescribedCallError> for MethodFailure {
     fn from(failed: DescribedCallError) -> MethodFailure {
         let why = failed.to_string();
-        if failed.is_outcome_unknown() || failed.status == CallStatus::ProviderFault {
+        if failed.is_outcome_unknown() {
             MethodFailure::OutcomeUnknown(why)
         } else {
             MethodFailure::Refused(why)
@@ -116,13 +115,13 @@ impl Methods {
         self.by_name.contains_key(name)
     }
 
-    /// Calls the method `name` with `arguments` and answers how it ended, a panic as a failure saying so; `None` when
-    /// it offers no method of that name, so nothing was called.
+    /// Calls the method `name` with `arguments` and answers how it ended, a panic as an unknown outcome saying so, since
+    /// it may have done part of its work; `None` when it offers no method of that name, so nothing was called.
     pub fn call(&self, name: &str, arguments: Option<&Tree>) -> Option<MethodResult> {
         let method = self.by_name.get(name)?;
         Some(
             catch_unwind(AssertUnwindSafe(|| method(arguments))).unwrap_or_else(|payload| {
-                Err(MethodFailure::Refused(format!(
+                Err(MethodFailure::OutcomeUnknown(format!(
                     "the method {name} panicked: {}",
                     panic_text(&*payload)
                 )))

@@ -737,7 +737,7 @@ mod tests {
     use crate::host::description::described::{Description, Operation, Parameter};
     use crate::host::description::holdings::{Holdings, Mapping};
     use crate::host::description::value::{CallStatus, DescribedCallError, Tree};
-    use crate::host::{MethodResult, Methods};
+    use crate::host::{MethodFailure, MethodResult, Methods};
 
     fn parameter(name: &str, kind: u32, role: u32) -> Parameter {
         Parameter {
@@ -857,6 +857,13 @@ mod tests {
     }
 
     #[test]
+    fn a_method_that_panicked_may_have_done_its_work() {
+        let served = told(|| panic!("half way"));
+        assert_eq!(served.status, STATUS_OUTCOME_UNKNOWN);
+        assert!(served.unknown.is_some_and(|why| why.contains("half way")));
+    }
+
+    #[test]
     fn a_method_passes_on_what_the_call_it_made_was_told() {
         let served = told(|| Err(nested(CallStatus::Returned(STATUS_OUTCOME_UNKNOWN)).into()));
         assert_eq!(served.status, STATUS_OUTCOME_UNKNOWN);
@@ -865,6 +872,11 @@ mod tests {
             told(|| Err(nested(CallStatus::ProviderFault).into())).status,
             STATUS_OUTCOME_UNKNOWN
         );
+        for beyond in [STATUS_OUTCOME_UNKNOWN + 1, 77, -1] {
+            let failed = nested(CallStatus::Returned(beyond));
+            assert!(failed.is_outcome_unknown());
+            assert!(matches!(failed.into(), MethodFailure::OutcomeUnknown(_)));
+        }
         for nothing_done in [
             || Err(nested(CallStatus::Returned(STATUS_REFUSED)).into()),
             || Err(nested(CallStatus::CallersMistake).into()),
