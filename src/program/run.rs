@@ -7,7 +7,7 @@ use super::crossing::Crossing;
 use super::events::RunEvents;
 use super::options::{FAILED_RUN_EXIT, ProgramLog, RunHostOptions, text_for_c};
 use super::plugins::PluginRun;
-use super::stop::{StopRequest, WaitEnd, now_millis};
+use super::stop::{RunStage, StopRequest, WaitEnd, now_millis};
 use crate::context::{Object, Pending, Settle, pending};
 use crate::core::CoreBinary;
 use crate::host::{DescribedCallError, Host, HostOptions, LoadedLibrary};
@@ -118,6 +118,7 @@ impl Run<'_> {
         if let Err(ending) = self.carry_out_the_plan(starting) {
             log_ending(&self.log, "carrying out the plan", ending);
         }
+        self.options.stop.reach(RunStage::Leaving);
         if let Some(crossing) = &self.crossing {
             crossing.stop_serving();
         }
@@ -168,6 +169,7 @@ impl Run<'_> {
             self.log.clone(),
             &self.libraries,
             events,
+            self.options.stop.clone(),
         ));
         self.plugins = Some(plugins.clone());
         self.crossing = Crossing::open(
@@ -365,6 +367,7 @@ fn run_to_the_end(options: &RunHostOptions, starting: &Starting) -> u32 {
         }
     };
     let exit = run_on(&host, &standard, options, starting);
+    options.stop.reach(RunStage::Stopped(exit));
     host.destroy().wait();
     exit
 }

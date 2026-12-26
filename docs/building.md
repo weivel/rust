@@ -32,9 +32,9 @@ pins, with the language `rust`, each stated in the kit's `docs/checks.md`. Local
 
 ## The host program
 
-`cargo build --bin weivel-host` builds the host program, `weivel-host [--core <path>] [--standard <path>] <host
-library> [arguments...]`, which finds the core's and the standard's shared libraries beside itself unless `--core` and
-`--standard` name others, as [program.md](program.md) says.
+`cargo build --bin weivel-host` builds the host program, `weivel-host [--core <path>] [--standard <path>] [--end-within
+<milliseconds>] <host library> [arguments...]`, which finds the core's and the standard's shared libraries beside itself
+unless `--core` and `--standard` name others, as [program.md](program.md) says.
 
 ## What a release build should set
 

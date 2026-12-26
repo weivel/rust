@@ -22,12 +22,25 @@ pub(super) enum WaitEnd {
     Woken,
 }
 
+/// How far a run is: at its plan, leaving its plugins, or past `stop`, with the code it ends with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum RunStage {
+    #[default]
+    AtItsPlan,
+    Leaving,
+    Stopped(u32),
+}
+
 #[derive(Default)]
 struct StopState {
     requested: bool,
     /// Set once the run's event bus woke it, until the serving run delivers. It lives beside the stop because a serving
     /// run waits on the stop's condition alone.
     events_waiting: bool,
+    /// How far the run is, for whoever bounds its end.
+    stage: RunStage,
+    /// The manifest of the plugin being released.
+    leaving: Option<String>,
 }
 
 /// How a host program is asked to end a run: once requested, it stays requested. Cloning it shares it, so the one
@@ -65,6 +78,38 @@ impl StopRequest {
     /// Whether the stop is requested.
     pub fn is_requested(&self) -> bool {
         self.state().requested
+    }
+
+    /// Tells whoever waits on the request how far its run is.
+    pub(super) fn reach(&self, stage: RunStage) {
+        self.state().stage = stage;
+        self.shared.1.notify_all();
+    }
+
+    pub(super) fn stage(&self) -> RunStage {
+        self.state().stage
+    }
+
+    /// Notes that the run releases the plugin of `manifest`, or none any more.
+    pub(super) fn note_release(&self, manifest: Option<&str>) {
+        self.state().leaving = manifest.map(str::to_owned);
+    }
+
+    /// The manifest of the plugin the run is releasing.
+    pub(super) fn leaving(&self) -> Option<String> {
+        self.state().leaving.clone()
+    }
+
+    /// Waits at most `longest` for the request or the run's own end, answering whether either came.
+    pub(super) fn wait_for_an_end(&self, longest: Duration) -> bool {
+        let goes_on =
+            |state: &mut StopState| !state.requested && state.stage == RunStage::AtItsPlan;
+        let (state, _) = self
+            .shared
+            .1
+            .wait_timeout_while(self.state(), longest, goes_on)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.requested || state.stage != RunStage::AtItsPlan
     }
 
     /// Marks events waiting and wakes whoever waits on the request, from any thread: what the run's event bus calls.

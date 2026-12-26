@@ -9,6 +9,7 @@ use super::compatibility::{judged, offers_of};
 use super::events::{OpenedEvents, RunEvents};
 use super::options::{ProgramLog, text_for_c};
 use super::scopes::{OpenedScope, PluginScopes, ScopeOpening};
+use super::stop::StopRequest;
 use crate::context::Object;
 use crate::core::{
     Answer, ContractRevision, EdgeSource, Handle, Manifest, Offers, OtherPlugin, Refusal,
@@ -76,6 +77,8 @@ pub(super) struct PluginRun {
     log: ProgramLog,
     scopes: PluginScopes,
     events: RunEvents,
+    /// Told which plugin is being released, for whoever bounds the run's end.
+    stop: StopRequest,
     /// What every plugin is offered beside its own scope.
     offered: Vec<ContractRevision>,
     registered: Mutex<Vec<RunPlugin>>,
@@ -91,6 +94,7 @@ impl PluginRun {
         log: ProgramLog,
         libraries: &[LoadedLibrary],
         events: RunEvents,
+        stop: StopRequest,
     ) -> PluginRun {
         let mut scopes = PluginScopes::new(
             host.clone(),
@@ -107,6 +111,7 @@ impl PluginRun {
             log,
             scopes,
             events,
+            stop,
             offered,
             registered: Mutex::new(Vec::new()),
         }
@@ -438,6 +443,7 @@ impl PluginRun {
     pub(super) fn release_every(&self) {
         let mut taken = std::mem::take(&mut *self.registered());
         for plugin in taken.iter_mut().rev() {
+            self.stop.note_release(Some(&plugin.planned.manifest));
             if let Err(answer) = self.host.release(plugin.handle).wait() {
                 self.log.error(format!(
                     "{} could not be released: {answer}",
@@ -456,6 +462,7 @@ impl PluginRun {
                 self.events.forget(events);
             }
         }
+        self.stop.note_release(None);
         self.events.end();
     }
 }

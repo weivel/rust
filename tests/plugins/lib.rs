@@ -61,6 +61,79 @@ impl Entry for Providing {
     }
 }
 
+/// Tells the default entry how its plugin leaves, a word of [`Ending`]'s.
+pub const LEAVES_VARIABLE: &str = "WEIVEL_TEST_PLUGIN_LEAVES";
+
+/// The default entry, the one the command line can load: [`Providing`] unless `LEAVES_VARIABLE` says how it leaves:
+/// `held`, its deactivate never returning; `running`, a thread of it going on; `quietly`, at once.
+#[derive(Default)]
+pub struct Ending;
+
+fn leaves(how: &str) -> bool {
+    std::env::var(LEAVES_VARIABLE).is_ok_and(|asked| asked == how)
+}
+
+fn hang() {
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+}
+
+impl Entry for Ending {
+    fn activate(&self, context: &Context) -> Pending<Finished> {
+        if std::env::var_os(LEAVES_VARIABLE).is_none() {
+            return Providing.activate(context);
+        }
+        if leaves("running") {
+            std::thread::spawn(hang);
+        }
+        finished(Ok(()))
+    }
+
+    fn deactivate(&self) -> Option<Pending<Finished>> {
+        if leaves("held") {
+            hang();
+        }
+        None
+    }
+}
+
+unsafe extern "C" {
+    fn atexit(handler: extern "C" fn()) -> std::ffi::c_int;
+}
+
+/// The one bytes function this library declares when a test loads it as a library of a plan, which nobody calls.
+#[unsafe(no_mangle)]
+pub extern "C" fn lasting_nothing() -> std::ffi::c_int {
+    1
+}
+
+/// What frees a bytes function's answer, which a declaration of one names.
+#[unsafe(no_mangle)]
+pub extern "C" fn lasting_release() {}
+
+/// Run by the system as it loads this library: with `LEAVES_VARIABLE` saying `unloading`, the library's own end never
+/// returns, which a run that loaded it as a library of its plan comes to once `stop` answered.
+#[used]
+#[cfg_attr(windows, unsafe(link_section = ".CRT$XCU"))]
+#[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+#[cfg_attr(
+    all(unix, not(target_os = "macos")),
+    unsafe(link_section = ".init_array")
+)]
+static AT_LOAD: extern "C" fn() = {
+    extern "C" fn hang_at_the_unload() {
+        hang();
+    }
+    extern "C" fn at_load() {
+        if leaves("unloading") {
+            // SAFETY: the handler lies in this library, whose unload runs it before the code goes.
+            unsafe { atexit(hang_at_the_unload) };
+        }
+    }
+    at_load
+};
+
 /// Wants the providing plugin's probe and writes the address its want settles with, and the ids it may reach.
 #[derive(Default)]
 pub struct Consuming;
@@ -221,7 +294,7 @@ impl Entry for Describing {
     }
 }
 
-weivel_rust::export_entry!(Providing);
+weivel_rust::export_entry!(Ending);
 weivel_rust::export_entry!(consuming_entry, Consuming);
 weivel_rust::export_entry!(panicking_entry, Panicking);
 weivel_rust::export_entry!(owning_entry, Owning::default());

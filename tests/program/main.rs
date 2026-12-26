@@ -1,8 +1,10 @@
 //! The `program` module's tests beside the `host` vectors: the `weivel-host` command line run as a child, a terminate
 //! signal ending its run, and a running host answering the service a plugin registered.
 
+mod ending;
 #[path = "../support/mod.rs"]
 mod support;
+mod terminate;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,7 +19,7 @@ use weivel_rust::program::{FAILED_RUN_EXIT, RunHostOptions, start_host};
 /// pointer's drop and its look at the file.
 static POINTING_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn run_directory(name: &str) -> PathBuf {
+pub(crate) fn run_directory(name: &str) -> PathBuf {
     let directory =
         std::env::temp_dir().join(format!("weivel-rust-program-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory);
@@ -25,17 +27,17 @@ fn run_directory(name: &str) -> PathBuf {
     directory
 }
 
-fn write(path: &Path, text: &str) {
+pub(crate) fn write(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().expect("a file lies in a directory"))
         .expect("its directory is made");
     std::fs::write(path, text).expect("the file is written");
 }
 
-fn json_text(path: &Path) -> String {
+pub(crate) fn json_text(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-fn record(directory: &Path) -> Vec<String> {
+pub(crate) fn record(directory: &Path) -> Vec<String> {
     std::fs::read_to_string(directory.join("record.txt"))
         .unwrap_or_default()
         .lines()
@@ -44,13 +46,18 @@ fn record(directory: &Path) -> Vec<String> {
 }
 
 fn weivel_host() -> Command {
+    let mut command = weivel_host_without_a_library();
+    command.arg(support::stub_host_library());
+    command
+}
+
+pub(crate) fn weivel_host_without_a_library() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_weivel-host"));
     command
         .arg("--core")
         .arg(support::shared_library("weivel_core"))
         .arg("--standard")
-        .arg(support::shared_library("weivel_standard"))
-        .arg(support::stub_host_library());
+        .arg(support::shared_library("weivel_standard"));
     command
 }
 

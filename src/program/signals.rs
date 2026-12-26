@@ -1,19 +1,14 @@
 //! The platform's terminate signals as a run's stop request: SIGINT and SIGTERM on POSIX systems, SIGINT and SIGBREAK
-//! on Windows, each heard by a handler declared by hand that only sets a flag, which a thread of the program's reads.
+//! on Windows, each heard by a handler declared by hand that only sets a flag, which the thread that bounds the
+//! program's end reads.
 //! POSIX signals are hooked with `signal`, not `sigaction`: `struct sigaction` is laid out differently on Linux and on
 //! macOS, so a hand declaration of it would be one per system, while `signal` takes only the number and the handler,
 //! and installs a handler that stays installed on both.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
-
-use super::stop::StopRequest;
 
 /// Set by the handler, the one thing a signal handler may safely do.
 static TERMINATE_ASKED: AtomicBool = AtomicBool::new(false);
-
-const POLL: Duration = Duration::from_millis(20);
 
 #[cfg(unix)]
 mod platform {
@@ -93,38 +88,14 @@ mod platform {
     }
 }
 
-/// Forwards the platform's terminate signals to a run's stop request until it is dropped.
-pub(super) struct Forwarding {
-    done: Arc<AtomicBool>,
+/// Hooks the platform's terminate signals for the life of the process, answering whether they were hooked.
+pub(super) fn listen() -> bool {
+    platform::listen()
 }
 
-impl Drop for Forwarding {
-    fn drop(&mut self) {
-        self.done.store(true, Ordering::SeqCst);
-    }
-}
-
-/// Makes the platform's terminate signals `stop`'s request while the answer lives; `None` when they could not be
-/// hooked.
-pub(super) fn forward_terminate_signals(stop: StopRequest) -> Option<Forwarding> {
-    if !platform::listen() {
-        return None;
-    }
-    let done = Arc::new(AtomicBool::new(false));
-    let watching = done.clone();
-    std::thread::Builder::new()
-        .name("weivel-host-signals".to_owned())
-        .spawn(move || {
-            while !watching.load(Ordering::SeqCst) {
-                if TERMINATE_ASKED.load(Ordering::SeqCst) {
-                    stop.request();
-                    return;
-                }
-                std::thread::sleep(POLL);
-            }
-        })
-        .ok()?;
-    Some(Forwarding { done })
+/// Whether a terminate signal was heard.
+pub(super) fn terminate_asked() -> bool {
+    TERMINATE_ASKED.load(Ordering::SeqCst)
 }
 
 #[cfg(test)]
@@ -132,25 +103,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_terminate_signal_heard_by_the_handler_becomes_the_runs_stop_request() {
-        let stop = StopRequest::new();
-        let forwarding = forward_terminate_signals(stop.clone()).expect("the signals are hooked");
+    fn a_terminate_signal_heard_by_the_handler_is_asked() {
+        assert!(listen(), "the signals are hooked");
         #[cfg(windows)]
         assert!(
             !platform::hear(platform::CLOSING),
             "closing the console is left to the next handler"
         );
-        assert!(!stop.is_requested());
+        assert!(!terminate_asked());
         assert!(platform::hear(platform::STOPPING));
-        let asked = std::time::Instant::now();
-        while !stop.is_requested() {
-            assert!(
-                asked.elapsed() < Duration::from_secs(5),
-                "the stop was never requested"
-            );
-            std::thread::sleep(POLL);
-        }
-        drop(forwarding);
+        assert!(terminate_asked());
         TERMINATE_ASKED.store(false, Ordering::SeqCst);
     }
 }

@@ -14,7 +14,7 @@ a program with one embeds `start_host` and draws while the run goes on. Its file
 | `RunningHost::service(plugin, id)` | the object the plugin whose manifest's `importName` is `plugin` itself registered under `id`, and still has; `None` for a registration of another plugin or of the host, and once the run has ended |
 | `RunningHost::stop()`, `RunningHost::ended()` | the stop request, and the exit code the run ends with, each a `Pending<u32>` a caller waits for, awaits or hands a callback |
 | `run_host(options) -> u32` | the run from start to end, answering its exit code |
-| `main(command_line) -> u32` | the `weivel-host` binary's command line, `weivel-host [--core <path>] [--standard <path>] <host library> [arguments...]`, the core's and the standard's shared libraries found beside the binary unless named, each terminate signal of the platform a stop request |
+| `main(command_line) -> u32` | the `weivel-host` binary's command line, `weivel-host [--core <path>] [--standard <path>] [--end-within <milliseconds>] <host library> [arguments...]`, the core's and the standard's shared libraries found beside the binary unless named, each terminate signal of the platform a stop request, the process ended within a bound (below), `END_WITHIN` by default |
 
 ## One run
 
@@ -139,10 +139,38 @@ every mirror plugin still held and destroys the driver.
 A run's stop request is a `StopRequest`, shared by the run and whoever started it, and once requested it stays
 requested; `RunningHost::stop` and the options' `stop` are the same request. The command line hooks SIGINT and SIGTERM
 on POSIX systems with `signal`, and Ctrl+C and Ctrl+Break, SIGINT and SIGBREAK, on Windows with
-`SetConsoleCtrlHandler`, each declared by hand, a handler only setting a flag, which a thread of the program's reads and
-turns into the stop request; that file is the module's only `unsafe`. The design named `sigaction`; `signal` is used
+`SetConsoleCtrlHandler`, each declared by hand, a handler only setting a flag, which the thread that bounds the end
+reads and turns into the stop request; that file, `signals.rs`, and `ending.rs`, which ends the process, are the
+module's only `unsafe`. The design named `sigaction`; `signal` is used
 instead because `struct sigaction` is laid out differently on Linux and on macOS, so declaring it by hand would mean one
 declaration per system, while `signal` takes only the number and the handler and leaves the handler installed on both.
 
 The command line exits with the run's code modulo 256, `process_exit_code`, since a process's exit status holds one
 byte on every platform, as a TypeScript host program's does.
+
+## The end is bounded
+
+A plugin whose release never returns, or a library whose unloading never does, would keep a program that was asked to
+end. So the command line's process ends within `--end-within` milliseconds, a whole number from 1 to 2147483647, 15000
+(`END_WITHIN`) unless a program's caller says otherwise, the same option and the same default in every language's host
+program (`src/program/ending.rs`).
+
+- The time counts once, on a clock no change of the system's time moves and that stands still while the machine sleeps,
+  from the stop request, whatever the run was doing then, or, when none came, from the moment the run left its plan: a
+  tick refused, an action finished, a failure. It goes on past `stop` and past the end of `main`, until the process is
+  gone.
+- A run that ends in time is not touched, and it ends as soon as it can: the bound is no wait.
+- When the time is over, the program says on standard error what has not ended, the plugin being released by its
+  manifest where there is one, writes out its standard output and what the C library's streams still hold, for at most a
+  second more, and ends the process where it stands. It exits with the code `stop` answered, or with 1 when `stop` had
+  not answered, as it was then never called or never returned.
+- Whoever writes a plugin has that long from the stop request, together with every other plugin of the run, to leave.
+  What must not be lost is saved in `deactivate` first, before anything that can wait. A thread a plugin leaves behind
+  holds nothing up, and ends with the process. A plugin is a library with a standard library of its own, so what it
+  printed without a line end is in its own buffer, which nobody writes out for it, at the bound as at an ordinary end.
+- A host library that ends its plugins itself, with a shorter time of its own, comes first and can still log and clean
+  up. Whatever it leaves for `stop` to remove stays when the program's time is over before.
+- Only the command line does this, since the process is its own. A program that starts a run with `start_host` keeps its
+  process: it asks the run to stop, waits as long as it likes on a thread of its own, and ends its process itself.
+- On Windows, once `main` returned, the system ends every other thread before it tells each library still loaded that
+  the process ends. A library that hangs there, as a plugin's, which stays loaded, can, is out of the bound's reach.
