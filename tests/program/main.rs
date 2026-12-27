@@ -15,6 +15,8 @@ use weivel_rust::conformance::{
 use weivel_rust::host::{Tree, methods_of};
 use weivel_rust::program::{FAILED_RUN_EXIT, RunHostOptions, start_host};
 
+use terminate::on_a_console_of_its_own;
+
 /// Taken by each test that points the test plugins at a run, so none sees another's pointer file between its own
 /// pointer's drop and its look at the file.
 static POINTING_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -51,9 +53,11 @@ fn weivel_host() -> Command {
     command
 }
 
+/// The program with its libraries, its host library still to be named. It has a console of its own: one that shares the
+/// tests' would be ended with whichever child another test sends a terminate signal meanwhile.
 pub(crate) fn weivel_host_without_a_library() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_weivel-host"));
-    command
+    on_a_console_of_its_own(&mut command)
         .arg("--core")
         .arg(support::shared_library("weivel_core"))
         .arg("--standard")
@@ -63,7 +67,8 @@ pub(crate) fn weivel_host_without_a_library() -> Command {
 
 #[test]
 fn the_command_line_without_a_host_library_exits_failed() {
-    let status = Command::new(env!("CARGO_BIN_EXE_weivel-host"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_weivel-host"));
+    let status = on_a_console_of_its_own(&mut command)
         .status()
         .expect("weivel-host runs");
     assert_eq!(status.code(), Some(FAILED_RUN_EXIT as i32));

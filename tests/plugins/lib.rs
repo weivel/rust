@@ -64,10 +64,13 @@ impl Entry for Providing {
 /// Tells the default entry how its plugin leaves, a word of [`Ending`]'s.
 pub const LEAVES_VARIABLE: &str = "WEIVEL_TEST_PLUGIN_LEAVES";
 
+/// Past the 1500 milliseconds the test bounds the run's end by, and well before the second of last words is over.
+const LATE: std::time::Duration = std::time::Duration::from_millis(1600);
+
 /// The default entry, the one the command line can load: [`Providing`] unless `LEAVES_VARIABLE` says how it leaves:
 /// `held`, its deactivate never returning; `slowly`, after two seconds; `running`, a thread of it going on; `quietly`,
-/// at once; `late`, after two seconds in which a thread of it fills standard error for good, its library's own
-/// end then never returning; `exiting`, the program's exit never returning. With `activating` its activate never returns, and with `acting` its action `wave`, each once it said on
+/// at once; `late`, a little past the test's bound, a thread of it filling standard error for good meanwhile, its
+/// library's own end then never returning; `exiting`, the program's exit never returning. With `activating` its activate never returns, and with `acting` its action `wave`, each once it said on
 /// standard output that it runs.
 #[derive(Default)]
 pub struct Ending;
@@ -165,8 +168,9 @@ impl Entry for Ending {
             // SAFETY: the handler lies in this library, whose unload runs it before the code goes.
             unsafe { atexit(hang_at_an_exit) };
             std::thread::spawn(fill_standard_error);
+            std::thread::sleep(LATE);
         }
-        if leaves("slowly") || leaves("late") {
+        if leaves("slowly") {
             std::thread::sleep(std::time::Duration::from_secs(2));
         }
         None

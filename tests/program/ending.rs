@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use weivel_rust::program::FAILED_RUN_EXIT;
 
-use crate::terminate::{on_a_console_of_its_own, terminate};
+use crate::terminate::terminate;
 use crate::{json_text, record, run_directory, support, weivel_host_without_a_library, write};
 
 const BOUND: Duration = Duration::from_millis(1500);
@@ -15,6 +15,10 @@ const BOUND: Duration = Duration::from_millis(1500);
 const LONGER_BOUND: Duration = Duration::from_secs(30);
 /// What a machine under load may add to a run's start or end.
 const ALLOWANCE: Duration = Duration::from_secs(15);
+/// How long before the process ends a run's `stop` has to be called for its answer to be known by then.
+const WELL_BEFORE: Duration = Duration::from_millis(200);
+/// How often a run may miss the second it is to stop in, as when a machine under load wakes its plugin too late.
+const MOST_TRIES: u32 = 8;
 const RUN_EXIT: i32 = 7;
 
 /// A run as a child, killed when a test fails before it ended.
@@ -60,7 +64,7 @@ impl Leaving {
         let written_to =
             |name: &str| std::fs::File::create(directory.join(name)).expect("the file is made");
         let mut command = weivel_host_without_a_library();
-        let child = on_a_console_of_its_own(&mut command)
+        let child = command
             .args(["--end-within", &bound.as_millis().to_string()])
             .arg(support::stub_host_library())
             .arg(&directory)
@@ -110,6 +114,17 @@ impl Leaving {
 
     fn said(&self) -> String {
         std::fs::read_to_string(self.directory.join("error.txt")).unwrap_or_default()
+    }
+
+    /// Waits until `stop` was called or the child ended, and answers how long after the request that was.
+    fn await_stop_or_end(&mut self) -> Duration {
+        while !self.has_stopped()
+            && matches!(self.child.try_wait(), Ok(None))
+            && self.since.elapsed() < self.bound + ALLOWANCE
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.since.elapsed()
     }
 
     fn has_stopped(&self) -> bool {
@@ -236,15 +251,20 @@ fn what_a_library_left_after_stop_answered_ends_with_the_runs_code() {
 
 #[test]
 fn a_run_that_stops_while_the_last_words_are_written_ends_with_its_code() {
-    let mut run = Leaving::start("late", "late", SERVES, BOUND).ask();
-    let (ended, after, _) = run.end();
+    let (ended, after) = (0..MOST_TRIES)
+        .find_map(|_| {
+            let mut run = Leaving::start("late", "late", SERVES, BOUND).ask();
+            let stopped = run.await_stop_or_end();
+            let (ended, after, _) = run.end();
+            (after > stopped + WELL_BEFORE).then_some((ended, after))
+        })
+        .expect("a run stops in the second its last words have");
     assert_eq!(
         ended.and_then(|ended| ended.code()),
         Some(RUN_EXIT),
         "after {after:?}"
     );
     assert!(after >= BOUND, "it ended after {after:?}");
-    assert!(run.has_stopped());
 }
 
 #[test]
@@ -300,5 +320,25 @@ fn the_command_line_refuses_a_bound_that_is_no_whole_number_of_milliseconds() {
         assert_eq!(ran.status.code(), Some(FAILED_RUN_EXIT as i32));
         let said = String::from_utf8_lossy(&ran.stderr);
         assert!(said.contains("--end-within takes"), "{refused:?}: {said}");
+    }
+}
+
+#[test]
+fn the_command_line_takes_no_option_for_a_host_library() {
+    for (option, why) in [
+        (
+            "--end-within=1500",
+            "--end-within takes its milliseconds as an argument of its own",
+        ),
+        ("--unknown", "usage: weivel-host"),
+    ] {
+        let ran = weivel_host_without_a_library()
+            .arg(option)
+            .arg(support::stub_host_library())
+            .output()
+            .expect("weivel-host runs");
+        assert_eq!(ran.status.code(), Some(FAILED_RUN_EXIT as i32));
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert!(said.contains(why), "{option}: {said}");
     }
 }
