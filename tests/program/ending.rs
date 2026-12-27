@@ -2,7 +2,7 @@
 //! end by its platform's terminate signal or by its host library, with the test plugins' default entry.
 
 use std::path::PathBuf;
-use std::process::{Child, ExitStatus};
+use std::process::{Child, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use weivel_rust::program::FAILED_RUN_EXIT;
@@ -66,7 +66,11 @@ impl Leaving {
             .arg(&directory)
             .env("WEIVEL_TEST_PLUGIN_LEAVES", leaves)
             .stdout(written_to("output.txt"))
-            .stderr(written_to("error.txt"))
+            .stderr(if leaves == "late" {
+                Stdio::piped()
+            } else {
+                written_to("error.txt").into()
+            })
             .spawn()
             .expect("weivel-host starts");
         Leaving {
@@ -228,6 +232,19 @@ fn what_a_library_left_after_stop_answered_ends_with_the_runs_code() {
     );
     assert!(run.has_stopped());
     let _ = std::fs::remove_dir_all(&declarations);
+}
+
+#[test]
+fn a_run_that_stops_while_the_last_words_are_written_ends_with_its_code() {
+    let mut run = Leaving::start("late", "late", SERVES, BOUND).ask();
+    let (ended, after, _) = run.end();
+    assert_eq!(
+        ended.and_then(|ended| ended.code()),
+        Some(RUN_EXIT),
+        "after {after:?}"
+    );
+    assert!(after >= BOUND, "it ended after {after:?}");
+    assert!(run.has_stopped());
 }
 
 #[test]

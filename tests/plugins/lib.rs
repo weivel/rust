@@ -66,7 +66,8 @@ pub const LEAVES_VARIABLE: &str = "WEIVEL_TEST_PLUGIN_LEAVES";
 
 /// The default entry, the one the command line can load: [`Providing`] unless `LEAVES_VARIABLE` says how it leaves:
 /// `held`, its deactivate never returning; `slowly`, after two seconds; `running`, a thread of it going on; `quietly`,
-/// at once. With `activating` its activate never returns, and with `acting` its action `wave`, each once it said on
+/// at once; `late`, after two seconds in which a thread of it fills standard error for good, its library's own
+/// end then never returning. With `activating` its activate never returns, and with `acting` its action `wave`, each once it said on
 /// standard output that it runs.
 #[derive(Default)]
 pub struct Ending;
@@ -81,6 +82,46 @@ fn hang() {
     }
 }
 
+/// Writes until nobody reads any more, and then waits for that for good, whoever else writes there with it.
+fn fill_standard_error() {
+    use std::io::Write;
+    while std::io::stderr().write_all(&[b'.'; 1024]).is_ok() {}
+}
+
+/// Keeps this library loaded once the program let it go, so a thread it leaves still has its code.
+#[cfg(windows)]
+fn stay_loaded() {
+    const FROM_ADDRESS_AND_PINNED: u32 = 4 | 1;
+    let mut library = std::ptr::null_mut();
+    // SAFETY: the address lies in this library, and the pointer is to a live value the call fills.
+    let is_kept = unsafe {
+        GetModuleHandleExW(
+            FROM_ADDRESS_AND_PINNED,
+            stay_loaded as *const (),
+            &mut library,
+        )
+    };
+    assert!(is_kept != 0, "the library could not be kept loaded");
+}
+
+/// Keeps this library loaded once the program let it go, so a thread it leaves still has its code.
+#[cfg(unix)]
+fn stay_loaded() {
+    const NOW: std::ffi::c_int = 2;
+    const NEVER_UNLOADED: std::ffi::c_int = if cfg!(target_os = "macos") {
+        0x80
+    } else {
+        0x1000
+    };
+    let mut found = [std::ptr::null::<std::ffi::c_char>(); 4];
+    // SAFETY: the array has the four pointers of a `Dl_info`, whose first is the library's path once the call found it.
+    let is_kept = unsafe {
+        dladdr(stay_loaded as *const (), &mut found) != 0
+            && !dlopen(found[0], NOW | NEVER_UNLOADED).is_null()
+    };
+    assert!(is_kept, "the library could not be kept loaded");
+}
+
 fn hang_saying(what: &str) {
     println!("{what} runs");
     hang();
@@ -92,6 +133,7 @@ impl Entry for Ending {
             return Providing.activate(context);
         }
         if leaves("running") {
+            stay_loaded();
             std::thread::spawn(hang);
         }
         if leaves("activating") {
@@ -104,7 +146,12 @@ impl Entry for Ending {
         if leaves("held") {
             hang();
         }
-        if leaves("slowly") {
+        if leaves("late") {
+            // SAFETY: the handler lies in this library, whose unload runs it before the code goes.
+            unsafe { atexit(hang_at_an_exit) };
+            std::thread::spawn(fill_standard_error);
+        }
+        if leaves("slowly") || leaves("late") {
             std::thread::sleep(std::time::Duration::from_secs(2));
         }
         None
@@ -120,8 +167,26 @@ impl Entry for Ending {
     }
 }
 
+extern "C" fn hang_at_an_exit() {
+    hang();
+}
+
 unsafe extern "C" {
     fn atexit(handler: extern "C" fn()) -> std::ffi::c_int;
+    #[cfg(unix)]
+    fn dladdr(address: *const (), found: *mut [*const std::ffi::c_char; 4]) -> std::ffi::c_int;
+    #[cfg(unix)]
+    fn dlopen(path: *const std::ffi::c_char, how: std::ffi::c_int) -> *mut std::ffi::c_void;
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetModuleHandleExW(
+        how: u32,
+        address: *const (),
+        library: *mut *mut std::ffi::c_void,
+    ) -> std::ffi::c_int;
 }
 
 /// The one bytes function this library declares when a test loads it as a library of a plan, which nobody calls.
@@ -144,13 +209,10 @@ pub extern "C" fn lasting_release() {}
     unsafe(link_section = ".init_array")
 )]
 static AT_LOAD: extern "C" fn() = {
-    extern "C" fn hang_at_the_unload() {
-        hang();
-    }
     extern "C" fn at_load() {
         if leaves("unloading") {
             // SAFETY: the handler lies in this library, whose unload runs it before the code goes.
-            unsafe { atexit(hang_at_the_unload) };
+            unsafe { atexit(hang_at_an_exit) };
         }
     }
     at_load

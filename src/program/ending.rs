@@ -205,11 +205,11 @@ pub(super) fn bound_the_end(stop: StopRequest, bound: Duration) -> bool {
             {
                 std::thread::sleep(left);
             }
+            last_words.have_them_told();
             let exit = match stop.stage() {
                 RunStage::Stopped(exit) => exit,
                 _ => FAILED_RUN_EXIT,
             };
-            last_words.have_them_told();
             platform::end_process(process_exit_code(exit));
         })
         .is_ok()
