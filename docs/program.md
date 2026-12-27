@@ -91,8 +91,11 @@ thread and whose engine (`weivel/wire_engine.h`) owns every byte that crosses, s
 code is in [src/program/crossing/](source/src/program/crossing/README.md). Once the bus is made the program makes the
 driver, refusing an engine table older than version 11, hands the engine the contract of each capability a loaded
 library publishes, the first library winning, registers and listens at each export, and connects to each import; what
-fails is logged and left out. Before the first plugin is activated it waits until each import's list was read and
-every mirror of it settled, or its connection ended, or a stop was requested.
+fails is logged and left out. An import that ended, also by the five seconds of its handshake on a loaded computer, is
+not connected again in that run: what it provided stays missing until the importing program is started again. The log
+names a deadline that passed, and says nothing when the other program closed the connection or died. Before the first
+plugin is activated it waits until each import's list was read and every mirror of it settled, or its connection ended,
+or a stop was requested.
 
 For each provider another program lists, the program registers one mirror plugin under the provider's import name and
 identity providing each listed capability by the engine's stand-in, bound by the contract of the library that published
