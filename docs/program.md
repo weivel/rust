@@ -159,11 +159,14 @@ program (`src/program/ending.rs`).
   from the stop request, whatever the run was doing then, or, when none came, from the moment the run left its plan: a
   tick refused, an action finished, a failure. It goes on past `stop` and past the end of `main`, until the process is
   gone.
+- A request counts during an activation and during an action too, since one that hangs has to end as well. Whichever
+  outlasts the bound is cut off, and `started`, `finished` and `stop` are then never called. A program whose actions or
+  activations take long after a request passes a longer bound.
 - A run that ends in time is not touched, and it ends as soon as it can: the bound is no wait.
-- When the time is over, the program says on standard error what has not ended, the plugin being released by its
-  manifest where there is one, writes out its standard output and what the C library's streams still hold, for at most a
-  second more, and ends the process where it stands. It exits with the code `stop` answered, or with 1 when `stop` had
-  not answered, as it was then never called or never returned.
+- When the time is over, the program says on standard error what has not ended, the plugin being activated or released by
+  its manifest or the action by its name where there is one, writes out its standard output and what the C library's
+  streams still hold, for at most a second more, and ends the process where it stands. It exits with the code `stop`
+  answered, or with 1 when `stop` had not answered, as it was then never called or never returned.
 - Whoever writes a plugin has that long from the stop request, together with every other plugin of the run, to leave.
   What must not be lost is saved in `deactivate` first, before anything that can wait. A thread a plugin leaves behind
   holds nothing up, and ends with the process. A plugin is a library with a standard library of its own, so what it

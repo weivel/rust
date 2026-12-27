@@ -149,12 +149,27 @@ impl PluginRun {
             .iter()
             .enumerate()
             .map(|(place, plugin)| {
-                self.admit(plugin, manifests[place].clone(), &|id| {
-                    provided_beside(place, id)
+                self.while_activating(plugin, || {
+                    self.admit(plugin, manifests[place].clone(), &|id| {
+                        provided_beside(place, id)
+                    })
                 })
                 .map_err(|detail| refused(plugin, &detail))
             })
             .collect()
+    }
+
+    /// Runs `step` of the activation of `planned`, noted as what the run waits on.
+    fn while_activating<Answer>(
+        &self,
+        planned: &PlannedPlugin,
+        step: impl FnOnce() -> Answer,
+    ) -> Answer {
+        self.stop
+            .note_holding(Some(format!("{} has not activated", planned.manifest)));
+        let answer = step();
+        self.stop.note_holding(None);
+        answer
     }
 
     fn admit(
@@ -183,7 +198,7 @@ impl PluginRun {
     /// offered, then its activation, each step only once the one before it passed. A plugin whose activation was not
     /// ACTIVATED has its events closed at once.
     pub(super) fn activate(&self, planned: &PlannedPlugin, handle: Handle) -> HostOutcome {
-        let outcome = self.attempt(planned, handle);
+        let outcome = self.while_activating(planned, || self.attempt(planned, handle));
         let is_activated = outcome.state == plugin_states::ACTIVATED;
         self.with_plugin(handle, |plugin| {
             plugin.activated = is_activated;
@@ -443,7 +458,8 @@ impl PluginRun {
     pub(super) fn release_every(&self) {
         let mut taken = std::mem::take(&mut *self.registered());
         for plugin in taken.iter_mut().rev() {
-            self.stop.note_release(Some(&plugin.planned.manifest));
+            self.stop
+                .note_holding(Some(format!("{} has not left", plugin.planned.manifest)));
             if let Err(answer) = self.host.release(plugin.handle).wait() {
                 self.log.error(format!(
                     "{} could not be released: {answer}",
@@ -462,7 +478,7 @@ impl PluginRun {
                 self.events.forget(events);
             }
         }
-        self.stop.note_release(None);
+        self.stop.note_holding(None);
         self.events.end();
     }
 }

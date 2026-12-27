@@ -2,7 +2,7 @@
 //! end by its platform's terminate signal or by its host library, with the test plugins' default entry.
 
 use std::path::PathBuf;
-use std::process::{Child, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus};
 use std::time::{Duration, Instant};
 
 use weivel_rust::program::FAILED_RUN_EXIT;
@@ -11,6 +11,8 @@ use crate::terminate::{on_a_console_of_its_own, terminate};
 use crate::{json_text, record, run_directory, support, weivel_host_without_a_library, write};
 
 const BOUND: Duration = Duration::from_millis(1500);
+/// Longer than a run that ends by itself takes, on a machine under load too.
+const LONGER_BOUND: Duration = Duration::from_secs(30);
 /// What a machine under load may add to a run's start or end.
 const ALLOWANCE: Duration = Duration::from_secs(15);
 const RUN_EXIT: i32 = 7;
@@ -19,6 +21,7 @@ const RUN_EXIT: i32 = 7;
 struct Leaving {
     child: Child,
     directory: PathBuf,
+    bound: Duration,
     since: Instant,
 }
 
@@ -31,23 +34,19 @@ impl Drop for Leaving {
 }
 
 impl Leaving {
-    /// Starts the run `name` of one plugin that leaves as `leaves` says, `ends_itself` at its first tick or serving.
-    fn start(name: &str, leaves: &str, ends_itself: bool) -> Leaving {
+    /// Starts the run `name` with `bound`, its one plugin leaving as `leaves` says, in the mode `mode` with what a plan
+    /// of that mode needs.
+    fn start(name: &str, leaves: &str, mode: &str, bound: Duration) -> Leaving {
         let plan = format!(
-            r#"{}"plugins": [{{"name": "alpha", "directory": "alpha", "manifest": "alpha/manifest.json",
+            r#"{mode}, "plugins": [{{"name": "alpha", "directory": "alpha", "manifest": "alpha/manifest.json",
                 "entry": "{}"}}]"#,
-            if ends_itself {
-                r#""refuse": {"tick": 1}, "#
-            } else {
-                ""
-            },
             json_text(&support::shared_library("weivel_test_plugins"))
         );
-        Leaving::start_a_plan(name, leaves, &plan)
+        Leaving::start_a_plan(name, leaves, &plan, bound)
     }
 
     /// Starts the run `name` of the `plan`, the test plugins' library told that it `leaves` so.
-    fn start_a_plan(name: &str, leaves: &str, plan: &str) -> Leaving {
+    fn start_a_plan(name: &str, leaves: &str, plan: &str, bound: Duration) -> Leaving {
         let directory = run_directory(name);
         write(
             &directory.join("alpha/manifest.json"),
@@ -56,48 +55,53 @@ impl Leaving {
         );
         write(
             &directory.join("stub-host.json"),
-            &format!(r#"{{"mode": "serve", "exit": {RUN_EXIT}, {plan}}}"#),
+            &format!(r#"{{"exit": {RUN_EXIT}, {plan}}}"#),
         );
-        let said = std::fs::File::create(directory.join("error.txt")).expect("the file is made");
+        let written_to =
+            |name: &str| std::fs::File::create(directory.join(name)).expect("the file is made");
         let mut command = weivel_host_without_a_library();
         let child = on_a_console_of_its_own(&mut command)
-            .args(["--end-within", &BOUND.as_millis().to_string()])
+            .args(["--end-within", &bound.as_millis().to_string()])
             .arg(support::stub_host_library())
             .arg(&directory)
             .env("WEIVEL_TEST_PLUGIN_LEAVES", leaves)
-            .stdout(Stdio::null())
-            .stderr(said)
+            .stdout(written_to("output.txt"))
+            .stderr(written_to("error.txt"))
             .spawn()
             .expect("weivel-host starts");
         Leaving {
             child,
             directory,
+            bound,
             since: Instant::now(),
         }
     }
 
-    /// Starts a serving run and asks it to end.
-    fn start_and_ask(name: &str, leaves: &str) -> Leaving {
-        Leaving::start(name, leaves, false).ask()
-    }
-
     /// Asks a serving run to end once it ticked.
     fn ask(self) -> Leaving {
-        let mut run = self;
-        while !record(&run.directory)
-            .iter()
-            .any(|line| line == "tick 1 first")
-        {
+        self.ask_once_written("record.txt", "tick 1 first")
+    }
+
+    /// Waits until the run wrote `line` into its file `name`.
+    fn await_written(&self, name: &str, line: &str) {
+        let file = self.directory.join(name);
+        let since = Instant::now();
+        while !std::fs::read_to_string(&file).is_ok_and(|text| text.lines().any(|at| at == line)) {
             assert!(
-                run.since.elapsed() < ALLOWANCE,
-                "the run never ticked: {}",
-                run.said()
+                since.elapsed() < ALLOWANCE,
+                "the run never wrote {line}: {}",
+                self.said()
             );
             std::thread::sleep(Duration::from_millis(5));
         }
-        run.since = Instant::now();
-        terminate(&run.child);
-        run
+    }
+
+    /// Asks the run to end once it wrote `line` into its file `name`.
+    fn ask_once_written(mut self, name: &str, line: &str) -> Leaving {
+        self.await_written(name, line);
+        self.since = Instant::now();
+        terminate(&self.child);
+        self
     }
 
     fn said(&self) -> String {
@@ -111,7 +115,7 @@ impl Leaving {
     /// How the child ended, how long that took and what it said.
     fn end(&mut self) -> (Option<ExitStatus>, Duration, String) {
         let mut ended = None;
-        while ended.is_none() && self.since.elapsed() < BOUND + ALLOWANCE {
+        while ended.is_none() && self.since.elapsed() < self.bound + ALLOWANCE {
             ended = self.child.try_wait().expect("the child is waited for");
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -126,7 +130,7 @@ impl Leaving {
             Some(code),
             "after {after:?}, {said:?}"
         );
-        assert!(after >= BOUND, "it ended after {after:?}");
+        assert!(after >= self.bound, "it ended after {after:?}");
         assert!(
             said.contains(
                 "weivel-host: the run did not end within 1500 milliseconds, so its process is ended: "
@@ -147,21 +151,59 @@ impl Leaving {
     }
 }
 
+const SERVES: &str = r#""mode": "serve""#;
+const SERVES_UNTIL_ITS_FIRST_TICK: &str = r#""mode": "serve", "refuse": {"tick": 1}"#;
+const RUNS_ITS_ACTION: &str =
+    r#""mode": "action", "action": {"plugin": "alpha", "name": "wave", "arguments": null}"#;
+
 #[test]
 fn a_plugin_that_leaves_lets_the_program_end_with_stops_code() {
-    Leaving::start_and_ask("leaves", "quietly").expect_the_runs_own_end();
+    Leaving::start("leaves", "quietly", SERVES, LONGER_BOUND)
+        .ask()
+        .expect_the_runs_own_end();
+}
+
+#[test]
+fn a_plugin_that_needs_longer_leaves_within_a_longer_bound() {
+    let mut run = Leaving::start("slowly", "slowly", SERVES, LONGER_BOUND).ask();
+    run.expect_the_runs_own_end();
+    assert!(run.has_stopped());
+}
+
+#[test]
+fn an_activation_that_never_ends_is_ended_with_and_named() {
+    let mut run = Leaving::start("activating", "activating", SERVES, BOUND)
+        .ask_once_written("output.txt", "activate runs");
+    run.expect_the_end_at_the_bound(
+        FAILED_RUN_EXIT as i32,
+        "alpha/manifest.json has not activated",
+    );
+    assert!(!run.has_stopped());
+}
+
+#[test]
+fn an_action_that_never_ends_is_ended_with_and_named() {
+    let mut run = Leaving::start("acting", "acting", RUNS_ITS_ACTION, BOUND)
+        .ask_once_written("output.txt", "wave runs");
+    run.expect_the_end_at_the_bound(FAILED_RUN_EXIT as i32, "the action wave of ");
+    assert!(
+        run.said().contains("alpha/manifest.json has not ended"),
+        "{:?}",
+        run.said()
+    );
+    assert!(!run.has_stopped());
 }
 
 #[test]
 fn a_plugin_that_never_leaves_after_a_terminate_signal_is_ended_with() {
-    let mut run = Leaving::start_and_ask("held", "held");
+    let mut run = Leaving::start("held", "held", SERVES, BOUND).ask();
     run.expect_the_end_at_the_bound(FAILED_RUN_EXIT as i32, "alpha/manifest.json has not left");
     assert!(!run.has_stopped());
 }
 
 #[test]
 fn a_plugin_that_never_leaves_a_run_its_host_library_ended_is_ended_with() {
-    Leaving::start("held-unasked", "held", true)
+    Leaving::start("held-unasked", "held", SERVES_UNTIL_ITS_FIRST_TICK, BOUND)
         .expect_the_end_at_the_bound(FAILED_RUN_EXIT as i32, "alpha/manifest.json has not left");
 }
 
@@ -175,11 +217,11 @@ fn what_a_library_left_after_stop_answered_ends_with_the_runs_code() {
             "revision": 1, "functions": [{"name": "nothing", "symbol": "lasting_nothing", "kind": "bytes"}]}]}"#,
     );
     let plan = format!(
-        r#""plugins": [], "libraries": [{{"binary": "{}", "declaration": "{}"}}]"#,
+        r#"{SERVES}, "plugins": [], "libraries": [{{"binary": "{}", "declaration": "{}"}}]"#,
         json_text(&support::shared_library("weivel_test_plugins")),
         json_text(&declaration)
     );
-    let mut run = Leaving::start_a_plan("unloading", "unloading", &plan).ask();
+    let mut run = Leaving::start_a_plan("unloading", "unloading", &plan, BOUND).ask();
     run.expect_the_end_at_the_bound(
         RUN_EXIT,
         "the run ended, but something a plugin or a library left holds the process",
@@ -190,7 +232,9 @@ fn what_a_library_left_after_stop_answered_ends_with_the_runs_code() {
 
 #[test]
 fn a_thread_a_plugin_left_holds_nothing_up() {
-    Leaving::start_and_ask("running", "running").expect_the_runs_own_end();
+    Leaving::start("running", "running", SERVES, LONGER_BOUND)
+        .ask()
+        .expect_the_runs_own_end();
 }
 
 #[test]

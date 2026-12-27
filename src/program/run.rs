@@ -273,7 +273,11 @@ impl Run<'_> {
             _ => plugins.action_of(plan.action_plugin.as_deref(), plan.action_name.as_deref()),
         };
         let ran = action.and_then(|action| {
+            self.options
+                .stop
+                .note_holding(Some(action_that_holds(plan)));
             let ran = action(plan.action_arguments.as_ref());
+            self.options.stop.note_holding(None);
             plugins.deliver();
             ran.map_err(|failure| failure.to_string())
         });
@@ -282,6 +286,16 @@ impl Run<'_> {
             Err(failure) => ActionEnding::Failed(text_for_c(&failure)),
         }
     }
+}
+
+/// What a run whose action never ends waits on.
+fn action_that_holds(plan: &HostPlan) -> String {
+    let action = match (&plan.action_service, &plan.action_method) {
+        (Some(service), Some(method)) => format!("{service}.{method}"),
+        _ => plan.action_name.clone().unwrap_or_default(),
+    };
+    let plugin = plan.action_plugin.as_deref().unwrap_or_default();
+    format!("the action {action} of {plugin} has not ended")
 }
 
 /// One run of the program over a host it made, answering the code it exits with.

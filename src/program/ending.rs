@@ -95,11 +95,11 @@ fn await_the_end_of_the_plan(stop: &StopRequest) {
 
 /// What has not ended.
 fn what_holds(stop: &StopRequest) -> String {
-    match (stop.stage(), stop.leaving()) {
+    match (stop.stage(), stop.holding()) {
         (RunStage::Stopped(_), _) => {
             "the run ended, but something a plugin or a library left holds the process".to_owned()
         }
-        (_, Some(manifest)) => format!("{manifest} has not left"),
+        (_, Some(holding)) => holding,
         (RunStage::Leaving, None) => "its plugins left, but the run did not end".to_owned(),
         (RunStage::AtItsPlan, None) => "the run is still at its plan".to_owned(),
     }

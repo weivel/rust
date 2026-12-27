@@ -65,7 +65,9 @@ impl Entry for Providing {
 pub const LEAVES_VARIABLE: &str = "WEIVEL_TEST_PLUGIN_LEAVES";
 
 /// The default entry, the one the command line can load: [`Providing`] unless `LEAVES_VARIABLE` says how it leaves:
-/// `held`, its deactivate never returning; `running`, a thread of it going on; `quietly`, at once.
+/// `held`, its deactivate never returning; `slowly`, after two seconds; `running`, a thread of it going on; `quietly`,
+/// at once. With `activating` its activate never returns, and with `acting` its action `wave`, each once it said on
+/// standard output that it runs.
 #[derive(Default)]
 pub struct Ending;
 
@@ -79,6 +81,11 @@ fn hang() {
     }
 }
 
+fn hang_saying(what: &str) {
+    println!("{what} runs");
+    hang();
+}
+
 impl Entry for Ending {
     fn activate(&self, context: &Context) -> Pending<Finished> {
         if std::env::var_os(LEAVES_VARIABLE).is_none() {
@@ -87,6 +94,9 @@ impl Entry for Ending {
         if leaves("running") {
             std::thread::spawn(hang);
         }
+        if leaves("activating") {
+            hang_saying("activate");
+        }
         finished(Ok(()))
     }
 
@@ -94,7 +104,19 @@ impl Entry for Ending {
         if leaves("held") {
             hang();
         }
+        if leaves("slowly") {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
         None
+    }
+
+    fn actions(&self) -> weivel_rust::host::Methods {
+        weivel_rust::host::Methods::new().with("wave", |_| {
+            if leaves("acting") {
+                hang_saying("wave");
+            }
+            Ok(None)
+        })
     }
 }
 

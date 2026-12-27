@@ -39,8 +39,8 @@ struct StopState {
     events_waiting: bool,
     /// How far the run is, for whoever bounds its end.
     stage: RunStage,
-    /// The manifest of the plugin being released.
-    leaving: Option<String>,
+    /// What the run waits on that may never end.
+    holding: Option<String>,
 }
 
 /// How a host program is asked to end a run: once requested, it stays requested. Cloning it shares it, so the one
@@ -90,14 +90,14 @@ impl StopRequest {
         self.state().stage
     }
 
-    /// Notes that the run releases the plugin of `manifest`, or none any more.
-    pub(super) fn note_release(&self, manifest: Option<&str>) {
-        self.state().leaving = manifest.map(str::to_owned);
+    /// Notes what the run waits on that may never end, or nothing any more.
+    pub(super) fn note_holding(&self, holding: Option<String>) {
+        self.state().holding = holding;
     }
 
-    /// The manifest of the plugin the run is releasing.
-    pub(super) fn leaving(&self) -> Option<String> {
-        self.state().leaving.clone()
+    /// What the run waits on that may never end.
+    pub(super) fn holding(&self) -> Option<String> {
+        self.state().holding.clone()
     }
 
     /// Waits at most `longest` for the request or the run's own end, answering whether either came.
