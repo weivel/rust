@@ -89,7 +89,7 @@ tells the provider that holds a NUL is written with each NUL as `\0`, so a C tex
 A plan with `exports` or `imports` is carried through the standard's driver (`weivel/wire_driver.h`), which runs every
 thread and whose engine (`weivel/wire_engine.h`) owns every byte that crosses, so the program writes no wire code; the
 code is in [src/program/crossing/](source/src/program/crossing/README.md). Once the bus is made the program makes the
-driver, refusing an engine table older than version 11, hands the engine the contract of each capability a loaded
+driver, refusing an engine table older than version 13, hands the engine the contract of each capability a loaded
 library publishes, the first library winning, registers and listens at each export, and connects to each import; what
 fails is logged and left out. An import that ended, also by the five seconds of its handshake on a loaded computer, is
 not connected again in that run: what it provided stays missing until the importing program is started again. The log
