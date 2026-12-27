@@ -112,7 +112,7 @@ fn what_holds(stop: &StopRequest) -> String {
             "the run ended, but something a plugin or a library left holds the process".to_owned()
         }
         (_, Some(holding)) => holding,
-        (RunStage::Leaving, None) => "its plugins left, but the run did not end".to_owned(),
+        (RunStage::Leaving, None) => "the run left its plan, but did not end".to_owned(),
         (RunStage::AtItsPlan, None) => "the run is still at its plan".to_owned(),
     }
 }

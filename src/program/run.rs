@@ -120,16 +120,22 @@ impl Run<'_> {
         }
         self.options.stop.reach(RunStage::Leaving);
         if let Some(crossing) = &self.crossing {
-            crossing.stop_serving();
+            crossing.stop_serving(&self.options.stop);
         }
         if let Some(plugins) = &self.plugins {
             plugins.release_every();
         }
         if let Some(crossing) = &self.crossing {
-            crossing.await_providers_idle();
-            crossing.end();
+            crossing.await_providers_idle(&self.options.stop);
+            crossing.end(&self.options.stop);
         }
-        match self.provider.stop() {
+        let stopped = self
+            .options
+            .stop
+            .while_holding("its plugins left, but the run did not end", || {
+                self.provider.stop()
+            });
+        match stopped {
             Ok(code) => code,
             Err(refused) => {
                 log_ending(&self.log, "stop", Ending::Refused(refused));

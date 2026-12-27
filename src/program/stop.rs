@@ -104,6 +104,18 @@ impl StopRequest {
         self.state().stage
     }
 
+    /// Notes `line` as what the run waits on until `wait` ended.
+    pub(super) fn while_holding<Answer>(
+        &self,
+        line: &str,
+        wait: impl FnOnce() -> Answer,
+    ) -> Answer {
+        self.note_holding(Some(line.to_owned()));
+        let answer = wait();
+        self.note_holding(None);
+        answer
+    }
+
     /// Notes what the run waits on that may never end, or nothing any more.
     pub(super) fn note_holding(&self, holding: Option<String>) {
         self.state().holding = holding;

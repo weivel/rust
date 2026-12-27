@@ -76,6 +76,13 @@ fn options_of(command_line: Vec<OsString>) -> Result<(RunHostOptions, Duration),
             Some("--end-within") => {
                 end_within = bound_of(&words.next().ok_or_else(|| USAGE.to_owned())?)?;
             }
+            Some(option) if option.starts_with("--end-within=") => {
+                return Err(
+                    "weivel-host: --end-within takes its milliseconds as an argument of its own"
+                        .to_owned(),
+                );
+            }
+            Some(option) if option.starts_with("--") => return Err(USAGE.to_owned()),
             _ => break PathBuf::from(word),
         }
     };

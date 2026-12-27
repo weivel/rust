@@ -163,9 +163,10 @@ program (`src/program/ending.rs`).
   outlasts the bound is cut off, and `started`, `finished` and `stop` are then never called. A program whose actions or
   activations take long after a request passes a longer bound.
 - A run that ends in time is not touched, and it ends as soon as it can: the bound is no wait.
-- When the time is over, the program says on standard error what has not ended, the plugin being activated or released by
-  its manifest or the action by its name where there is one, writes out its standard output and what the C library's
-  streams still hold, for at most a second more, and ends the process where it stands. It exits with the code `stop`
+- When the time is over, the program says on standard error what has not ended: the plugin being activated or released by
+  its manifest, the action by its name, the imports that have not settled, the calls other programs made into this one,
+  or the closing of the calls between programs. It writes out its standard output and what the C library's streams still
+  hold, for at most a second more, and ends the process where it stands. It exits with the code `stop`
   answered, or with 1 when `stop` had not answered, as it was then never called or never returned.
 - A terminate signal that arrives once the run ended, while something a plugin or a library left still holds the
   process, ends it at once in the same way. A further one that arrives before the run ended changes nothing.

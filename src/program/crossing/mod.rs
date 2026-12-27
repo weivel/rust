@@ -27,6 +27,8 @@ use crate::standard::{HostPlan, Standard};
 
 const LIST_POLL: Duration = Duration::from_millis(50);
 const IDLE_WARNING: Duration = Duration::from_secs(5);
+/// What a run notes as holding it while it closes its calls between programs.
+const CLOSES: &str = "the calls between programs have not been closed";
 
 /// One import of the plan, from its connect until the run ends.
 struct Import {
@@ -595,6 +597,12 @@ impl Crossing {
     /// plan's plugins find the capabilities imported when they are activated. The engine's list deadline ends a
     /// connection that never lists, so the wait has no time of its own.
     pub(super) fn await_imports(&self, stop: &StopRequest) {
+        stop.while_holding("the imports from other programs have not settled", || {
+            self.awaits_imports(stop);
+        });
+    }
+
+    fn awaits_imports(&self, stop: &StopRequest) {
         let mut state = locked(&self.shared.state);
         while !imports_settled(&state) && !stop.is_requested() {
             state = self
@@ -646,7 +654,11 @@ impl Crossing {
 
     /// Ends every import once the plan's plugins were released, waits until each ended and every mirror was
     /// forgotten, releases every mirror plugin still held, and destroys the driver.
-    pub(super) fn end(&self) {
+    pub(super) fn end(&self, stop: &StopRequest) {
+        stop.while_holding(CLOSES, || self.ends());
+    }
+
+    fn ends(&self) {
         let ending: Vec<u64> = locked(&self.shared.state)
             .imports
             .iter()
@@ -721,4 +733,126 @@ fn is_quiet(state: &State) -> bool {
         .iter()
         .all(|import| import.connection == 0 || import.ended)
         && state.mirrors.values().all(|mirror| mirror.forgotten)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::program::stop::StopRequest;
+
+    fn a_plan_of_nothing() -> HostPlan {
+        HostPlan {
+            mode: 0,
+            libraries: Vec::new(),
+            plugins: Vec::new(),
+            action_plugin: None,
+            action_name: None,
+            action_arguments: None,
+            action_service: None,
+            action_method: None,
+            event_queue_capacity: 0,
+            exports: Vec::new(),
+            imports: Vec::new(),
+        }
+    }
+
+    /// A crossing of `state` whose driver is gone, its mirror worker the thread `worker`.
+    fn crossing_of(state: State, worker: Option<JoinHandle<()>>) -> Arc<Crossing> {
+        let shared = Shared::of_host(mirrors::tests::core_host());
+        *locked(&shared.state) = state;
+        Arc::new(Crossing {
+            shared,
+            watches: Mutex::new(Vec::new()),
+            export_ids: Vec::new(),
+            plan: a_plan_of_nothing(),
+            mirror_worker: Mutex::new(worker),
+        })
+    }
+
+    /// Waits until `stop` names `line`, for as long as a machine under load may take to start a thread.
+    fn await_named(stop: &StopRequest, line: &str) {
+        let since = std::time::Instant::now();
+        while stop.holding().as_deref() != Some(line) {
+            assert!(
+                since.elapsed() < Duration::from_secs(30),
+                "{line} was never named, but {:?}",
+                stop.holding()
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Runs `waiting` on a thread, sees it named `line`, and ends it by `ends`, after which nothing is named.
+    fn is_named(
+        stop: &StopRequest,
+        line: &str,
+        waiting: impl FnOnce(&StopRequest) + Send + 'static,
+        ends: impl FnOnce(),
+    ) {
+        let waited_on = stop.clone();
+        let waiter = std::thread::spawn(move || waiting(&waited_on));
+        await_named(stop, line);
+        ends();
+        waiter.join().expect("the wait ends");
+        assert_eq!(stop.holding(), None);
+    }
+
+    #[test]
+    fn a_wait_for_an_import_that_never_lists_is_named() {
+        let state = State {
+            imports: vec![Import {
+                endpoint: "nowhere".to_owned(),
+                connection: 1,
+                listed: false,
+                ended: false,
+            }],
+            ..State::default()
+        };
+        let crossing = crossing_of(state, None);
+        let stop = StopRequest::new();
+        is_named(
+            &stop,
+            "the imports from other programs have not settled",
+            move |stop| crossing.await_imports(stop),
+            || stop.request(),
+        );
+    }
+
+    #[test]
+    fn a_wait_for_a_provider_still_called_is_named() {
+        let state = State {
+            providers: vec![Provider {
+                id: 1,
+                plugin: Handle(1),
+                implementations: Vec::new(),
+                import_name: "alpha".to_owned(),
+                withdrawn: true,
+                idle: false,
+            }],
+            ..State::default()
+        };
+        let crossing = crossing_of(state, None);
+        let shared = crossing.shared.clone();
+        is_named(
+            &StopRequest::new(),
+            "the calls other programs made into this one have not ended",
+            move |stop| crossing.await_providers_idle(stop),
+            || shared.changed(|state| state.providers[0].idle = true),
+        );
+    }
+
+    #[test]
+    fn a_crossing_that_does_not_close_is_named() {
+        let (ends, ended) = channel::<()>();
+        let worker = std::thread::spawn(move || {
+            let _ = ended.recv();
+        });
+        let crossing = crossing_of(State::default(), Some(worker));
+        is_named(
+            &StopRequest::new(),
+            "the calls between programs have not been closed",
+            move |stop| crossing.end(stop),
+            || drop(ends),
+        );
+    }
 }
