@@ -251,19 +251,20 @@ fn what_a_library_left_after_stop_answered_ends_with_the_runs_code() {
 
 #[test]
 fn a_run_that_stops_while_the_last_words_are_written_ends_with_its_code() {
-    let (ended, after) = (0..MOST_TRIES)
+    let (code, after) = (0..MOST_TRIES)
         .find_map(|_| {
             let mut run = Leaving::start("late", "late", SERVES, BOUND).ask();
             let stopped = run.await_stop_or_end();
             let (ended, after, _) = run.end();
-            (after > stopped + WELL_BEFORE).then_some((ended, after))
+            let code = ended.and_then(|ended| ended.code());
+            assert!(
+                code == Some(RUN_EXIT) || code == Some(FAILED_RUN_EXIT as i32),
+                "a run that may have missed its second ended with {code:?} after {after:?}"
+            );
+            (after > stopped + WELL_BEFORE).then_some((code, after))
         })
         .expect("a run stops in the second its last words have");
-    assert_eq!(
-        ended.and_then(|ended| ended.code()),
-        Some(RUN_EXIT),
-        "after {after:?}"
-    );
+    assert_eq!(code, Some(RUN_EXIT), "after {after:?}");
     assert!(after >= BOUND, "it ended after {after:?}");
 }
 

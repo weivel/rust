@@ -321,6 +321,7 @@ impl Crossing {
         log: &ProgramLog,
         plan: &HostPlan,
         libraries: &[LoadedLibrary],
+        stop: &StopRequest,
     ) -> Option<Crossing> {
         if !plan_crosses(plan) {
             return None;
@@ -356,7 +357,10 @@ impl Crossing {
         }
         crossing.hands_in_contracts(libraries);
         crossing.opens_exports();
-        crossing.opens_imports();
+        stop.while_holding(
+            "the imports from other programs have not been connected",
+            || crossing.opens_imports(),
+        );
         Some(crossing)
     }
 
@@ -795,6 +799,60 @@ mod tests {
         ends();
         waiter.join().expect("the wait ends");
         assert_eq!(stop.holding(), None);
+    }
+
+    /// Keeps what the run of `stop` waits on as it logs that an import could not connect.
+    struct WaitAtAFailedConnect {
+        stop: StopRequest,
+        waited_on: Mutex<Option<String>>,
+    }
+
+    impl crate::context::HostLog for WaitAtAFailedConnect {
+        fn write(&self, record: &crate::context::LogRecord) {
+            if record.text.contains("could not connect") {
+                *locked(&self.waited_on) = self.stop.holding();
+            }
+        }
+    }
+
+    fn native(name: &str) -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("build/native")
+            .join(name.replace("lib:", std::env::consts::DLL_PREFIX))
+            .with_extension(std::env::consts::DLL_EXTENSION)
+    }
+
+    #[test]
+    fn the_connecting_of_the_imports_is_named() {
+        let directory =
+            std::env::temp_dir().join(format!("weivel-rust-connects-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("the run directory is made");
+        std::fs::write(
+            directory.join("stub-host.json"),
+            r#"{"mode": "serve", "plugins": [], "refuse": {"tick": 1}, "imports": [{"endpoint": "nowhere/at/all",
+                "secret": "a-secret-of-at-least-thirty-two-bytes"}]}"#,
+        )
+        .expect("the plan is written");
+        let mut options = crate::program::RunHostOptions::new(
+            native("stub-host/lib:stub-host"),
+            native("lib:weivel_core"),
+            native("lib:weivel_standard"),
+        );
+        let log = Arc::new(WaitAtAFailedConnect {
+            stop: options.stop.clone(),
+            waited_on: Mutex::new(None),
+        });
+        options.arguments = vec![directory.to_string_lossy().into_owned()];
+        options.log = Some(log.clone());
+
+        crate::program::run_host(options);
+
+        let _ = std::fs::remove_dir_all(&directory);
+        assert_eq!(
+            locked(&log.waited_on).as_deref(),
+            Some("the imports from other programs have not been connected")
+        );
+        assert_eq!(log.stop.holding(), None);
     }
 
     #[test]

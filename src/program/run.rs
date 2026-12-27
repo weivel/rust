@@ -184,6 +184,7 @@ impl Run<'_> {
             &self.log,
             &self.plan,
             &self.libraries,
+            &self.options.stop,
         );
         if let Some(crossing) = &self.crossing {
             crossing.await_imports(&self.options.stop);

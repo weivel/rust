@@ -76,13 +76,13 @@ fn options_of(command_line: Vec<OsString>) -> Result<(RunHostOptions, Duration),
             Some("--end-within") => {
                 end_within = bound_of(&words.next().ok_or_else(|| USAGE.to_owned())?)?;
             }
-            Some(option) if option.starts_with("--end-within=") => {
+            _ if word.as_encoded_bytes().starts_with(b"--end-within=") => {
                 return Err(
                     "weivel-host: --end-within takes its milliseconds as an argument of its own"
                         .to_owned(),
                 );
             }
-            Some(option) if option.starts_with("--") => return Err(USAGE.to_owned()),
+            _ if word.as_encoded_bytes().starts_with(b"--") => return Err(USAGE.to_owned()),
             _ => break PathBuf::from(word),
         }
     };
@@ -129,4 +129,40 @@ pub fn main(command_line: Vec<OsString>) -> u32 {
         return FAILED_RUN_EXIT;
     }
     run_host(options)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(windows)]
+    fn not_unicode(start: &str) -> OsString {
+        use std::os::windows::ffi::OsStringExt;
+        let words: Vec<u16> = start.encode_utf16().chain([0xd800]).collect();
+        OsString::from_wide(&words)
+    }
+
+    #[cfg(unix)]
+    fn not_unicode(start: &str) -> OsString {
+        use std::os::unix::ffi::OsStringExt;
+        OsString::from_vec([start.as_bytes(), &[0xff]].concat())
+    }
+
+    fn refusal_of(word: OsString) -> Option<String> {
+        options_of(vec![word, "host".into()]).err()
+    }
+
+    #[test]
+    fn an_option_that_is_no_unicode_is_taken_for_no_host_library() {
+        assert_eq!(refusal_of(not_unicode("--unknown")).as_deref(), Some(USAGE));
+        assert!(
+            refusal_of(not_unicode("--end-within="))
+                .is_some_and(|why| why.contains("an argument of its own"))
+        );
+    }
+
+    #[test]
+    fn a_host_library_whose_path_is_no_unicode_is_taken() {
+        assert_eq!(refusal_of(not_unicode("host")), None);
+    }
 }
