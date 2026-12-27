@@ -1,14 +1,14 @@
 //! The platform's terminate signals as a run's stop request: SIGINT and SIGTERM on POSIX systems, SIGINT and SIGBREAK
-//! on Windows, each heard by a handler declared by hand that only sets a flag, which the thread that bounds the
-//! program's end reads.
+//! on Windows, each heard by a handler declared by hand that only counts, which the thread that bounds the program's
+//! end reads.
 //! POSIX signals are hooked with `signal`, not `sigaction`: `struct sigaction` is laid out differently on Linux and on
 //! macOS, so a hand declaration of it would be one per system, while `signal` takes only the number and the handler,
 //! and installs a handler that stays installed on both.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 
-/// Set by the handler, the one thing a signal handler may safely do.
-static TERMINATE_ASKED: AtomicBool = AtomicBool::new(false);
+/// Counted up by the handler: an atomic is the one thing a signal handler may safely change.
+static TERMINATE_SIGNALS: AtomicU32 = AtomicU32::new(0);
 
 #[cfg(unix)]
 mod platform {
@@ -24,7 +24,7 @@ mod platform {
     }
 
     pub(super) extern "C" fn heard(_: c_int) {
-        super::TERMINATE_ASKED.store(true, super::Ordering::SeqCst);
+        super::TERMINATE_SIGNALS.fetch_add(1, super::Ordering::SeqCst);
     }
 
     /// The signal a handler hears as a stop request, for a test to call the handler with.
@@ -40,7 +40,7 @@ mod platform {
     /// Hooks SIGINT and SIGTERM, answering whether both were hooked.
     pub(super) fn listen() -> bool {
         [SIGINT, SIGTERM].into_iter().all(|signal_number| {
-            // SAFETY: the handler only stores to an atomic, which is async-signal-safe.
+            // SAFETY: the handler only adds to an atomic, which is async-signal-safe.
             unsafe { signal(signal_number, heard as extern "C" fn(c_int) as usize) != SIG_ERR }
         })
     }
@@ -65,7 +65,7 @@ mod platform {
     /// Calls the handler as the console would, answering whether it took the event.
     #[cfg(test)]
     pub(super) fn hear(kind: u32) -> bool {
-        // SAFETY: the handler only stores to an atomic.
+        // SAFETY: the handler only adds to an atomic.
         unsafe { heard(kind) != 0 }
     }
 
@@ -75,7 +75,7 @@ mod platform {
 
     unsafe extern "system" fn heard(kind: u32) -> i32 {
         if kind == CTRL_C_EVENT || kind == CTRL_BREAK_EVENT {
-            super::TERMINATE_ASKED.store(true, super::Ordering::SeqCst);
+            super::TERMINATE_SIGNALS.fetch_add(1, super::Ordering::SeqCst);
             return 1;
         }
         0
@@ -83,7 +83,7 @@ mod platform {
 
     /// Hooks Ctrl+C and Ctrl+Break, SIGINT and SIGBREAK, answering whether they were hooked.
     pub(super) fn listen() -> bool {
-        // SAFETY: the handler only stores to an atomic, and stays valid for the life of the process.
+        // SAFETY: the handler only adds to an atomic, and stays valid for the life of the process.
         unsafe { SetConsoleCtrlHandler(Some(heard), 1) != 0 }
     }
 }
@@ -93,9 +93,9 @@ pub(super) fn listen() -> bool {
     platform::listen()
 }
 
-/// Whether a terminate signal was heard.
-pub(super) fn terminate_asked() -> bool {
-    TERMINATE_ASKED.load(Ordering::SeqCst)
+/// How many terminate signals were heard.
+pub(super) fn terminate_signals() -> u32 {
+    TERMINATE_SIGNALS.load(Ordering::SeqCst)
 }
 
 #[cfg(test)]
@@ -103,16 +103,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_terminate_signal_heard_by_the_handler_is_asked() {
+    fn each_terminate_signal_heard_by_the_handler_counts() {
         assert!(listen(), "the signals are hooked");
         #[cfg(windows)]
         assert!(
             !platform::hear(platform::CLOSING),
             "closing the console is left to the next handler"
         );
-        assert!(!terminate_asked());
+        assert_eq!(terminate_signals(), 0);
         assert!(platform::hear(platform::STOPPING));
-        assert!(terminate_asked());
-        TERMINATE_ASKED.store(false, Ordering::SeqCst);
+        assert!(platform::hear(platform::STOPPING));
+        assert_eq!(terminate_signals(), 2);
+        TERMINATE_SIGNALS.store(0, Ordering::SeqCst);
     }
 }

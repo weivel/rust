@@ -3,6 +3,8 @@
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use super::signals::terminate_signals;
+
 /// Milliseconds since the Unix epoch, as the program's clock reads; 0 for a clock set before it.
 pub(super) fn now_millis() -> i64 {
     SystemTime::now()
@@ -39,6 +41,8 @@ struct StopState {
     events_waiting: bool,
     /// How far the run is, for whoever bounds its end.
     stage: RunStage,
+    /// How many terminate signals had been heard when the run reached [`RunStage::Stopped`].
+    signals_until_stopped: u32,
     /// What the run waits on that may never end.
     holding: Option<String>,
 }
@@ -82,8 +86,18 @@ impl StopRequest {
 
     /// Tells whoever waits on the request how far its run is.
     pub(super) fn reach(&self, stage: RunStage) {
-        self.state().stage = stage;
+        let mut state = self.state();
+        state.stage = stage;
+        state.signals_until_stopped = terminate_signals();
+        drop(state);
         self.shared.1.notify_all();
+    }
+
+    /// Whether a terminate signal was heard once the run had ended.
+    pub(super) fn is_asked_after_the_run(&self) -> bool {
+        let state = self.state();
+        matches!(state.stage, RunStage::Stopped(_))
+            && state.signals_until_stopped != terminate_signals()
     }
 
     pub(super) fn stage(&self) -> RunStage {

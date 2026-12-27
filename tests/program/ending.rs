@@ -248,6 +248,32 @@ fn a_run_that_stops_while_the_last_words_are_written_ends_with_its_code() {
 }
 
 #[test]
+fn a_second_request_while_the_plugins_leave_changes_nothing() {
+    let mut run = Leaving::start("asked-twice", "held", SERVES, BOUND).ask();
+    terminate(&run.child);
+    run.expect_the_end_at_the_bound(FAILED_RUN_EXIT as i32, "alpha/manifest.json has not left");
+}
+
+#[test]
+fn a_second_request_once_the_run_ended_ends_the_process_at_once() {
+    let mut run = Leaving::start("asked-again", "exiting", SERVES, LONGER_BOUND).ask();
+    run.await_written("record.txt", "stop");
+    std::thread::sleep(Duration::from_millis(500));
+    terminate(&run.child);
+    let (ended, after, said) = run.end();
+    assert_eq!(
+        ended.and_then(|ended| ended.code()),
+        Some(RUN_EXIT),
+        "after {after:?}, {said:?}"
+    );
+    assert!(after < LONGER_BOUND, "it ended after {after:?}");
+    assert!(
+        said.contains("weivel-host: asked to end after its run, so its process is ended: "),
+        "{said:?}"
+    );
+}
+
+#[test]
 fn a_thread_a_plugin_left_holds_nothing_up() {
     Leaving::start("running", "running", SERVES, LONGER_BOUND)
         .ask()

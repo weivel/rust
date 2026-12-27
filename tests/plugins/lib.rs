@@ -67,7 +67,7 @@ pub const LEAVES_VARIABLE: &str = "WEIVEL_TEST_PLUGIN_LEAVES";
 /// The default entry, the one the command line can load: [`Providing`] unless `LEAVES_VARIABLE` says how it leaves:
 /// `held`, its deactivate never returning; `slowly`, after two seconds; `running`, a thread of it going on; `quietly`,
 /// at once; `late`, after two seconds in which a thread of it fills standard error for good, its library's own
-/// end then never returning. With `activating` its activate never returns, and with `acting` its action `wave`, each once it said on
+/// end then never returning; `exiting`, the program's exit never returning. With `activating` its activate never returns, and with `acting` its action `wave`, each once it said on
 /// standard output that it runs.
 #[derive(Default)]
 pub struct Ending;
@@ -122,6 +122,18 @@ fn stay_loaded() {
     assert!(is_kept, "the library could not be kept loaded");
 }
 
+/// Makes the program's own exit hang. On Windows a library's `atexit` runs as it is unloaded, under the loader's lock,
+/// where the thread that would hear a terminate signal waits; the program's runs before that lock is taken.
+fn hang_at_the_programs_exit() {
+    #[cfg(windows)]
+    use _crt_atexit as at_the_programs_exit;
+    #[cfg(unix)]
+    use atexit as at_the_programs_exit;
+    stay_loaded();
+    // SAFETY: the library stays loaded, so the handler's code is there when it is called.
+    unsafe { at_the_programs_exit(hang_at_an_exit) };
+}
+
 fn hang_saying(what: &str) {
     println!("{what} runs");
     hang();
@@ -145,6 +157,9 @@ impl Entry for Ending {
     fn deactivate(&self) -> Option<Pending<Finished>> {
         if leaves("held") {
             hang();
+        }
+        if leaves("exiting") {
+            hang_at_the_programs_exit();
         }
         if leaves("late") {
             // SAFETY: the handler lies in this library, whose unload runs it before the code goes.
@@ -173,6 +188,8 @@ extern "C" fn hang_at_an_exit() {
 
 unsafe extern "C" {
     fn atexit(handler: extern "C" fn()) -> std::ffi::c_int;
+    #[cfg(windows)]
+    fn _crt_atexit(handler: extern "C" fn()) -> std::ffi::c_int;
     #[cfg(unix)]
     fn dladdr(address: *const (), found: *mut [*const std::ffi::c_char; 4]) -> std::ffi::c_int;
     #[cfg(unix)]

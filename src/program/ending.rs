@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use super::command_line::process_exit_code;
 use super::options::FAILED_RUN_EXIT;
-use super::signals::{listen, terminate_asked};
+use super::signals::{listen, terminate_signals};
 use super::stop::{RunStage, StopRequest};
 
 const POLL: Duration = Duration::from_millis(20);
@@ -87,10 +87,22 @@ mod c_streams {
 
 fn await_the_end_of_the_plan(stop: &StopRequest) {
     while !stop.wait_for_an_end(POLL) {
-        if terminate_asked() {
+        if terminate_signals() > 0 {
             stop.request();
         }
     }
+}
+
+/// Waits until `bound` passed, or a terminate signal came once the run had ended.
+fn await_a_cause(stop: &StopRequest, bound: Duration) -> Cause {
+    let since = platform::awake();
+    while platform::awake().saturating_sub(since) < bound {
+        if stop.is_asked_after_the_run() {
+            return Cause::AskedAfterTheRun;
+        }
+        std::thread::sleep(POLL);
+    }
+    Cause::TheBound
 }
 
 /// What has not ended.
@@ -105,11 +117,19 @@ fn what_holds(stop: &StopRequest) -> String {
     }
 }
 
+/// Why the process is ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cause {
+    TheBound,
+    /// A terminate signal that came once the run had ended.
+    AskedAfterTheRun,
+}
+
 /// How far the telling of why the process ends is.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Telling {
     NotDue,
-    Due,
+    Due(Cause),
     Told,
 }
 
@@ -132,16 +152,22 @@ impl LastWords {
         self.changed.notify_all();
     }
 
-    fn await_due(&self) {
-        let _due = self
-            .changed
-            .wait_while(self.telling(), |telling| *telling == Telling::NotDue)
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+    fn await_due(&self) -> Cause {
+        let mut telling = self.telling();
+        loop {
+            if let Telling::Due(cause) = *telling {
+                return cause;
+            }
+            telling = self
+                .changed
+                .wait(telling)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
     }
 
     /// Has them told, waiting for that no longer than [`LAST_WORDS`].
-    fn have_them_told(&self) {
-        self.reach(Telling::Due);
+    fn have_them_told(&self, cause: Cause) {
+        self.reach(Telling::Due(cause));
         let _told = self
             .changed
             .wait_timeout_while(self.telling(), LAST_WORDS, |telling| {
@@ -154,10 +180,15 @@ impl LastWords {
 /// Says what has not ended and writes out every stream once that is due, on a thread of its own, since a pipe nobody
 /// reads or a stream a plugin holds would never let it go on.
 fn tell(stop: &StopRequest, bound: Duration, last_words: &LastWords) {
-    last_words.await_due();
+    let why = match last_words.await_due() {
+        Cause::TheBound => format!(
+            "the run did not end within {} milliseconds",
+            bound.as_millis()
+        ),
+        Cause::AskedAfterTheRun => "asked to end after its run".to_owned(),
+    };
     eprintln!(
-        "weivel-host: the run did not end within {} milliseconds, so its process is ended: {}",
-        bound.as_millis(),
+        "weivel-host: {why}, so its process is ended: {}",
         what_holds(stop)
     );
     let _ = std::io::stdout().flush();
@@ -183,8 +214,9 @@ fn start_the_teller(stop: &StopRequest, bound: Duration) -> Option<Arc<LastWords
 
 /// Hooks the platform's terminate signals as `stop`'s request, then ends this process once `bound` passed since the stop
 /// was requested or the run began to leave: it says on standard error what has not ended, writes out what the process's
-/// streams still hold, and exits with the run's code once it is known, with [`FAILED_RUN_EXIT`] before. Answers `false`
-/// when no thread could be started.
+/// streams still hold, and exits with the run's code once it is known, with [`FAILED_RUN_EXIT`] before. A
+/// terminate signal that comes once the run has ended does the same at once. Answers `false` when no thread could be
+/// started.
 pub(super) fn bound_the_end(stop: StopRequest, bound: Duration) -> bool {
     if !listen() {
         eprintln!(
@@ -198,14 +230,7 @@ pub(super) fn bound_the_end(stop: StopRequest, bound: Duration) -> bool {
         .name("weivel-host-ending".to_owned())
         .spawn(move || {
             await_the_end_of_the_plan(&stop);
-            let since = platform::awake();
-            while let Some(left) = bound
-                .checked_sub(platform::awake().saturating_sub(since))
-                .filter(|left| !left.is_zero())
-            {
-                std::thread::sleep(left);
-            }
-            last_words.have_them_told();
+            last_words.have_them_told(await_a_cause(&stop, bound));
             let exit = match stop.stage() {
                 RunStage::Stopped(exit) => exit,
                 _ => FAILED_RUN_EXIT,
