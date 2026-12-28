@@ -9,13 +9,31 @@ pub fn on_a_console_of_its_own(command: &mut Command) -> &mut Command {
     command
 }
 
-#[cfg(unix)]
 pub fn terminate(child: &Child) {
-    let killed = Command::new("kill")
-        .args(["-TERM", &child.id().to_string()])
-        .status()
-        .expect("kill runs");
-    assert!(killed.success());
+    Turn::take().terminate(child);
+}
+
+/// The turn to send the signal, one test's at a time where the system wants that, kept by a test whose second signal
+/// must not wait for another test's.
+pub struct Turn {
+    /// The test process can be on one child's console alone.
+    #[cfg(windows)]
+    _alone: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(unix)]
+impl Turn {
+    pub fn take() -> Turn {
+        Turn {}
+    }
+
+    pub fn terminate(&self, child: &Child) {
+        let killed = Command::new("kill")
+            .args(["-TERM", &child.id().to_string()])
+            .status()
+            .expect("kill runs");
+        assert!(killed.success());
+    }
 }
 
 #[cfg(windows)]
@@ -45,21 +63,27 @@ pub fn on_a_console_of_its_own(command: &mut Command) -> &mut Command {
 }
 
 #[cfg(windows)]
-pub fn terminate(child: &Child) {
-    /// Taken while the test process is on a child's console, as it can be on one alone.
-    static ON_A_CHILDS_CONSOLE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _alone = ON_A_CHILDS_CONSOLE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    // SAFETY: each call takes numbers and a handler that stays valid for the life of the process.
-    let sent = unsafe {
-        console::FreeConsole();
-        let sent = console::AttachConsole(child.id()) != 0
-            && console::SetConsoleCtrlHandler(Some(console::swallow), 1) != 0
-            && console::GenerateConsoleCtrlEvent(console::CTRL_BREAK_EVENT, 0) != 0;
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        console::FreeConsole();
-        sent
-    };
-    assert!(sent, "the child could not be sent Ctrl+Break");
+impl Turn {
+    pub fn take() -> Turn {
+        static ON_A_CHILDS_CONSOLE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        Turn {
+            _alone: ON_A_CHILDS_CONSOLE
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        }
+    }
+
+    pub fn terminate(&self, child: &Child) {
+        // SAFETY: each call takes numbers and a handler that stays valid for the life of the process.
+        let sent = unsafe {
+            console::FreeConsole();
+            let sent = console::AttachConsole(child.id()) != 0
+                && console::SetConsoleCtrlHandler(Some(console::swallow), 1) != 0
+                && console::GenerateConsoleCtrlEvent(console::CTRL_BREAK_EVENT, 0) != 0;
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            console::FreeConsole();
+            sent
+        };
+        assert!(sent, "the child could not be sent Ctrl+Break");
+    }
 }

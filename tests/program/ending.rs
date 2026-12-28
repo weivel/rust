@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use weivel_rust::program::FAILED_RUN_EXIT;
 
-use crate::terminate::terminate;
+use crate::terminate::{Turn, terminate};
 use crate::{json_text, record, run_directory, support, weivel_host_without_a_library, write};
 
 const BOUND: Duration = Duration::from_millis(1500);
@@ -270,8 +270,14 @@ fn a_run_that_stops_while_the_last_words_are_written_ends_with_its_code() {
 
 #[test]
 fn a_second_request_while_the_plugins_leave_changes_nothing() {
-    let mut run = Leaving::start("asked-twice", "held", SERVES, BOUND).ask();
-    terminate(&run.child);
+    let mut run = Leaving::start("asked-twice", "held", SERVES, BOUND);
+    run.await_written("record.txt", "tick 1 first");
+    let turn = Turn::take();
+    run.since = Instant::now();
+    turn.terminate(&run.child);
+    run.await_written("output.txt", "deactivate runs");
+    turn.terminate(&run.child);
+    drop(turn);
     run.expect_the_end_at_the_bound(FAILED_RUN_EXIT as i32, "alpha/manifest.json has not left");
 }
 

@@ -68,10 +68,11 @@ pub const LEAVES_VARIABLE: &str = "WEIVEL_TEST_PLUGIN_LEAVES";
 const LATE: std::time::Duration = std::time::Duration::from_millis(1600);
 
 /// The default entry, the one the command line can load: [`Providing`] unless `LEAVES_VARIABLE` says how it leaves:
-/// `held`, its deactivate never returning; `slowly`, after two seconds; `running`, a thread of it going on; `quietly`,
-/// at once; `late`, a little past the test's bound, a thread of it filling standard error for good meanwhile, its
-/// library's own end then never returning; `exiting`, the program's exit never returning. With `activating` its activate never returns, and with `acting` its action `wave`, each once it said on
-/// standard output that it runs.
+/// `held`, its deactivate never returning once it said on standard output that it runs; `slowly`, after two seconds;
+/// `running`, a thread of it going on; `quietly`, at once; `late`, a little past the test's bound, a thread of it
+/// filling standard error for good meanwhile, its library's own end then never returning; `exiting`, the program's exit
+/// never returning. With `activating` its activate never returns, and with `acting` its action `wave`, each once it said
+/// on standard output that it runs.
 #[derive(Default)]
 pub struct Ending;
 
@@ -159,7 +160,7 @@ impl Entry for Ending {
 
     fn deactivate(&self) -> Option<Pending<Finished>> {
         if leaves("held") {
-            hang();
+            hang_saying("deactivate");
         }
         if leaves("exiting") {
             hang_at_the_programs_exit();
