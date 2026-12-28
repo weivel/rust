@@ -51,12 +51,19 @@ impl Leaving {
 
     /// Starts the run `name` of the `plan`, the test plugins' library told that it `leaves` so.
     fn start_a_plan(name: &str, leaves: &str, plan: &str, bound: Duration) -> Leaving {
+        Leaving::start_a_plan_of(PLAIN, name, leaves, plan, bound)
+    }
+
+    /// Starts the run as [`Leaving::start_a_plan`] does, its plugin's manifest `manifest`.
+    fn start_a_plan_of(
+        manifest: &str,
+        name: &str,
+        leaves: &str,
+        plan: &str,
+        bound: Duration,
+    ) -> Leaving {
         let directory = run_directory(name);
-        write(
-            &directory.join("alpha/manifest.json"),
-            r#"{"contracts": {"weivel.rust": 1}, "importName": "alpha", "language": "rust", "entry": "entry",
-                "services": {}}"#,
-        );
+        write(&directory.join("alpha/manifest.json"), manifest);
         write(
             &directory.join("stub-host.json"),
             &format!(r#"{{"exit": {RUN_EXIT}, {plan}}}"#),
@@ -170,6 +177,12 @@ impl Leaving {
     }
 }
 
+const PLAIN: &str = r#"{"contracts": {"weivel.rust": 1}, "importName": "alpha", "language": "rust", "entry": "entry",
+    "services": {}}"#;
+const PROVIDES_THE_RELAY: &str = r#"{"contracts": {"weivel.rust": 1, "stub-host.relay": 1}, "importName": "alpha",
+    "language": "rust", "entry": "entry", "services": {}, "capabilities": {"provides": ["stub-host.relay"]}}"#;
+const REACHES_THE_RELAY: &str = r#"{"contracts": {"weivel.rust": 1, "stub-host.relay": 1}, "importName": "beta",
+    "language": "rust", "entry": "entry", "services": {}, "capabilities": {"consumes": ["stub-host.relay"]}}"#;
 const SERVES: &str = r#""mode": "serve""#;
 const SERVES_UNTIL_ITS_FIRST_TICK: &str = r#""mode": "serve", "refuse": {"tick": 1}"#;
 const RUNS_ITS_ACTION: &str =
@@ -266,6 +279,93 @@ fn a_run_that_stops_while_the_last_words_are_written_ends_with_its_code() {
         .expect("a run stops in the second its last words have");
     assert_eq!(code, Some(RUN_EXIT), "after {after:?}");
     assert!(after >= BOUND, "it ended after {after:?}");
+}
+
+/// Where one program of a test reaches the other: a pipe's name on Windows, else a socket in a directory of its own.
+struct Endpoint {
+    directory: PathBuf,
+    name: String,
+}
+
+impl Endpoint {
+    fn new() -> Endpoint {
+        let unique = format!("wr-serving-{}", std::process::id());
+        let directory = if cfg!(windows) {
+            PathBuf::from(r"\\.\pipe")
+        } else {
+            let directory = PathBuf::from("/tmp").join(&unique);
+            let _ = std::fs::remove_dir_all(&directory);
+            std::fs::create_dir_all(&directory).expect("the socket's directory is made");
+            directory
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))
+                .expect("the socket's directory is the user's alone");
+        }
+        Endpoint {
+            name: directory
+                .join(unique)
+                .to_string_lossy()
+                .replace('\\', "\\\\"),
+            directory,
+        }
+    }
+}
+
+impl Drop for Endpoint {
+    fn drop(&mut self) {
+        if cfg!(unix) {
+            let _ = std::fs::remove_dir_all(&self.directory);
+        }
+    }
+}
+
+/// The wire is closed only once every call it serves was answered: a run whose provider never returns is still
+/// waiting for that call at its bound, and has not begun to close.
+#[test]
+fn a_call_another_program_made_that_never_ends_is_ended_with_and_named() {
+    let endpoint = Endpoint::new();
+    let reached = format!(
+        r#""endpoint": "{}", "secret": "a-secret-of-this-test-of-at-least-32-bytes""#,
+        endpoint.name
+    );
+    let relay = format!(
+        r#"{SERVES}, "libraries": [{{"binary": "{}", "declaration": "{}"}}]"#,
+        json_text(&support::stub_host_library()),
+        json_text(&support::stub_host_library().with_file_name("library-publishes-the-relay.json"))
+    );
+    let entry = json_text(&support::shared_library("weivel_test_plugins"));
+    let plugin = |name: &str| {
+        format!(
+            r#""plugins": [{{"name": "{name}", "directory": "alpha", "manifest": "alpha/manifest.json",
+            "entry": "{entry}", "scope": true}}]"#
+        )
+    };
+    let mut exporting = Leaving::start_a_plan_of(
+        PROVIDES_THE_RELAY,
+        "serving",
+        "serving",
+        &format!(
+            r#"{relay}, {}, "exports": [{{"capabilities": ["stub-host.relay"], {reached}}}]"#,
+            plugin("alpha")
+        ),
+        BOUND,
+    );
+    exporting.await_written("record.txt", "tick 1 first");
+    let _importing = Leaving::start_a_plan_of(
+        REACHES_THE_RELAY,
+        "calling",
+        "calling",
+        &format!(r#"{relay}, {}, "imports": [{{{reached}}}]"#, plugin("beta")),
+        LONGER_BOUND,
+    );
+    exporting = exporting.ask_once_written("output.txt", "wait runs");
+    exporting.expect_the_end_at_the_bound(
+        FAILED_RUN_EXIT as i32,
+        "the calls other programs made into this one have not ended",
+    );
 }
 
 #[test]

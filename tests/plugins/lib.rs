@@ -8,6 +8,9 @@ use weivel_rust::context::{
 };
 use weivel_rust::core::LogLevel;
 use weivel_rust::host::{BoundDefinition, Entry, Finished, Inputs, Tree, TreeDefinition, Value};
+use weivel_rust::standard::Json;
+
+use relay::{RELAY_ID, Relay, relay_step};
 
 /// The typed view both the suite and these plugins compile, so either side can read the other's object.
 #[repr(C)]
@@ -72,7 +75,8 @@ const LATE: std::time::Duration = std::time::Duration::from_millis(1600);
 /// `running`, a thread of it going on; `quietly`, at once; `late`, a little past the test's bound, a thread of it
 /// filling standard error for good meanwhile, its library's own end then never returning; `exiting`, the program's exit
 /// never returning. With `activating` its activate never returns, and with `acting` its action `wave`, each once it said
-/// on standard output that it runs.
+/// on standard output that it runs. With `serving` it provides a relay whose `wait` says so and never returns, which it
+/// calls in another program with `calling`.
 #[derive(Default)]
 pub struct Ending;
 
@@ -151,6 +155,21 @@ impl Entry for Ending {
         if leaves("running") {
             stay_loaded();
             std::thread::spawn(hang);
+        }
+        if leaves("serving") {
+            let methods = Relay::new("alpha".to_owned(), |_| ())
+                .methods()
+                .with("wait", |_| {
+                    hang_saying("wait");
+                    Ok(None)
+                });
+            context
+                .provide(RELAY_ID, Arc::new(methods))
+                .expect("the relay is provided");
+        }
+        if leaves("calling") {
+            let step = [("wait".to_owned(), Json::Number(5.0))].into();
+            relay_step(context, &step, &Mutex::default());
         }
         if leaves("activating") {
             hang_saying("activate");
