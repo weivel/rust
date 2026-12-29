@@ -2,7 +2,7 @@
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const SEM_FAILCRITICALERRORS: u32 = 0x0001;
 
@@ -42,9 +42,14 @@ pub(super) fn open(path: &Path) -> Option<*mut c_void> {
     (!handle.is_null()).then_some(handle)
 }
 
-/// Opens the library as [`open`] does: Windows tells no library it unloaded of a thread's end.
-pub(super) fn open_threaded(path: &Path) -> Option<*mut c_void> {
-    open(path)
+/// Nothing to do: Windows tells no library it unloaded of a thread's end.
+pub(super) fn keep_mapped(_name: &Path) -> bool {
+    true
+}
+
+/// `path` itself, since a library that was let go of is unloaded.
+pub(super) fn name_of_the_file_at(path: &Path) -> Option<PathBuf> {
+    Some(path.to_owned())
 }
 
 pub(super) fn find(handle: *mut c_void, name: &CStr) -> *mut c_void {

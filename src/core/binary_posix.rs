@@ -29,46 +29,48 @@ pub(super) fn open(path: &Path) -> Option<*mut c_void> {
     open_with(path, RTLD_NOW | RTLD_LOCAL)
 }
 
-/// Opens the library so that it stays mapped after its close.
+/// Keeps the open library `name` mapped after its close.
 ///
 /// @implNote Rust's standard library, a copy of which each Rust library has, gives the system a function to run as a
 /// thread ends, and glibc unmaps the library without taking that function back.
-pub(super) fn open_threaded(path: &Path) -> Option<*mut c_void> {
-    open_with(&named_apart(path), RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE)
+pub(super) fn keep_mapped(name: &Path) -> bool {
+    open_with(name, RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE).is_some_and(close)
 }
 
 /// A file by its device and its number on it, which no other file is given while a library of it is mapped.
 type FileIdentity = (u64, u64);
 
-/// Every path a library that stays mapped was opened at, with the files that were there, oldest first.
-static OPENED: Mutex<BTreeMap<PathBuf, Vec<FileIdentity>>> = Mutex::new(BTreeMap::new());
+/// The files that were at each path [`name_of_the_file_at`] was asked of, oldest first.
+static FILES: Mutex<BTreeMap<PathBuf, Vec<FileIdentity>>> = Mutex::new(BTreeMap::new());
 
-/// `path`, written another way for each file that took the place of an earlier one there, since the loader answers a
-/// name it knows with the library it has mapped under it.
-fn named_apart(path: &Path) -> PathBuf {
-    let (Some(directory), Some(name), Ok(file)) =
-        (path.parent(), path.file_name(), path.metadata())
-    else {
-        return path.to_owned();
-    };
-    let identity = (file.dev(), file.ino());
-    let mut opened = OPENED
+/// Which of the files that were at `path`, counted from one, `file` is.
+fn turn_of(file: FileIdentity, path: &Path) -> usize {
+    let mut files = FILES
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let files = opened.entry(path.to_owned()).or_default();
-    let earlier = files
-        .iter()
-        .position(|known| *known == identity)
-        .unwrap_or_else(|| {
-            files.push(identity);
-            files.len() - 1
-        });
-    if earlier == 0 {
-        return path.to_owned();
+    let files = files.entry(path.to_owned()).or_default();
+    let earlier = files.iter().position(|known| *known == file);
+    earlier.unwrap_or_else(|| {
+        files.push(file);
+        files.len() - 1
+    }) + 1
+}
+
+/// The name to open the file now at `path` by, written with as many `.` as files were there, or `None` when none is.
+/// One without a `/`, which the loader looks for in places of its own, stays as it is.
+///
+/// @implNote the loader answers a name it knows with the library it has mapped under it, whatever file is there now.
+pub(super) fn name_of_the_file_at(path: &Path) -> Option<PathBuf> {
+    if !path.as_os_str().as_bytes().contains(&b'/') {
+        return Some(path.to_owned());
     }
-    let mut named = directory.to_owned();
-    named.extend(std::iter::repeat_n(".", earlier));
-    named.join(name)
+    let file = path.metadata().ok()?;
+    let mut name = path.parent()?.to_owned();
+    name.extend(std::iter::repeat_n(
+        ".",
+        turn_of((file.dev(), file.ino()), path),
+    ));
+    Some(name.join(path.file_name()?))
 }
 
 fn open_with(path: &Path, flags: c_int) -> Option<*mut c_void> {

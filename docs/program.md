@@ -172,9 +172,9 @@ program (`src/program/ending.rs`).
 - The program always ends its process where it stands, never by returning from `main`: a thread a plugin left would run
   beside the exit handlers of the libraries, and on Windows the system ends every other thread before it tells a loaded
   library, so one that hangs there could no longer be ended. So a library still loaded then, since it pinned itself,
-  hears nothing of the end: neither its exit handlers nor its destructors run. On Linux and macOS that is every plugin's
-  library, which [stays loaded](host.md#a-plugins-library-stays-loaded-on-linux-and-macos). What the C library's streams
-  hold is written out first.
+  hears nothing of the end: neither its exit handlers nor its destructors run. On Linux that is every plugin's library,
+  and on macOS every one written in Rust, which [stay loaded](host.md#a-plugins-library-stays-loaded-on-linux-and-macos).
+  What the C library's streams hold is written out first.
 - When the time is over, the program says on standard error what has not ended: the plugin being activated or released
   by its manifest, the action by its name, the imports that have not been connected or have not settled, the calls
   other programs made into this one, or the closing of the calls between programs. It writes out its standard output

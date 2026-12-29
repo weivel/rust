@@ -918,12 +918,13 @@ impl Host {
             return Err(Answer::Destroyed);
         }
         let symbol = symbol.unwrap_or(DEFAULT_ENTRY_SYMBOL);
-        let library = SharedLibrary::open_threaded(path).ok_or_else(|| {
+        let not_loadable = || {
             Answer::Mistake(format!(
                 "{} names no library this process can load",
                 path.display()
             ))
-        })?;
+        };
+        let library = SharedLibrary::open_the_file_at(path).ok_or_else(not_loadable)?;
         let name = CString::new(symbol)
             .map_err(|_| Answer::Mistake(format!("the entry symbol {symbol:?} holds a NUL")))?;
         let address = library.symbol(&name).ok_or_else(|| {
@@ -932,6 +933,9 @@ impl Host {
                 path.display()
             ))
         })?;
+        if !library.outlast_its_threads() {
+            return Err(not_loadable());
+        }
         // SAFETY: an entry symbol is `const SeamEntry *f(void)`, as `export_entry!` writes it.
         let table = unsafe {
             std::mem::transmute::<*mut c_void, unsafe extern "C" fn() -> *const SeamEntry>(address)(

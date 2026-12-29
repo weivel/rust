@@ -152,10 +152,10 @@ When the host drops an entry, the seam's own thread tells the plugin's side to f
 once no other entry of it is loaded, after every call any plugin made into the host has returned, so neither ever runs
 inside a call that returns into the library's code. A plugin's `free` returns only after every thread it started has
 ended, and the host frees it on its retiring thread only after no plugin call into the host runs, so its library never
-closes under its own code. The plugin's
-side keeps the rule for threads started through `plugin_thread` while the seam calls into the entry, or from such a
-thread: the entry's `free` joins each, as a thread that finishes a deactivate and runs on after the finish needs.
-Everything the host keeps of the seam is the host's own and goes with it, whether or not it was destroyed first.
+closes under its own code. The plugin's side keeps the rule for threads started through `plugin_thread` while the seam
+calls into the entry, or from such a thread: the entry's `free` joins each, as a thread that finishes a deactivate and
+runs on after the finish needs. Everything the host keeps of the seam is the host's own and goes with it, whether or not
+it was destroyed first.
 
 ### A plugin's library stays loaded on Linux and macOS
 
@@ -166,11 +166,20 @@ the library, so any thread of the host that ended later would run unmapped code 
 threads are the host's, a caller's or the C libraries', and nobody can wait for all of them. So:
 
 - a plugin stays replaceable while the host runs: a file put in the place of a plugin's is the one loaded next, beside
-  the old one, whose memory is not given back. Put it there by a rename. One written over in place, as `cp` does,
-  changes the code that is still mapped.
-- a plugin's exit handlers and its library's destructors run when the process ends, not when the host lets go of it, and
-  in `weivel-host` never.
-- the statics of a plugin keep their values from one load of the same file to the next.
+  the old one, whose memory is not given back. Put it there by a rename.
+- a plugin's file written over in place, as `cp` does, crashes the process, even after the host let go of the plugin,
+  since the code that is still mapped is that file.
+- a plugin replaced together with a helper library of its own gets the old helper, which the system finds by its SONAME
+  among the loaded libraries. Give each version of the helper a SONAME of its own, or link it into the plugin.
+- about 1,000 replacements in one process end it with "out of TLS keys", since each Rust library keeps one of the 1,024
+  keys a process has. A plugin in another language is refused after about 2,000, since the path each new file is opened
+  by is two characters longer than the last, and the system takes 4,096.
+- on Linux, and on macOS for a plugin written in Rust, a plugin's exit handlers and its library's destructors run when
+  the process ends, not when the host lets go of it, and in `weivel-host` never.
+- on Linux, and on macOS for a plugin written in Rust, the statics of a plugin keep their values from one load of the
+  same file to the next.
+
+A library that is refused before its entry symbol was called is unloaded like any other.
 
 On Windows the library is unloaded, since the system tells only loaded libraries that a thread ends. A library loaded as
 host services is unloaded on every system once its last holder let go, so one written in Rust, or any other that has the

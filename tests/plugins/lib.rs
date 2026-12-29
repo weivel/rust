@@ -330,6 +330,12 @@ pub extern "C" fn lasting_nothing() -> std::ffi::c_int {
 #[unsafe(no_mangle)]
 pub extern "C" fn lasting_release() {}
 
+/// An entry symbol that answers no table.
+#[unsafe(no_mangle)]
+pub extern "C" fn tableless_entry() -> *const std::ffi::c_void {
+    std::ptr::null()
+}
+
 /// Run by the system as it loads this library: with `LEAVES_VARIABLE` saying `unloading`, the library's own end never
 /// returns, which a run that loaded it as a library of its plan comes to once `stop` answered; saying `unload`, it
 /// takes as long as that says.
