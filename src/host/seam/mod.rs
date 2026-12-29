@@ -10,6 +10,8 @@
 mod abi;
 mod host_side;
 mod plugin_side;
+#[forbid(unsafe_code)]
+mod retiring;
 #[cfg(test)]
 mod tests;
 #[forbid(unsafe_code)]
@@ -25,8 +27,9 @@ pub use abi::{
     SeamWantLimits,
 };
 pub use host_side::DEFAULT_ENTRY_SYMBOL;
-pub(crate) use host_side::{SeamRegistry, await_the_retired};
+pub(crate) use host_side::SeamRegistry;
 pub use plugin_side::seam_entry;
+pub(crate) use retiring::{await_the_retired, what_plugins_left};
 pub use threads::plugin_thread;
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

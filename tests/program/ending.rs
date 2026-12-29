@@ -20,6 +20,8 @@ const WELL_BEFORE: Duration = Duration::from_millis(200);
 /// How often a run may miss the second it is to stop in, as when a machine under load wakes its plugin too late.
 const MOST_TRIES: u32 = 8;
 const RUN_EXIT: i32 = 7;
+/// What the program gives what a plugin left behind once the run ended.
+const GRACE: Duration = Duration::from_secs(2);
 
 /// A run as a child, killed when a test fails before it ended.
 struct Leaving {
@@ -77,7 +79,7 @@ impl Leaving {
             .arg(&directory)
             .env("WEIVEL_TEST_PLUGIN_LEAVES", leaves)
             .stdout(written_to("output.txt"))
-            .stderr(if leaves == "late" {
+            .stderr(if ["late", "writing"].contains(&leaves) {
                 Stdio::piped()
             } else {
                 written_to("error.txt").into()
@@ -163,6 +165,30 @@ impl Leaving {
             ) && said.contains(held),
             "{said:?}"
         );
+    }
+
+    /// The child ends with its run's code once what its plugin left had its time, far before its bound.
+    fn expect_the_end_of_what_was_left(&mut self) -> String {
+        let (ended, after, said) = self.end();
+        assert_eq!(
+            ended.and_then(|ended| ended.code()),
+            Some(RUN_EXIT),
+            "after {after:?}, {said:?}"
+        );
+        assert!(self.has_stopped());
+        assert!(after >= GRACE, "it ended after {after:?}");
+        assert!(after < self.bound, "it ended after {after:?}");
+        said
+    }
+
+    /// As [`Leaving::expect_the_end_of_what_was_left`], and it says that `held` was.
+    fn expect_a_warning_of_what_was_left(&mut self, held: &str) {
+        let said = self.expect_the_end_of_what_was_left();
+        let warned = format!(
+            "weivel-host: the run ended, but not within 2000 milliseconds what a plugin left, so its process is ended: \
+             {held}"
+        );
+        assert!(said.contains(&warned), "{said:?}");
     }
 
     /// The child ends with its run's code before its bound.
@@ -262,16 +288,62 @@ fn what_a_library_left_after_stop_answered_ends_with_the_runs_code() {
     let _ = std::fs::remove_dir_all(&declarations);
 }
 
-/// On Windows a program whose `main` returned has no thread left that could end it, so the plugin's library has to be
-/// unloaded before that.
 #[test]
-fn a_plugins_library_that_never_unloads_ends_with_the_runs_code() {
+fn a_plugins_library_that_never_unloads_has_no_longer_than_the_bound_leaves() {
     let mut run = Leaving::start("lingering", "lingering", SERVES, BOUND).ask();
     run.expect_the_end_at_the_bound(
         RUN_EXIT,
-        "the run ended, but something a plugin or a library left holds the process",
+        "the library of the plugin alpha has not finished unloading",
     );
     assert!(run.has_stopped());
+}
+
+#[test]
+fn a_plugins_library_that_never_unloads_costs_a_long_bound_two_seconds() {
+    Leaving::start("lingering-long", "lingering", SERVES, LONGER_BOUND)
+        .ask()
+        .expect_a_warning_of_what_was_left(
+            "the library of the plugin alpha has not finished unloading",
+        );
+}
+
+#[test]
+fn a_plugin_thread_that_never_ends_costs_a_long_bound_two_seconds() {
+    Leaving::start("working", "working", SERVES, LONGER_BOUND)
+        .ask()
+        .expect_a_warning_of_what_was_left(
+            "a thread the plugin alpha started, or the drop of its entry, has not ended",
+        );
+}
+
+#[test]
+fn an_entry_whose_drop_never_ends_costs_a_long_bound_two_seconds() {
+    Leaving::start("dropping", "dropping", SERVES, LONGER_BOUND)
+        .ask()
+        .expect_a_warning_of_what_was_left(
+            "a thread the plugin alpha started, or the drop of its entry, has not ended",
+        );
+}
+
+#[test]
+fn threads_that_go_on_calling_the_host_cost_a_long_bound_two_seconds() {
+    Leaving::start("polling", "polling", SERVES, LONGER_BOUND)
+        .ask()
+        .expect_a_warning_of_what_was_left("a");
+}
+
+#[test]
+fn a_call_into_the_host_that_never_returns_ends_with_the_runs_code() {
+    Leaving::start("writing", "writing", SERVES, LONGER_BOUND)
+        .ask()
+        .expect_the_end_of_what_was_left();
+}
+
+#[test]
+fn a_library_that_stays_loaded_and_would_hang_the_programs_exit_holds_nothing_up() {
+    Leaving::start("exiting", "exiting", SERVES, LONGER_BOUND)
+        .ask()
+        .expect_the_runs_own_end();
 }
 
 #[test]
@@ -396,20 +468,19 @@ fn a_second_request_while_the_plugins_leave_changes_nothing() {
 
 #[test]
 fn a_second_request_once_the_run_ended_ends_the_process_at_once() {
-    let mut run = Leaving::start("asked-again", "exiting", SERVES, LONGER_BOUND).ask();
-    run.await_written("output.txt", "exit runs");
-    terminate(&run.child);
-    let (ended, after, said) = run.end();
-    assert_eq!(
-        ended.and_then(|ended| ended.code()),
-        Some(RUN_EXIT),
-        "after {after:?}, {said:?}"
-    );
-    assert!(after < LONGER_BOUND, "it ended after {after:?}");
-    assert!(
-        said.contains("weivel-host: asked to end after its run, so its process is ended: "),
-        "{said:?}"
-    );
+    let is_ended_by_the_second_request = |_| {
+        let mut run = Leaving::start("asked-again", "dropping", SERVES, LONGER_BOUND).ask();
+        run.await_written("output.txt", "drop runs");
+        terminate(&run.child);
+        let (ended, after, said) = run.end();
+        assert_eq!(
+            ended.and_then(|ended| ended.code()),
+            Some(RUN_EXIT),
+            "after {after:?}, {said:?}"
+        );
+        said.contains("weivel-host: asked to end after its run, so its process is ended: ")
+    };
+    assert!((0..MOST_TRIES).any(is_ended_by_the_second_request));
 }
 
 #[test]

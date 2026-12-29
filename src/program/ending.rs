@@ -1,6 +1,6 @@
 //! The bounded end of the command line's process: a thread of its own turns a terminate signal into the stop request,
-//! then ends the process once its run took too long to leave, wherever a plugin holds the program's threads. The
-//! process is ended through functions declared by hand, since `std::process::exit` runs the exit handlers of libraries,
+//! then ends the process once its run took too long to leave, wherever a plugin holds the program's threads. It is ended
+//! the same way once its run ended and what its plugins left had its time. That goes through functions declared by hand, since `std::process::exit` runs the exit handlers of libraries,
 //! which may be what hangs.
 
 use std::io::Write;
@@ -11,11 +11,15 @@ use super::command_line::process_exit_code;
 use super::options::FAILED_RUN_EXIT;
 use super::signals::{listen, terminate_signals};
 use super::stop::{RunStage, StopRequest};
+use crate::host::{await_the_retired, what_plugins_left};
 
 const POLL: Duration = Duration::from_millis(20);
 
 /// What saying why the process ends, and writing out its streams, may take before it ends without.
 const LAST_WORDS: Duration = Duration::from_secs(1);
+
+/// What plugins left behind has once the run ended: a thread, a drop, a library that unloads, a call into the host.
+const LEFT_BEHIND: Duration = Duration::from_secs(2);
 
 #[cfg(unix)]
 mod platform {
@@ -108,9 +112,9 @@ fn await_a_cause(stop: &StopRequest, bound: Duration) -> Cause {
 /// What has not ended.
 fn what_holds(stop: &StopRequest) -> String {
     match (stop.stage(), stop.holding()) {
-        (RunStage::Stopped(_), _) => {
+        (RunStage::Stopped(_), _) => what_plugins_left().unwrap_or_else(|| {
             "the run ended, but something a plugin or a library left holds the process".to_owned()
-        }
+        }),
         (_, Some(holding)) => holding,
         (RunStage::Leaving, None) => "the run left its plan, but did not end".to_owned(),
         (RunStage::AtItsPlan, None) => "the run is still at its plan".to_owned(),
@@ -123,6 +127,8 @@ enum Cause {
     TheBound,
     /// A terminate signal that came once the run had ended.
     AskedAfterTheRun,
+    /// What plugins left behind took longer than [`LEFT_BEHIND`].
+    LeftBehind,
 }
 
 /// How far the telling of why the process ends is.
@@ -152,6 +158,15 @@ impl LastWords {
         self.changed.notify_all();
     }
 
+    /// Only the first cause is told.
+    fn begin(&self, cause: Cause) {
+        let mut telling = self.telling();
+        if *telling == Telling::NotDue {
+            *telling = Telling::Due(cause);
+            self.changed.notify_all();
+        }
+    }
+
     fn await_due(&self) -> Cause {
         let mut telling = self.telling();
         loop {
@@ -167,7 +182,7 @@ impl LastWords {
 
     /// Has them told, waiting for that no longer than [`LAST_WORDS`].
     fn have_them_told(&self, cause: Cause) {
-        self.reach(Telling::Due(cause));
+        self.begin(cause);
         let _told = self
             .changed
             .wait_timeout_while(self.telling(), LAST_WORDS, |telling| {
@@ -175,6 +190,11 @@ impl LastWords {
             })
             .unwrap_or_else(|poisoned| poisoned.into_inner());
     }
+}
+
+fn write_out_every_stream() {
+    let _ = std::io::stdout().flush();
+    c_streams::write_out();
 }
 
 /// Says what has not ended and writes out every stream once that is due, on a thread of its own, since a pipe nobody
@@ -186,13 +206,16 @@ fn tell(stop: &StopRequest, bound: Duration, last_words: &LastWords) {
             bound.as_millis()
         ),
         Cause::AskedAfterTheRun => "asked to end after its run".to_owned(),
+        Cause::LeftBehind => format!(
+            "the run ended, but not within {} milliseconds what a plugin left",
+            LEFT_BEHIND.as_millis()
+        ),
     };
     eprintln!(
         "weivel-host: {why}, so its process is ended: {}",
         what_holds(stop)
     );
-    let _ = std::io::stdout().flush();
-    c_streams::write_out();
+    write_out_every_stream();
     last_words.reach(Telling::Told);
 }
 
@@ -215,16 +238,17 @@ fn start_the_teller(stop: &StopRequest, bound: Duration) -> Option<Arc<LastWords
 /// Hooks the platform's terminate signals as `stop`'s request, then ends this process once `bound` passed since the stop
 /// was requested or the run began to leave: it says on standard error what has not ended, writes out what the process's
 /// streams still hold, and exits with the run's code once it is known, with [`FAILED_RUN_EXIT`] before. A
-/// terminate signal that comes once the run has ended does the same at once. Answers `false` when no thread could be
+/// terminate signal that comes once the run has ended does the same at once. Answers `None` when no thread could be
 /// started.
-pub(super) fn bound_the_end(stop: StopRequest, bound: Duration) -> bool {
+pub(super) fn bound_the_end(stop: StopRequest, bound: Duration) -> Option<BoundedEnd> {
     if !listen() {
         eprintln!(
             "weivel-host: the terminate signals could not be hooked, so only the run itself ends it"
         );
     }
-    let Some(last_words) = start_the_teller(&stop, bound) else {
-        return false;
+    let last_words = start_the_teller(&stop, bound)?;
+    let bounded = BoundedEnd {
+        last_words: last_words.clone(),
     };
     std::thread::Builder::new()
         .name("weivel-host-ending".to_owned())
@@ -237,5 +261,29 @@ pub(super) fn bound_the_end(stop: StopRequest, bound: Duration) -> bool {
             };
             platform::end_process(process_exit_code(exit));
         })
-        .is_ok()
+        .ok()?;
+    Some(bounded)
+}
+
+/// Ends this process with `exit`'s code where it stands, once every stream is written out.
+pub(super) fn end_now(exit: u32) -> ! {
+    write_out_every_stream();
+    platform::end_process(process_exit_code(exit))
+}
+
+/// The end of a process whose time [`bound_the_end`] counts.
+pub(super) struct BoundedEnd {
+    last_words: Arc<LastWords>,
+}
+
+impl BoundedEnd {
+    /// Ends this process with `exit`'s code once nothing is left of the run's plugins, or once that took longer than
+    /// [`LEFT_BEHIND`], which it then says.
+    pub(super) fn end_after_what_plugins_left(self, exit: u32) -> ! {
+        if await_the_retired(LEFT_BEHIND) {
+            end_now(exit);
+        }
+        self.last_words.have_them_told(Cause::LeftBehind);
+        platform::end_process(process_exit_code(exit))
+    }
 }

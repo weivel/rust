@@ -7,7 +7,9 @@ use weivel_rust::context::{
     Context, Object, Pending, PluginEvent, ServiceRegistration, WantLimits, address_of,
 };
 use weivel_rust::core::LogLevel;
-use weivel_rust::host::{BoundDefinition, Entry, Finished, Inputs, Tree, TreeDefinition, Value};
+use weivel_rust::host::{
+    BoundDefinition, Entry, Finished, Inputs, Tree, TreeDefinition, Value, plugin_thread,
+};
 use weivel_rust::standard::Json;
 
 use relay::{RELAY_ID, Relay, relay_step};
@@ -75,7 +77,10 @@ const LATE: std::time::Duration = std::time::Duration::from_millis(1600);
 /// `running`, a thread of it going on; `quietly`, at once; `late`, a little past the test's bound, a thread of it
 /// filling standard error for good meanwhile, its library's own end then never returning; `lingering`, its entry going
 /// only a while after the run ended and its library's own end then never returning; `exiting`, the program's exit
-/// never returning once it said so on standard output. With `activating` its activate never returns, and with `acting`
+/// never returning once it said so on standard output; `working`, a thread it had [`plugin_thread`] start going on;
+/// `dropping`, its entry's drop never returning once it said on standard output that it runs; `polling`, three such
+/// threads asking the host for a service again and again, its library's own end never returning; `writing`, such a
+/// thread writing to the host's log until nobody reads it. With `activating` its activate never returns, and with `acting`
 /// its action `wave`, each once it said on standard output that it runs. With `serving` it provides a relay whose
 /// `wait` says so and never returns, which it calls in another program with `calling`.
 #[derive(Default)]
@@ -85,6 +90,9 @@ impl Drop for Ending {
     fn drop(&mut self) {
         if leaves("lingering") {
             std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        if leaves("dropping") {
+            hang_saying("drop");
         }
     }
 }
@@ -164,6 +172,31 @@ impl Entry for Ending {
         if leaves("running") {
             stay_loaded();
             std::thread::spawn(hang);
+        }
+        if leaves("working") {
+            plugin_thread(hang).expect("the thread is started");
+        }
+        if leaves("polling") {
+            // SAFETY: the handler lies in this library, whose unload runs it before the code goes.
+            unsafe { atexit(hang_at_an_exit) };
+            for _ in 0..3 {
+                let polling = context.clone();
+                plugin_thread(move || {
+                    loop {
+                        let _ = polling.get(HOST_PROBE);
+                    }
+                })
+                .expect("the thread is started");
+            }
+        }
+        if leaves("writing") {
+            let writing = context.clone();
+            plugin_thread(move || {
+                loop {
+                    write(&writing, "x".repeat(LONG_TEXT_LENGTH));
+                }
+            })
+            .expect("the thread is started");
         }
         if leaves("serving") {
             let methods = Relay::new("alpha".to_owned(), |_| ())

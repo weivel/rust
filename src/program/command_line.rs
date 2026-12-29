@@ -7,11 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::ending::bound_the_end;
+use super::ending::{bound_the_end, end_now};
 use super::options::{FAILED_RUN_EXIT, RunHostOptions};
 use super::run::run_host;
 use crate::context::{HostLog, LogRecord};
-use crate::host::await_the_retired;
 
 const USAGE: &str = "usage: weivel-host [--core <core library>] [--standard <standard library>] \
                      [--end-within <milliseconds>] <host library> [arguments...]";
@@ -109,32 +108,31 @@ pub fn process_exit_code(exit: u32) -> u8 {
     (exit % 256) as u8
 }
 
-/// Runs the host program from its command line, without the program's own name, and answers the code to exit with,
-/// each terminate signal of the platform a stop request. The core and the standard are the shared libraries beside
-/// the program unless `--core` and `--standard` name others.
+/// Runs the host program from its command line, without the program's own name, and ends the process with its code,
+/// each terminate signal of the platform a stop request. The core and the standard are the shared libraries beside the
+/// program unless `--core` and `--standard` name others.
 ///
 /// The process ends within `--end-within` milliseconds of a stop request, or of the run's own end when none came,
 /// [`END_WITHIN`] by default: what still holds it up then is named on standard error and the process ended, with the
-/// run's code once `stop` answered it and [`FAILED_RUN_EXIT`] before. That goes on after this returned, so only a
-/// `main` that then returns calls it.
+/// run's code once `stop` answered it and [`FAILED_RUN_EXIT`] before. Once the run has ended, what its plugins left, a
+/// thread, a drop, a library that unloads or a call into the host, has two seconds of that and is then named the same
+/// way.
 ///
-/// @implNote it returns only once every plugin's library was unloaded: on Windows a `main` that returned leaves no
-/// thread that could end the process when a library hangs as it goes.
-pub fn main(command_line: Vec<OsString>) -> u32 {
+/// @implNote it ends the process where it stands instead of returning: an ordinary exit runs handlers of libraries
+/// beside the threads plugins left, and on Windows ends the threads that could still end the process first.
+pub fn main(command_line: Vec<OsString>) -> ! {
     let (options, end_within) = match options_of(command_line) {
         Ok(read) => read,
         Err(why) => {
             eprintln!("{why}");
-            return FAILED_RUN_EXIT;
+            end_now(FAILED_RUN_EXIT);
         }
     };
-    if !bound_the_end(options.stop.clone(), end_within) {
+    let Some(bounded) = bound_the_end(options.stop.clone(), end_within) else {
         eprintln!("weivel-host: the run could not be started: no thread could bound its end");
-        return FAILED_RUN_EXIT;
-    }
-    let exit = run_host(options);
-    await_the_retired();
-    exit
+        end_now(FAILED_RUN_EXIT);
+    };
+    bounded.end_after_what_plugins_left(run_host(options))
 }
 
 #[cfg(test)]

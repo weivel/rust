@@ -99,7 +99,6 @@ impl Starting {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take();
         drop(plugins);
-        self.reach(None);
     }
 
     fn plugins(&self) -> Option<Arc<PluginRun>> {
@@ -452,7 +451,8 @@ impl RunningHost {
 /// plugin's outcome, or once the run has ended without getting that far. Every decision is the provider's; the program
 /// reads the clock and carries its answers out, and once `start` answered OK it calls `stop` last whatever happened.
 /// `options.stop` and the answer's [`RunningHost::stop`] are the same stop request. The host's libraries and the core
-/// are unloaded before the run counts as ended; a plugin's library follows on a thread of the seam's.
+/// are unloaded before the run counts as ended, unless [`RunningHost::service`] is being asked on another thread just
+/// then, whose answer keeps the core loaded until it is given; a plugin's library follows on a thread of the seam's.
 pub fn start_host(options: RunHostOptions) -> RunningHost {
     let (reached, settle_reached) = pending::<()>();
     let (ended, settle_ended) = pending::<u32>();
@@ -469,7 +469,9 @@ pub fn start_host(options: RunHostOptions) -> RunningHost {
                 run_to_the_end(&options, &running)
             }))
             .unwrap_or(FAILED_RUN_EXIT);
-            running.end();
+            let let_go = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| running.end()));
+            let exit = let_go.map_or(FAILED_RUN_EXIT, |()| exit);
+            running.reach(None);
             settle_ended.settle(exit);
         });
     if spawned.is_err() {

@@ -14,7 +14,7 @@ a program with one embeds `start_host` and draws while the run goes on. Its file
 | `RunningHost::service(plugin, id)` | the object the plugin whose manifest's `importName` is `plugin` itself registered under `id`, and still has; `None` for a registration of another plugin or of the host, and once the run has ended |
 | `RunningHost::stop()`, `RunningHost::ended()` | the stop request, and the exit code the run ends with, each a `Pending<u32>` a caller waits for, awaits or hands a callback |
 | `run_host(options) -> u32` | the run from start to end, answering its exit code |
-| `main(command_line) -> u32` | the `weivel-host` binary's command line, `weivel-host [--core <path>] [--standard <path>] [--end-within <milliseconds>] <host library> [arguments...]`, the core's and the standard's shared libraries found beside the binary unless named, each terminate signal of the platform a stop request, the process ended within a bound (below), `END_WITHIN` by default |
+| `main(command_line) -> !` | the `weivel-host` binary's command line, `weivel-host [--core <path>] [--standard <path>] [--end-within <milliseconds>] <host library> [arguments...]`, the core's and the standard's shared libraries found beside the binary unless named, each terminate signal of the platform a stop request, the process ended within a bound (below), `END_WITHIN` by default |
 
 ## One run
 
@@ -157,12 +157,21 @@ program (`src/program/ending.rs`).
 
 - The time counts once, on a clock no change of the system's time moves and that stands still while the machine sleeps,
   from the stop request, whatever the run was doing then, or, when none came, from the moment the run left its plan: a
-  tick refused, an action finished, a failure. It goes on past `stop` and past the end of `main`, until the process is
-  gone.
+  tick refused, an action finished, a failure. It goes on past `stop`, until the process is gone.
 - A request counts during an activation and during an action too, since one that hangs has to end as well. Whichever
   outlasts the bound is cut off, and `started`, `finished` and `stop` are then never called. A program whose actions or
   activations take long after a request passes a longer bound.
 - A run that ends in time is not touched, and it ends as soon as it can: the bound is no wait.
+- Once the run has ended, what its plugins left behind has two seconds, or what is left of the bound when that is less:
+  a thread started through `plugin_thread`, the drop of an entry, a library that unloads, a call into the host still
+  running. The program then says which plugin left what and ends the process with the run's code. A call is counted for
+  no plugin in particular, so it is told of every plugin whose library is still loaded. A library of the plan that
+  never unloads is part of the run and has the whole bound.
+- The program always ends its process where it stands, never by returning from `main`: a thread a plugin left would run
+  beside the exit handlers of the libraries, and on Windows the system ends every other thread before it tells a loaded
+  library, so one that hangs there could no longer be ended. So a library still loaded then, since it pinned itself,
+  hears nothing of the end: neither its exit handlers nor its destructors run. What the C library's streams hold is
+  written out first.
 - When the time is over, the program says on standard error what has not ended: the plugin being activated or released
   by its manifest, the action by its name, the imports that have not been connected or have not settled, the calls
   other programs made into this one, or the closing of the calls between programs. It writes out its standard output
@@ -174,16 +183,11 @@ program (`src/program/ending.rs`).
 - On Windows a library that hangs as it is loaded or unloaded holds the loader's lock, and a terminate signal is heard on
   a new thread that waits for that lock. Such a signal goes unheard; a bound that counts already still ends the process.
 - Whoever writes a plugin has that long from the stop request, together with every other plugin of the run, to leave.
-  What must not be lost is saved in `deactivate` first, before anything that can wait. A thread a plugin leaves behind
-  holds nothing up, and ends with the process. A plugin is a library with a standard library of its own, so what it
-  printed without a line end is in its own buffer, which nobody writes out for it, at the bound as at an ordinary end.
+  What must not be lost is saved in `deactivate` first, before anything that can wait. A thread a plugin started in
+  any other way than through `plugin_thread` is waited for by nobody and ends with the process. A plugin is a library
+  with a standard library of its own, so what it printed without a line end is in its own buffer, which nobody writes
+  out for it, at the bound as at an ordinary end.
 - A host library that ends its plugins itself, with a shorter time of its own, comes first and can still log and clean
   up. Whatever it leaves for `stop` to remove stays when the program's time is over before.
 - Only the command line does this, since the process is its own. A program that starts a run with `start_host` keeps its
   process: it asks the run to stop, waits as long as it likes on a thread of its own, and ends its process itself.
-- On Windows, once `main` returned, the system ends every other thread before it tells each library still loaded that
-  the process ends. So the program unloads every library before `main` returns, a plugin's included, and one that hangs
-  as it goes is within the bound. A library that stays loaded, since it pinned itself or a call a plugin made into the
-  host still runs, and hangs there is out of the bound's reach.
-- A thread a plugin started through `plugin_thread` belongs to the plugin, whose library is unloaded only once it ended:
-  one that never ends holds the program until its bound.
