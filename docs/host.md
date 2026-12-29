@@ -172,14 +172,22 @@ threads are the host's, a caller's or the C libraries', and nobody can wait for 
 - a plugin replaced together with a helper library of its own gets the old helper, which the system finds by its SONAME
   among the loaded libraries. Give each version of the helper a SONAME of its own, or link it into the plugin.
 - about 1,000 replacements in one process end it with "out of TLS keys", since each Rust library keeps one of the 1,024
-  keys a process has. A plugin in another language is refused after about 2,000, since the path each new file is opened
-  by is two characters longer than the last, and the system takes 4,096.
+  keys a process has.
 - on Linux, and on macOS for a plugin written in Rust, a plugin's exit handlers and its library's destructors run when
   the process ends, not when the host lets go of it, and in `weivel-host` never.
 - on Linux, and on macOS for a plugin written in Rust, the statics of a plugin keep their values from one load of the
   same file to the next.
 
-A library that is refused before its entry symbol was called is unloaded like any other.
+The system answers a name it knows with the library it has mapped under it, so a plugin's file is opened by a name no
+other file has. Between its directory and its file name stand the 64 bits of its device and the 64 of its inode, the
+highest first, `./` for each 1 and `/` for each 0, which lead nowhere else. The host in C writes the same name, so both
+in one process get the same file. A plugin that asks the system for its own path sees it written so. The name is 128 to
+256 bytes longer than the path, and one longer than the system takes, 4,096 bytes on Linux and 1,024 on macOS with the
+closing NUL, is refused with that as the reason. A path without a `/` stays as it is, since the system searches for it,
+so a plugin replaced behind one stays the old one.
+
+A library that is refused before its entry symbol was called is unloaded like any other. When another file takes the
+plugin's place while it is loaded, the load starts over, and is refused after 16 tries.
 
 On Windows the library is unloaded, since the system tells only loaded libraries that a thread ends. A library loaded as
 host services is unloaded on every system once its last holder let go, so one written in Rust, or any other that has the

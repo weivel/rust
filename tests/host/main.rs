@@ -12,6 +12,8 @@ mod json;
 mod let_go;
 mod libraries;
 mod offers;
+#[cfg(unix)]
+mod opening;
 mod races;
 mod seam;
 

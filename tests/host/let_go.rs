@@ -1,15 +1,20 @@
 //! A plugin's library once the host let go of it: a thread that ran its code ends, and another file takes its place.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use weivel_rust::core::{Answer, EdgeSource};
 use weivel_rust::host::{ActivationState, Entry, HostOptions, HostScheduler};
 
+use crate::opening::{self, How};
 use crate::support::loaded::{is_loaded, load_for_good};
 use crate::support::shared_library;
 use crate::{kept_host, manifest};
 
+/// How long the system has to unload the library once the host let go of it.
+const UNLOADING: Duration = Duration::from_secs(1);
 const NO_LIBRARY: &str = "names no library this process can load";
 const NO_SYMBOL: &str = "exports no entry symbol";
 
@@ -82,6 +87,13 @@ fn expect_a_refusal(library: &Path, symbol: &str, reason: &str) {
     }
 }
 
+fn await_the_unloading_of(library: &Path) {
+    let since = Instant::now();
+    while is_loaded(library) && since.elapsed() < UNLOADING {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn a_library_put_in_the_place_of_a_plugins_is_the_one_loaded_next() {
     let place = Place::new("replaced");
@@ -108,10 +120,12 @@ fn a_replaced_library_is_found_however_its_path_is_written() {
 #[test]
 fn a_library_loaded_by_another_part_of_the_process_does_not_hide_the_one_put_in_its_place() {
     let place = Place::new("held");
-    place.put_the_plugins();
-    load_for_good(&place.library());
-    place.put_one_without_a_plugin();
-    expect_a_refusal(&place.library(), "thread_naming_entry", NO_SYMBOL);
+    for held in [place.library(), place.library_by_a_dotted_path()] {
+        place.put_the_plugins();
+        load_for_good(&held);
+        place.put_one_without_a_plugin();
+        expect_a_refusal(&place.library(), "thread_naming_entry", NO_SYMBOL);
+    }
 }
 
 #[test]
@@ -144,6 +158,87 @@ fn a_library_whose_entry_symbol_answered_no_table_stays_loaded() {
     assert!(is_loaded(&place.library()));
 }
 
+#[test]
+fn a_library_put_in_place_as_another_is_opened_is_not_known_by_the_others_name() {
+    let place = Rc::new(Place::new("overtaken"));
+    let aside = place.directory.join("aside");
+    place.put_one_without_a_plugin();
+    let (host, _) = kept_host(HostScheduler::NoClock, HostOptions::default());
+    let (replaced, old) = (place.clone(), aside.clone());
+    let mut is_replaced = false;
+    let replace_once = move |_| {
+        if !std::mem::replace(&mut is_replaced, true) {
+            std::fs::rename(replaced.library(), &old).expect("the library is put aside");
+            replaced.put_the_plugins();
+        }
+        None
+    };
+    let loaded = opening::with(replace_once, || {
+        host.load_entry(&place.library(), Some("thread_naming_entry"))
+    });
+    assert!(loaded.is_ok());
+    std::fs::rename(&aside, place.library()).expect("the library is put back");
+    expect_a_refusal(&place.library(), "thread_naming_entry", NO_SYMBOL);
+    drop(loaded);
+    host.destroy().wait();
+}
+
+/// @implNote where the loader knows a library by its file alone, the second opening answers the file there by then.
+#[test]
+fn a_library_replaced_before_it_is_kept_is_opened_anew() {
+    let place = Place::new("replaced-between");
+    place.put_the_plugins();
+    let (host, _) = kept_host(HostScheduler::NoClock, HostOptions::default());
+    let mut has_answered_another = false;
+    let answer_another_once = move |how: How| {
+        let is_first = how.is_to_keep() && !std::mem::replace(&mut has_answered_another, true);
+        is_first.then(|| shared_library("weivel_standard_echo"))
+    };
+    let loaded = opening::with(answer_another_once, || {
+        host.load_entry(&place.library(), Some("thread_naming_entry"))
+    });
+    assert!(loaded.is_ok());
+    drop(loaded);
+    host.destroy().wait();
+    await_the_unloading_of(&place.library());
+    assert!(is_loaded(&place.library()));
+}
+
+#[test]
+fn a_library_replaced_at_every_try_is_refused() {
+    let place = Place::new("always-replaced");
+    place.put_the_plugins();
+    let (host, _) = kept_host(HostScheduler::NoClock, HostOptions::default());
+    let answer_another = |how: How| {
+        how.is_to_keep()
+            .then(|| shared_library("weivel_standard_echo"))
+    };
+    let loaded = opening::with(answer_another, || {
+        host.load_entry(&place.library(), Some("thread_naming_entry"))
+    });
+    assert!(matches!(loaded, Err(Answer::Mistake(why)) if why.contains(NO_LIBRARY)));
+    host.destroy().wait();
+}
+
+#[test]
+fn a_path_too_long_to_name_its_file_by_is_refused_as_that() {
+    const LONGEST_PATH: usize = if cfg!(target_os = "macos") {
+        1024
+    } else {
+        4096
+    };
+    let place = Place::new("long");
+    place.put_the_plugins();
+    let mut directory = place.directory.clone();
+    while directory.as_os_str().len() + 130 < LONGEST_PATH {
+        directory.push("d".repeat(99));
+    }
+    std::fs::create_dir_all(&directory).expect("the folders are made");
+    let library = directory.join("plugin.so");
+    std::fs::rename(place.library(), &library).expect("the library is moved");
+    expect_a_refusal(&library, "thread_naming_entry", "is too long a path");
+}
+
 /// @implNote the loader of macOS looks for a bare name in the working directory too.
 #[cfg(target_os = "linux")]
 #[test]
@@ -162,12 +257,8 @@ fn a_bare_name_is_looked_for_where_the_system_looks_alone() {
 mod thread_end {
     use std::ffi::{c_int, c_uint, c_void};
     use std::sync::mpsc::{Receiver, Sender, channel};
-    use std::time::{Duration, Instant};
 
     use super::*;
-
-    /// How long the system has to unload the library once the host let go of it.
-    const UNLOADING: Duration = Duration::from_secs(1);
 
     unsafe extern "C" {
         fn pthread_key_create(key: *mut c_uint, end: extern "C" fn(*mut c_void)) -> c_int;
@@ -205,13 +296,6 @@ mod thread_end {
                 unsafe { pthread_setspecific(key, Box::into_raw(Box::new(self)).cast()) },
                 0
             );
-        }
-    }
-
-    fn await_the_unloading_of(library: &Path) {
-        let since = Instant::now();
-        while is_loaded(library) && since.elapsed() < UNLOADING {
-            std::thread::sleep(Duration::from_millis(5));
         }
     }
 

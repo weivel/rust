@@ -1,7 +1,7 @@
 //! A shared library opened by path with the platform's own loader, declared by hand so the crate links nothing for it.
 
 use std::ffi::{CStr, c_void};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::thread::ThreadId;
 use std::time::Instant;
@@ -57,10 +57,20 @@ fn in_turn(close: impl FnOnce() -> bool) -> bool {
     is_closed
 }
 
+/// How often a plugin's library is opened while other files take its place.
+const TRIES: usize = 16;
+
+/// Why a plugin's library is not opened.
+pub(crate) enum PluginRefusal {
+    NotALibrary,
+    #[cfg_attr(windows, allow(dead_code))]
+    PathTooLong,
+    NoSymbol,
+}
+
 /// An open shared library, closed when dropped or by [`SharedLibrary::close`].
 pub(crate) struct SharedLibrary {
     handle: *mut c_void,
-    name: PathBuf,
 }
 
 // SAFETY: a library handle names process-wide state that the platform's loader guards itself.
@@ -71,26 +81,33 @@ unsafe impl Sync for SharedLibrary {}
 impl SharedLibrary {
     /// Opens the library at `path`, or answers `None` when it is no library this process can load.
     pub(crate) fn open(path: &Path) -> Option<SharedLibrary> {
-        SharedLibrary::open_by(path.to_owned())
-    }
-
-    /// Opens the library that is at `path` now, though one that was there before may still be mapped.
-    pub(crate) fn open_the_file_at(path: &Path) -> Option<SharedLibrary> {
-        SharedLibrary::open_by(platform::name_of_the_file_at(path)?)
-    }
-
-    fn open_by(name: PathBuf) -> Option<SharedLibrary> {
-        if name.as_os_str().is_empty() {
+        if path.as_os_str().is_empty() {
             return None;
         }
-        let handle = platform::open(&name)?;
-        Some(SharedLibrary { handle, name })
+        let handle = platform::open(path)?;
+        Some(SharedLibrary { handle })
     }
 
-    /// Lets a thread that ran the library's code end after its close, which some systems need the library mapped for;
-    /// answers whether that holds.
-    pub(crate) fn outlast_its_threads(&self) -> bool {
-        platform::keep_mapped(&self.name)
+    /// Opens the plugin's library that is at `path` now, though one that was there before may still be mapped, and
+    /// answers it with the address of its `symbol`. A thread that ran its code may end after its close.
+    pub(crate) fn open_plugin(
+        path: &Path,
+        symbol: &CStr,
+    ) -> Result<(SharedLibrary, *mut c_void), PluginRefusal> {
+        for _ in 0..TRIES {
+            let name = platform::plugin_name(path)?;
+            let library =
+                SharedLibrary::open(Path::new(&name)).ok_or(PluginRefusal::NotALibrary)?;
+            let is_replaced = platform::plugin_name(path)? != name;
+            if is_replaced {
+                continue;
+            }
+            let address = library.symbol(symbol).ok_or(PluginRefusal::NoSymbol)?;
+            if platform::keep_mapped(&name, library.handle) {
+                return Ok((library, address));
+            }
+        }
+        Err(PluginRefusal::NotALibrary)
     }
 
     /// The address of the exported symbol `name`, or `None` when the library exports none of that name.
