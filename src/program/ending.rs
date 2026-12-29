@@ -1,7 +1,7 @@
 //! The bounded end of the command line's process: a thread of its own turns a terminate signal into the stop request,
 //! then ends the process once its run took too long to leave, wherever a plugin holds the program's threads. It is ended
-//! the same way once its run ended and what its plugins left had its time. That goes through functions declared by hand, since `std::process::exit` runs the exit handlers of libraries,
-//! which may be what hangs.
+//! the same way once its run ended and what its plugins left had its time. That goes through functions
+//! declared by hand, since `std::process::exit` runs the exit handlers of libraries, which may be what hangs.
 
 use std::io::Write;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
