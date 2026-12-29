@@ -2,6 +2,7 @@
 //! signal ending its run, and a running host answering the service a plugin registered.
 
 mod ending;
+mod loaded;
 #[path = "../support/mod.rs"]
 mod support;
 mod terminate;
@@ -18,7 +19,8 @@ use weivel_rust::program::{FAILED_RUN_EXIT, RunHostOptions, start_host};
 use terminate::on_a_console_of_its_own;
 
 /// Taken by each test that points the test plugins at a run, so none sees another's pointer file between its own
-/// pointer's drop and its look at the file.
+/// pointer's drop and its look at the file, and by each that starts a run in this process, whose host library holds
+/// one.
 static POINTING_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub(crate) fn run_directory(name: &str) -> PathBuf {
@@ -215,6 +217,38 @@ fn a_running_host_answers_the_service_its_plugin_registered_until_it_stops() {
     assert!(running.service("beta", "alpha:accounts").is_none());
     assert_eq!(running.stop().wait(), 6);
     assert!(running.service("alpha", "alpha:accounts").is_none());
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+/// A program that ends once its run did leaves through the C runtime's exit, which waits for good for a library still
+/// being unloaded on another thread when a handler of that exit hangs.
+#[test]
+fn a_run_has_unloaded_its_core_when_it_ended() {
+    let _alone = POINTING_TESTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let directory = run_directory("unloaded");
+    write(
+        &directory.join("stub-host.json"),
+        r#"{"mode": "serve", "exit": 6, "plugins": []}"#,
+    );
+    let shared_core = support::shared_library("weivel_core");
+    let core = directory.join(shared_core.file_name().expect("the core is a file"));
+    std::fs::copy(&shared_core, &core).expect("the core is copied");
+    let mut options = RunHostOptions::new(
+        support::stub_host_library(),
+        core.clone(),
+        support::shared_library("weivel_standard"),
+    );
+    options.arguments = vec![directory.to_string_lossy().into_owned()];
+    let running = start_host(options);
+    assert!(loaded::is_loaded(&core), "the run loaded no core");
+    let (tell, told) = std::sync::mpsc::channel();
+    running.ended().on_settled(move |_| {
+        let _ = tell.send(loaded::is_loaded(&core));
+    });
+    assert_eq!(running.stop().wait(), 6);
+    assert_eq!(told.recv(), Ok(false), "the core was still loaded");
     let _ = std::fs::remove_dir_all(&directory);
 }
 

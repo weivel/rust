@@ -354,6 +354,9 @@ struct Retired {
 // SAFETY: as for `EntryHandle`.
 unsafe impl Send for Retired {}
 
+/// How many retired entries are not freed yet, their libraries still to be let go of.
+static STILL_RETIRING: AtomicUsize = AtomicUsize::new(0);
+
 fn retire(retired: Retired) {
     static RETIRING: OnceLock<Mutex<Sender<Retired>>> = OnceLock::new();
     let sender = RETIRING.get_or_init(|| {
@@ -363,6 +366,7 @@ fn retire(retired: Retired) {
             .spawn(move || {
                 for retired in receiving {
                     free_once_no_plugin_calls_in(retired);
+                    STILL_RETIRING.fetch_sub(1, Ordering::AcqRel);
                 }
             });
         if started.is_err() {
@@ -370,8 +374,20 @@ fn retire(retired: Retired) {
         }
         Mutex::new(sender)
     });
+    STILL_RETIRING.fetch_add(1, Ordering::AcqRel);
     if let Err(unsent) = locked(sender).send(retired) {
+        STILL_RETIRING.fetch_sub(1, Ordering::AcqRel);
         std::mem::forget(unsent.0);
+    }
+}
+
+/// Waits until the library of every entry the host dropped is let go of, or a call a plugin made into the host keeps
+/// them loaded.
+pub(crate) fn await_the_retired() {
+    while STILL_RETIRING.load(Ordering::Acquire) > 0
+        && CALLS_FROM_PLUGINS.load(Ordering::Acquire) == 0
+    {
+        std::thread::sleep(Duration::from_millis(1));
     }
 }
 

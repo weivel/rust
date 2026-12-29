@@ -25,7 +25,7 @@ pub use abi::{
     SeamWantLimits,
 };
 pub use host_side::DEFAULT_ENTRY_SYMBOL;
-pub(crate) use host_side::SeamRegistry;
+pub(crate) use host_side::{SeamRegistry, await_the_retired};
 pub use plugin_side::seam_entry;
 pub use threads::plugin_thread;
 

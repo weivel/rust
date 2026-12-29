@@ -55,6 +55,7 @@ pub use entry::{
 pub use libraries::{LibraryAnswer, LibraryService, LibraryServiceFunction, LoadedLibrary};
 pub use methods::{Method, MethodFailure, MethodResult, Methods, methods_of};
 pub use offers::PluginOffer;
+pub(crate) use seam::await_the_retired;
 pub use seam::{
     DEFAULT_ENTRY_SYMBOL, SeamAnswer, SeamAnswered, SeamCapacity, SeamCompletion, SeamContext,
     SeamEntry, SeamEvent, SeamManifest, SeamNumber, SeamOffer, SeamRefusal, SeamText, SeamTexts,

@@ -182,4 +182,8 @@ program (`src/program/ending.rs`).
 - Only the command line does this, since the process is its own. A program that starts a run with `start_host` keeps its
   process: it asks the run to stop, waits as long as it likes on a thread of its own, and ends its process itself.
 - On Windows, once `main` returned, the system ends every other thread before it tells each library still loaded that
-  the process ends. A library that hangs there, as a plugin's, which stays loaded, can, is out of the bound's reach.
+  the process ends. So the program unloads every library before `main` returns, a plugin's included, and one that hangs
+  as it goes is within the bound. A library that stays loaded, since it pinned itself or a call a plugin made into the
+  host still runs, and hangs there is out of the bound's reach.
+- A thread a plugin started through `plugin_thread` belongs to the plugin, whose library is unloaded only once it ended:
+  one that never ends holds the program until its bound.

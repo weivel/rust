@@ -73,12 +73,21 @@ const LATE: std::time::Duration = std::time::Duration::from_millis(1600);
 /// The default entry, the one the command line can load: [`Providing`] unless `LEAVES_VARIABLE` says how it leaves:
 /// `held`, its deactivate never returning once it said on standard output that it runs; `slowly`, after two seconds;
 /// `running`, a thread of it going on; `quietly`, at once; `late`, a little past the test's bound, a thread of it
-/// filling standard error for good meanwhile, its library's own end then never returning; `exiting`, the program's exit
-/// never returning. With `activating` its activate never returns, and with `acting` its action `wave`, each once it said
-/// on standard output that it runs. With `serving` it provides a relay whose `wait` says so and never returns, which it
-/// calls in another program with `calling`.
+/// filling standard error for good meanwhile, its library's own end then never returning; `lingering`, its entry going
+/// only a while after the run ended and its library's own end then never returning; `exiting`, the program's exit
+/// never returning once it said so on standard output. With `activating` its activate never returns, and with `acting`
+/// its action `wave`, each once it said on standard output that it runs. With `serving` it provides a relay whose
+/// `wait` says so and never returns, which it calls in another program with `calling`.
 #[derive(Default)]
 pub struct Ending;
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        if leaves("lingering") {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+    }
+}
 
 fn leaves(how: &str) -> bool {
     std::env::var(LEAVES_VARIABLE).is_ok_and(|asked| asked == how)
@@ -139,7 +148,7 @@ fn hang_at_the_programs_exit() {
     use atexit as at_the_programs_exit;
     stay_loaded();
     // SAFETY: the library stays loaded, so the handler's code is there when it is called.
-    unsafe { at_the_programs_exit(hang_at_an_exit) };
+    unsafe { at_the_programs_exit(hang_at_the_programs_own_exit) };
 }
 
 fn hang_saying(what: &str) {
@@ -190,6 +199,10 @@ impl Entry for Ending {
             std::thread::spawn(fill_standard_error);
             std::thread::sleep(LATE);
         }
+        if leaves("lingering") {
+            // SAFETY: the handler lies in this library, whose unload runs it before the code goes.
+            unsafe { atexit(hang_at_an_exit) };
+        }
         if leaves("slowly") {
             std::thread::sleep(std::time::Duration::from_secs(2));
         }
@@ -208,6 +221,10 @@ impl Entry for Ending {
 
 extern "C" fn hang_at_an_exit() {
     hang();
+}
+
+extern "C" fn hang_at_the_programs_own_exit() {
+    hang_saying("exit");
 }
 
 unsafe extern "C" {

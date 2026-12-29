@@ -262,6 +262,18 @@ fn what_a_library_left_after_stop_answered_ends_with_the_runs_code() {
     let _ = std::fs::remove_dir_all(&declarations);
 }
 
+/// On Windows a program whose `main` returned has no thread left that could end it, so the plugin's library has to be
+/// unloaded before that.
+#[test]
+fn a_plugins_library_that_never_unloads_ends_with_the_runs_code() {
+    let mut run = Leaving::start("lingering", "lingering", SERVES, BOUND).ask();
+    run.expect_the_end_at_the_bound(
+        RUN_EXIT,
+        "the run ended, but something a plugin or a library left holds the process",
+    );
+    assert!(run.has_stopped());
+}
+
 #[test]
 fn a_run_that_stops_while_the_last_words_are_written_ends_with_its_code() {
     let (code, after) = (0..MOST_TRIES)
@@ -272,7 +284,8 @@ fn a_run_that_stops_while_the_last_words_are_written_ends_with_its_code() {
             let code = ended.and_then(|ended| ended.code());
             assert!(
                 code == Some(RUN_EXIT) || code == Some(FAILED_RUN_EXIT as i32),
-                "a run that may have missed its second ended with {code:?} after {after:?}"
+                "a run that may have missed its second ended with {code:?} after {after:?}, its record {:?}",
+                record(&run.directory)
             );
             (after > stopped + WELL_BEFORE).then_some((code, after))
         })
@@ -384,8 +397,7 @@ fn a_second_request_while_the_plugins_leave_changes_nothing() {
 #[test]
 fn a_second_request_once_the_run_ended_ends_the_process_at_once() {
     let mut run = Leaving::start("asked-again", "exiting", SERVES, LONGER_BOUND).ask();
-    run.await_written("record.txt", "stop");
-    std::thread::sleep(Duration::from_millis(500));
+    run.await_written("output.txt", "exit runs");
     terminate(&run.child);
     let (ended, after, said) = run.end();
     assert_eq!(

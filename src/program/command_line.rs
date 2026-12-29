@@ -11,6 +11,7 @@ use super::ending::bound_the_end;
 use super::options::{FAILED_RUN_EXIT, RunHostOptions};
 use super::run::run_host;
 use crate::context::{HostLog, LogRecord};
+use crate::host::await_the_retired;
 
 const USAGE: &str = "usage: weivel-host [--core <core library>] [--standard <standard library>] \
                      [--end-within <milliseconds>] <host library> [arguments...]";
@@ -116,6 +117,9 @@ pub fn process_exit_code(exit: u32) -> u8 {
 /// [`END_WITHIN`] by default: what still holds it up then is named on standard error and the process ended, with the
 /// run's code once `stop` answered it and [`FAILED_RUN_EXIT`] before. That goes on after this returned, so only a
 /// `main` that then returns calls it.
+///
+/// @implNote it returns only once every plugin's library was unloaded: on Windows a `main` that returned leaves no
+/// thread that could end the process when a library hangs as it goes.
 pub fn main(command_line: Vec<OsString>) -> u32 {
     let (options, end_within) = match options_of(command_line) {
         Ok(read) => read,
@@ -128,7 +132,9 @@ pub fn main(command_line: Vec<OsString>) -> u32 {
         eprintln!("weivel-host: the run could not be started: no thread could bound its end");
         return FAILED_RUN_EXIT;
     }
-    run_host(options)
+    let exit = run_host(options);
+    await_the_retired();
+    exit
 }
 
 #[cfg(test)]
