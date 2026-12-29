@@ -73,16 +73,17 @@ pub const LEAVES_VARIABLE: &str = "WEIVEL_TEST_PLUGIN_LEAVES";
 const LATE: std::time::Duration = std::time::Duration::from_millis(1600);
 
 /// The default entry, the one the command line can load: [`Providing`] unless `LEAVES_VARIABLE` says how it leaves:
-/// `held`, its deactivate never returning once it said on standard output that it runs; `slowly`, after two seconds;
-/// `running`, a thread of it going on; `quietly`, at once; `late`, a little past the test's bound, a thread of it
-/// filling standard error for good meanwhile, its library's own end then never returning; `lingering`, its entry going
-/// only a while after the run ended and its library's own end then never returning; `exiting`, the program's exit
-/// never returning once it said so on standard output; `working`, a thread it had [`plugin_thread`] start going on;
-/// `dropping`, its entry's drop never returning once it said on standard output that it runs; `polling`, three such
-/// threads asking the host for a service again and again, its library's own end never returning; `writing`, such a
-/// thread writing to the host's log until nobody reads it. With `activating` its activate never returns, and with `acting`
-/// its action `wave`, each once it said on standard output that it runs. With `serving` it provides a relay whose
-/// `wait` says so and never returns, which it calls in another program with `calling`.
+/// `held`, its deactivate never returning once it said on standard output that it runs; `slowly`, after two
+/// seconds; `running`, a thread of it going on; `quietly`, at once; `late`, a little past the test's bound, a
+/// thread of it filling standard error for good meanwhile, its library's own end then never returning; `lingering`,
+/// its entry going only a while after the run ended and its library's own end then never returning; `exiting`, the
+/// program's exit never returning once it said so on standard output; `working`, a thread it had [`plugin_thread`]
+/// start going on; `dropping`, its entry's drop never returning once it said on standard output that it runs;
+/// `polling`, three such threads asking the host for a service again and again, its library's own end never
+/// returning; `writing`, such a thread writing to the host's log until nobody reads it. With `activating` its
+/// activate never returns, and with `acting` its action `wave`, each once it said on standard output that it runs.
+/// With `serving` it provides a relay whose `wait` says so and never returns, which it calls in another program
+/// with `calling`.
 #[derive(Default)]
 pub struct Ending;
 
