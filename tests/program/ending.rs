@@ -272,6 +272,17 @@ fn what_a_plugin_left_in_the_c_librarys_output_is_written_out() {
     assert!(written.contains('!'), "{written:?}");
 }
 
+/// @implNote only Windows unloads a plugin's library, so nothing of one that hangs while it unloads runs elsewhere.
+#[cfg(not(windows))]
+#[test]
+fn a_plugins_library_that_would_never_unload_does_not_keep_the_run() {
+    for leaves in ["lingering", "unloading"] {
+        Leaving::start(&format!("{leaves}-kept"), leaves, SERVES, LONGER_BOUND)
+            .ask()
+            .expect_the_runs_own_end();
+    }
+}
+
 /// Libraries whose unloading hangs or takes long.
 ///
 /// @implNote macOS never unloads a library that has thread-locals, as every one of Rust's standard library has.
