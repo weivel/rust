@@ -400,7 +400,7 @@ const RELEASES: [&str; 5] = [
 /// refused and every release frees nothing.
 fn methods_probe() -> Methods {
     let refusing = NOT_MEASURED.iter().fold(Methods::new(), |methods, name| {
-        methods.with(*name, |_| Err("not measured".to_owned()))
+        methods.with(*name, |_| Err("not measured".into()))
     });
     let releasing = RELEASES
         .iter()

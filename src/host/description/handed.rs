@@ -17,10 +17,11 @@ use super::holdings::{Holdings, Mapping};
 use super::memory::put;
 use super::read::{Answering, Reader};
 use super::value::{DescribedCallError, Members, Value};
-use crate::core::{STATUS_OK, STATUS_REFUSED};
+use crate::core::{STATUS_OK, STATUS_OUTCOME_UNKNOWN, STATUS_REFUSED};
 
 /// One operation of a handed definition: it is handed the operation's inputs by parameter name, the context left out,
-/// and answers OK, or `Err` with the `weivel_status` it answers instead. What it panics with is answered as REFUSED.
+/// and answers OK, or `Err` with the `weivel_status` it answers instead. One that panics is answered as
+/// OUTCOME_UNKNOWN, since it may have done part of its work.
 pub type HandedOperation = Arc<dyn Fn(&Members) -> Result<(), i32> + Send + Sync>;
 
 /// The operations a handed definition offers, each by the name its description gives it; one it leaves out is NULL in
@@ -286,6 +287,71 @@ unsafe extern "C" fn answer(
     match catch_unwind(AssertUnwindSafe(|| closure(&inputs))) {
         Ok(Ok(())) => STATUS_OK,
         Ok(Err(status)) => status,
-        Err(_) => STATUS_REFUSED,
+        Err(_) => STATUS_OUTCOME_UNKNOWN,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::c_void;
+    use std::sync::Arc;
+
+    use super::{HandedState, Members, answer, plan};
+    use crate::core::{STATUS_OK, STATUS_OUTCOME_UNKNOWN, STATUS_REFUSED};
+    use crate::host::description::abi::{KIND_CONTEXT, RETURNS_STATUS, ROLE_INPUT};
+    use crate::host::description::definition::Binding;
+    use crate::host::description::described::{Description, Operation, Parameter};
+    use crate::host::description::holdings::{Holdings, Mapping};
+
+    /// What a C caller is told of a handed `hear` that ends as `ended`.
+    fn told(ended: fn(&Members) -> Result<(), i32>) -> i32 {
+        let hear = Operation {
+            name: "hear".to_owned(),
+            offset: 0,
+            returns: RETURNS_STATUS,
+            parameters: vec![Parameter {
+                name: "context".into(),
+                kind: KIND_CONTEXT,
+                role: ROLE_INPUT,
+                element: 0,
+                type_name: None,
+                count: None,
+                release: None,
+            }],
+        };
+        let planned = plan("listener", &hear, Arc::new(ended)).expect("it reads inputs only");
+        let description = Description {
+            revision: 0,
+            address: 0,
+            definition: "listener".to_owned(),
+            types: Vec::new(),
+            enums: Vec::new(),
+            operations: vec![hear],
+            blocking: Vec::new(),
+            cancelled: Vec::new(),
+            cancelling: Vec::new(),
+            definitions: Vec::new(),
+        };
+        let state = Arc::new(HandedState {
+            binding: Binding::new(description, &Mapping::Unowned, &Holdings::of_a_library())
+                .expect("the listener binds"),
+            operations: vec![Some(planned)],
+        });
+        let mut arguments: [*mut c_void; 0] = [];
+        // SAFETY: the state lives across the call, and the operation takes no argument.
+        unsafe {
+            answer(
+                Arc::as_ptr(&state).cast_mut().cast(),
+                0,
+                arguments.as_mut_ptr(),
+            )
+        }
+    }
+
+    #[test]
+    fn a_handed_operation_that_panicked_may_have_done_its_work() {
+        assert_eq!(told(|_| panic!("half way")), STATUS_OUTCOME_UNKNOWN);
+        assert_eq!(told(|_| Err(STATUS_REFUSED)), STATUS_REFUSED);
+        assert_eq!(told(|_| Ok(())), STATUS_OK);
     }
 }

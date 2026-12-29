@@ -58,7 +58,8 @@ A call answers `Ok(DescribedAnswer::Answered(answers))` on OK, each answer by na
 NULL definition and a value of kind NONE left out, `Answers::value` reading an operation's one answer; and
 `Ok(DescribedAnswer::None)` on NONE. Anything else is a `DescribedCallError` carrying the `operation`, its `status` as
 a `CallStatus`, and `detail` and `fix`: `Returned` with the provider's own `weivel_status`, its refusal's texts for
-REFUSED; `CallersMistake` for what was refused before anything was called, an operation the definition has none of or
+REFUSED, and `is_outcome_unknown` for a call that may have been carried out, since it left for another program and no
+usable answer came back; `CallersMistake` for what was refused before anything was called, an operation the definition has none of or
 its provider does not offer (its pointer past the `size` the definition answered, or NULL there) included;
 `Unloaded` once the library's binary has closed; and `ProviderFault` for an answer the binding cannot read, as one
 nesting deeper than the limit, a record holding a key twice or a text that is not UTF-8, which is never replaced; the
@@ -94,20 +95,21 @@ answer carrying a definition; an answer naming no release, as a text the provide
 - **A definition handed in is made in Rust.** A DEFINITION input is a `HandedDefinition`, which
   `BoundDefinition::hand_in(operation, input, operations)` lays out by the description nested for the input's type: its
   `size`, its context the handed definition itself, and each operation of `HandedOperations` a closure over the
-  operation's inputs by name, reached through a closure the standard makes from the description
-  (`weivel/closures.h`), since Rust makes no function at run time, so no count of operations, inputs or doubles limits
-  it beyond libffi's own. An operation it leaves out is NULL. A handed operation reads inputs only, each as a served
-  call's input is read; one taking an answer or a refusal, or a definition the standard's closures cannot make (where
-  the system forbids executable memory), is the caller's mistake at `hand_in`. It answers OK,
-  the status its closure gives instead, or REFUSED for one that panicked. The operation borrows the struct for the call
-  and its provider copies what it keeps, so the caller keeps the handed definition, or a clone, until whatever the
-  provider answered for it is released; a call already running holds the context alive past a release it makes itself.
-  Handed where its input takes another struct, or anywhere but as an input, it is the caller's mistake.
+  operation's inputs by name, reached through a closure the standard makes from the description (`weivel/closures.h`),
+  since Rust makes no function at run time, so no count of operations, inputs or doubles limits it beyond libffi's own.
+  An operation it leaves out is NULL. A handed operation reads inputs only, each as a served call's input is read; one
+  taking an answer or a refusal, or a definition the standard's closures cannot make (where the system forbids
+  executable memory), is the caller's mistake at `hand_in`. It answers OK, the status its closure gives instead, or
+  OUTCOME_UNKNOWN for one that panicked, since it may have done part of its work. The operation borrows the struct for
+  the call and its provider copies what it keeps, so the caller keeps the handed definition, or a clone, until whatever
+  the provider answered for it is released; a call already running holds the context alive past a release it makes
+  itself. Handed where its input takes another struct, or anywhere but as an input, it is the caller's mistake.
 - **Methods may stand for a definition.** `BoundDefinition::serve_nested(type_name, methods)` lays out the definition
   its description nests as `type_name` in C by the standard's closures, each operation, releases among them, handing
   the call, laid out as the wire engine hands a HOST_NATIVE provider one, to the method of its name: a record of its
-  inputs by name in, a record of its answers by name, nothing or null for NONE, or a failure for REFUSED out, exactly
-  as a `Methods` provider across is served. One the standard's closures cannot make is the caller's mistake.
+  inputs by name in, a record of its answers by name, nothing or null for NONE, or a failure for
+  REFUSED or OUTCOME_UNKNOWN out, exactly as a `Methods` provider across is served. One the standard's closures cannot
+  make is the caller's mistake.
   `HandedDefinition::bound` binds a handed definition as a C caller sees it.
 - **A value tree holds definitions.** `Tree::Definition` is a `TreeDefinition`: `Bound`, a definition a method was
   handed, bound by the description its contract nests so it is called as any other; `Handed`, one made in Rust; or

@@ -122,6 +122,7 @@ layer_vectors! {
     a_missing_required_input_answers_malformed => "description/binding/a-missing-required-input-answers-malformed",
     a_nested_definitions_answers_are_released_exactly_once => "description/binding/a-nested-definitions-answers-are-released-exactly-once",
     a_none_answer_arrives_as_none => "description/binding/a-none-answer-arrives-as-none",
+    an_unknown_outcome_is_told_apart_from_a_refusal => "description/binding/an-unknown-outcome-is-told-apart-from-a-refusal",
     a_refusal_arrives_with_its_detail_and_fix => "description/binding/a-refusal-arrives-with-its-detail-and-fix",
     an_answer_carrying_a_definition_is_callable_until_released => "description/binding/an-answer-carrying-a-definition-is-callable-until-released",
     an_input_the_operation_does_not_take_is_the_callers_mistake => "description/binding/an-input-the-operation-does-not-take-is-the-callers-mistake",

@@ -17,7 +17,10 @@ use super::observations::Observer;
 use super::shapes::{self, DriverFailure, Members, texts_json};
 use super::world::{DriverWorld, InFlight, manifest};
 use crate::context::Object;
-use crate::core::{Answer, EdgeSource, STATUS_MALFORMED, STATUS_OUT_OF_MEMORY, STATUS_REFUSED};
+use crate::core::{
+    Answer, EdgeSource, STATUS_MALFORMED, STATUS_OUT_OF_MEMORY, STATUS_OUTCOME_UNKNOWN,
+    STATUS_REFUSED,
+};
 use crate::host::description_abi::{
     KIND_ARRAY as ARRAY, KIND_BYTES as BYTES, KIND_F64 as F64, KIND_HANDLE as HANDLE,
     KIND_I64 as I64, KIND_POINTER as POINTER, KIND_SIZE as SIZE, KIND_STRUCT as STRUCT,
@@ -468,6 +471,7 @@ fn failure_json(failure: &DescribedCallError) -> Result<Json, DriverFailure> {
         }
         CallStatus::Returned(STATUS_MALFORMED) => "malformed",
         CallStatus::Returned(STATUS_OUT_OF_MEMORY) => "out_of_memory",
+        CallStatus::Returned(STATUS_OUTCOME_UNKNOWN) => "outcome_unknown",
         CallStatus::Returned(STATUS_REFUSED) => {
             let text = |text: &Option<String>| text.clone().map_or(Json::Null, Json::Text);
             return Ok(Json::Object(BTreeMap::from([

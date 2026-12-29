@@ -6,15 +6,15 @@ use std::ffi::{CString, c_char, c_void};
 use std::sync::{Arc, Weak};
 use std::time::Instant;
 
-use super::{Crossing, IDLE_WARNING, Provider, Served, Shared, State, locked};
+use super::{CLOSES, Crossing, IDLE_WARNING, Provider, Served, Shared, State, locked};
 use crate::context::{CapabilityWatcher, Object};
-use crate::core::Handle;
+use crate::core::{Handle, STATUS_REFUSED};
 use crate::host::{BoundDefinition, NativeContract, methods_of};
+use crate::program::stop::StopRequest;
 use crate::standard::PlannedExport;
 use crate::standard::wire::{self, EngineProvider};
 
 const SERVED_BY_ENGINE: u32 = 1;
-const STATUS_REFUSED: u32 = 3;
 
 /// How one plugin's capabilities are served to one export.
 enum Serving {
@@ -42,14 +42,24 @@ pub(super) unsafe extern "C" fn on_serve(
         .and_then(|served| served.get(capability as usize))
         .cloned();
     let status = match served {
-        // SAFETY: a HOST_NATIVE SERVE's native arguments are one pointer per parameter, the engine's until answered.
-        Some(served) => unsafe {
-            served
-                .contract
-                .serve(&served.methods, operation, native.cast_const().cast())
-        },
+        Some(served) => {
+            // SAFETY: a HOST_NATIVE SERVE's native arguments are one pointer per parameter, the engine's until
+            // answered.
+            let call = unsafe {
+                served
+                    .contract
+                    .serve(&served.methods, operation, native.cast_const().cast())
+            };
+            if let Some(why) = call.unknown {
+                shared.log.warn(format!(
+                    "A call another program made into a provider of this one is answered there as an unknown \
+                     outcome, since it may have been carried out: {why}"
+                ));
+            }
+            call.status
+        }
         None => STATUS_REFUSED,
-    };
+    } as u32;
     let answered = shared.with_wire(|wire| {
         // SAFETY: the call is the SERVE record's, answered once; a native answer stages nothing in an area.
         unsafe { (wire.api().answer)(wire.engine, std::ptr::null_mut(), call, status) }
@@ -419,11 +429,13 @@ impl Crossing {
     /// At the run's end, before its plugins are released: withdraws every provider, so the engine refuses every later
     /// call into one, and ends every connection the run's exports accepted, which fails each call waiting on one at
     /// once.
-    pub(in crate::program) fn stop_serving(&self) {
-        self.stops_watching();
-        self.withdraws(None);
-        self.ends_accepted();
-        self.awaits_cancels_ran();
+    pub(in crate::program) fn stop_serving(&self, stop: &StopRequest) {
+        stop.while_holding(CLOSES, || {
+            self.stops_watching();
+            self.withdraws(None);
+            self.ends_accepted();
+            self.awaits_cancels_ran();
+        });
     }
 
     /// Waits until the driver says each connection the run's end ended ran every cancel its drop queued, which reaches
@@ -458,8 +470,11 @@ impl Crossing {
     /// Waits until every provider is idle, once the run's plugins were released. It follows the release rather than
     /// preceding it because a call served in flight ends only when its provider does, which a deactivation tells it;
     /// waiting first held the run's end until the call's own bound ran out.
-    pub(in crate::program) fn await_providers_idle(&self) {
-        self.awaits_idle(None);
+    pub(in crate::program) fn await_providers_idle(&self, stop: &StopRequest) {
+        stop.while_holding(
+            "the calls other programs made into this one have not ended",
+            || self.awaits_idle(None),
+        );
     }
 }
 

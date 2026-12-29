@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use weivel_rust::context::Object;
 use weivel_rust::core::{EdgeSource, Manifest, ServiceWant};
-use weivel_rust::host::{ActivationState, HostOptions, HostScheduler, Tree};
+use weivel_rust::host::{ActivationState, HostOptions, HostScheduler, MethodFailure, Tree};
 use weivel_rust::standard::{Config, HostProvider, Scopes, Setting, Standard};
 
 use crate::kept_host;
@@ -99,7 +99,7 @@ fn a_scopes_definition_kept_across_the_seam_is_refused_once_the_scope_is_release
     );
     let across = entry.actions().call("greeting", None);
     assert!(
-        matches!(&across, Some(Err(failure)) if failure.contains(ENDED) && failure.contains("CallersMistake")),
+        matches!(&across, Some(Err(MethodFailure::Refused(why))) if why.contains(ENDED) && why.contains("CallersMistake")),
         "{across:?}"
     );
     provider.started(&[]).ok();

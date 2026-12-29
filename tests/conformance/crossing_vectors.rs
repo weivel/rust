@@ -162,6 +162,58 @@ pub(crate) const LIBRARY_PUBLISHES_THE_MIRROR: &str = r#"{
   ]
 }"#;
 
+pub(crate) const A_METHOD_PASSES_ON_AN_UNKNOWN_OUTCOME: &str = r#"{
+  "id": "host/wire/a-method-passes-on-an-unknown-outcome",
+  "op": "host",
+  "covers": "host",
+  "given": {
+    "exporter": {
+      "stubHost": {
+        "mode": "serve",
+        "libraries": [{ "binary": "DESCRIBED", "declaration": "SERVICES" }],
+        "plugins": [{ "name": "alpha", "directory": "alpha", "manifest": "alpha/manifest.json", "scope": true }],
+        "exports": [
+          {
+            "capabilities": ["described.mirroring"],
+            "endpoint": "mirrors",
+            "secret": "the-kit-secret-of-at-least-thirty-two-bytes"
+          }
+        ]
+      },
+      "plugins": [{ "name": "alpha", "mirrors": "provides", "consumes": ["weivel.log", "described-mirror"] }],
+      "readyAfter": "tick 1 first"
+    },
+    "stubHost": {
+      "mode": "serve",
+      "libraries": [{ "binary": "DESCRIBED", "declaration": "MIRRORS" }],
+      "plugins": [{ "name": "beta", "directory": "beta", "manifest": "beta/manifest.json", "scope": true }],
+      "imports": [{ "endpoint": "mirrors", "secret": "the-kit-secret-of-at-least-thirty-two-bytes" }]
+    },
+    "plugins": [{ "name": "beta", "mirrors": "consumes", "activate": [{ "mirror": "lost" }] }],
+    "stopAfter": "tick 1 first"
+  },
+  "then": {
+    "record": {
+      "equals": [
+        "start",
+        "open beta scoped",
+        "log beta info \"finding ended unknown\"",
+        "started 1",
+        "outcome beta activated no-detail",
+        "tick 1 first",
+        "stop"
+      ]
+    },
+    "exit": 0,
+    "exporter": {
+      "record": {
+        "equals": ["start", "open alpha scoped", "started 1", "outcome alpha activated no-detail", "tick 1 first", "stop"]
+      },
+      "exit": 0
+    }
+  }
+}"#;
+
 pub(crate) const TWO_CAPABILITIES_OF_ONE_EXPORT_ARE_EACH_SERVED: &str = r#"{
   "id": "host/wire/two-capabilities-of-one-export-are-each-served",
   "op": "host",

@@ -5,14 +5,15 @@ use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
 use std::path::{Path, PathBuf};
 
 use crate::crossing_vectors::{
-    A_PROVIDER_WHOSE_PLUGIN_LEAVES_IS_WITHDRAWN, EVERY_KIND_CROSSES_TO_A_RUST_PROVIDER,
-    LIBRARY_PUBLISHES_THE_MIRROR, TWO_CAPABILITIES_OF_ONE_EXPORT_ARE_EACH_SERVED,
+    A_METHOD_PASSES_ON_AN_UNKNOWN_OUTCOME, A_PROVIDER_WHOSE_PLUGIN_LEAVES_IS_WITHDRAWN,
+    EVERY_KIND_CROSSES_TO_A_RUST_PROVIDER, LIBRARY_PUBLISHES_THE_MIRROR,
+    TWO_CAPABILITIES_OF_ONE_EXPORT_ARE_EACH_SERVED,
 };
 use crate::support;
 use crate::vectors::{driver, witnessed_vector};
 
 /// Each declaration a vector names by a placeholder, with the file it is written to.
-fn declarations() -> [(&'static str, &'static str, String); 3] {
+fn declarations() -> [(&'static str, &'static str, String); 4] {
     let read = |path: PathBuf| {
         std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("{} reads: {error}", path.display()))
@@ -28,6 +29,11 @@ fn declarations() -> [(&'static str, &'static str, String); 3] {
             "MIRRORS",
             "library-publishes-the-mirror.json",
             LIBRARY_PUBLISHES_THE_MIRROR.to_owned(),
+        ),
+        (
+            "SERVICES",
+            "library-serves-the-mirror.json",
+            read(support::repository_root().join("siblings/standard/test/described/library.json")),
         ),
         (
             "SUBSCRIPTIONS",
@@ -98,5 +104,13 @@ fn a_provider_whose_plugin_leaves_is_withdrawn() {
     sat(
         "a-provider-whose-plugin-leaves-is-withdrawn",
         A_PROVIDER_WHOSE_PLUGIN_LEAVES_IS_WITHDRAWN,
+    );
+}
+
+#[test]
+fn a_method_passes_on_an_unknown_outcome() {
+    sat(
+        "a-method-passes-on-an-unknown-outcome",
+        A_METHOD_PASSES_ON_AN_UNKNOWN_OUTCOME,
     );
 }

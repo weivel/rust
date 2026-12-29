@@ -10,6 +10,7 @@ use super::handed::HandedDefinition;
 use super::holdings::{DescribedHandle, KeptAnswer};
 
 pub use super::members::{Members, MembersIter};
+use crate::core::{STATUS_OK, STATUS_OUTCOME_UNKNOWN};
 use crate::host::Methods;
 
 /// An operation's inputs by parameter name.
@@ -241,8 +242,8 @@ impl Answers {
 /// Why a call answered neither OK nor NONE.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CallStatus {
-    /// The operation returned this `weivel_status`: MALFORMED, REFUSED, OUT_OF_MEMORY, or one the core does not
-    /// publish.
+    /// The operation returned this `weivel_status`: MALFORMED, REFUSED, OUT_OF_MEMORY, OUTCOME_UNKNOWN, or one the
+    /// core does not publish.
     Returned(i32),
     /// The caller's mistake, refused before anything was called: an unknown operation or input, a value its kind
     /// does not hold, an operation its provider does not offer, or a definition whose answer has ended.
@@ -289,6 +290,17 @@ impl DescribedCallError {
     /// Whether the call was refused as the caller's mistake, calling nothing.
     pub fn is_callers_mistake(&self) -> bool {
         self.status == CallStatus::CallersMistake
+    }
+
+    /// Whether the call may have been carried out and nobody can say: it left for another program and no usable answer
+    /// came back, its answer could not be read, or it answered a status the core does not publish. A caller asks before
+    /// it does the work again; a refused call did nothing and may be made again.
+    pub fn is_outcome_unknown(&self) -> bool {
+        match self.status {
+            CallStatus::Returned(status) => !(STATUS_OK..STATUS_OUTCOME_UNKNOWN).contains(&status),
+            CallStatus::ProviderFault => true,
+            CallStatus::CallersMistake | CallStatus::Unloaded => false,
+        }
     }
 }
 

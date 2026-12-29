@@ -1,13 +1,18 @@
 //! The test plugins the suite loads across the plugin seam, each exported under a symbol of its own, so one library
 //! carries every plugin a test hosts. Each writes what it saw to the host's log, where the suite reads it.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use weivel_rust::context::{
     Context, Object, Pending, PluginEvent, ServiceRegistration, WantLimits, address_of,
 };
 use weivel_rust::core::LogLevel;
-use weivel_rust::host::{BoundDefinition, Entry, Finished, Inputs, Tree, TreeDefinition, Value};
+use weivel_rust::host::{
+    BoundDefinition, Entry, Finished, Inputs, Tree, TreeDefinition, Value, plugin_thread,
+};
+use weivel_rust::standard::Json;
+
+use relay::{RELAY_ID, Relay, relay_step};
 
 /// The typed view both the suite and these plugins compile, so either side can read the other's object.
 #[repr(C)]
@@ -60,6 +65,294 @@ impl Entry for Providing {
         finished(Ok(()))
     }
 }
+
+/// Tells the default entry how its plugin leaves, a word of [`Ending`]'s.
+pub const LEAVES_VARIABLE: &str = "WEIVEL_TEST_PLUGIN_LEAVES";
+
+/// Past the 1500 milliseconds the test bounds the run's end by, and well before the second of last words is over.
+const LATE: std::time::Duration = std::time::Duration::from_millis(1600);
+
+/// The default entry, the one the command line can load: [`Providing`] unless `LEAVES_VARIABLE` says how it leaves:
+/// `held`, its deactivate never returning once it said on standard output that it runs; `slowly`, after two
+/// seconds; `running`, a thread of it going on; `quietly`, at once; `late`, a little past the test's bound, a
+/// thread of it filling standard error for good meanwhile, its entry's drop then never returning; `lingering`, its
+/// entry going only a while after the run ended and its library's own end then never returning; `exiting`, the
+/// program's exit never returning once it said so on standard output; `working`, a thread it had [`plugin_thread`]
+/// start going on; `dropping`, its entry's drop never returning once it said on standard output that it runs;
+/// `polling`, three such threads asking the host for a service again and again, its library's own end never
+/// returning; `writing`, such a thread writing to the host's log until nobody reads it; `printing`, a character of
+/// it still in the C library's standard output; `unloading`, its library's own end never returning from the start;
+/// `unload` with words such as `plan=4000 alpha=forever`, each copy of this library taking that many milliseconds
+/// to unload, by the name of the plugin it is or `plan` for a library of the plan, which a plugin's entry lets
+/// begin first. With `activating` its activate never returns, and with `acting` its action `wave`, each once it
+/// said on standard output that it runs. With `serving` it provides a relay whose `wait` says so and never returns,
+/// which it calls in another program with `calling`.
+#[derive(Default)]
+pub struct Ending;
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        if leaves("lingering") {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        if unloading_of("plan").is_some() {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        if leaves("dropping") {
+            hang_saying("drop");
+        }
+        if leaves("late") {
+            hang();
+        }
+    }
+}
+
+fn leaves(how: &str) -> bool {
+    std::env::var(LEAVES_VARIABLE).is_ok_and(|asked| asked == how)
+}
+
+fn hang() {
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+}
+
+/// Writes until nobody reads any more, and then waits for that for good, whoever else writes there with it.
+fn fill_standard_error() {
+    use std::io::Write;
+    while std::io::stderr().write_all(&[b'.'; 1024]).is_ok() {}
+}
+
+/// Keeps this library loaded once the program let it go, so a thread it leaves still has its code.
+#[cfg(windows)]
+fn stay_loaded() {
+    const FROM_ADDRESS_AND_PINNED: u32 = 4 | 1;
+    let mut library = std::ptr::null_mut();
+    // SAFETY: the address lies in this library, and the pointer is to a live value the call fills.
+    let is_kept = unsafe {
+        GetModuleHandleExW(
+            FROM_ADDRESS_AND_PINNED,
+            stay_loaded as *const (),
+            &mut library,
+        )
+    };
+    assert!(is_kept != 0, "the library could not be kept loaded");
+}
+
+/// Keeps this library loaded once the program let it go, so a thread it leaves still has its code.
+#[cfg(unix)]
+fn stay_loaded() {
+    const NOW: std::ffi::c_int = 2;
+    const NEVER_UNLOADED: std::ffi::c_int = if cfg!(target_os = "macos") {
+        0x80
+    } else {
+        0x1000
+    };
+    let mut found = [std::ptr::null::<std::ffi::c_char>(); 4];
+    // SAFETY: the array has the four pointers of a `Dl_info`, whose first is the library's path once the call found it.
+    let is_kept = unsafe {
+        dladdr(stay_loaded as *const (), &mut found) != 0
+            && !dlopen(found[0], NOW | NEVER_UNLOADED).is_null()
+    };
+    assert!(is_kept, "the library could not be kept loaded");
+}
+
+/// Makes the program's own exit hang. On Windows a library's `atexit` runs as it is unloaded, under the loader's lock,
+/// where the thread that would hear a terminate signal waits; the program's runs before that lock is taken.
+fn hang_at_the_programs_exit() {
+    #[cfg(windows)]
+    use _crt_atexit as at_the_programs_exit;
+    #[cfg(unix)]
+    use atexit as at_the_programs_exit;
+    stay_loaded();
+    // SAFETY: the library stays loaded, so the handler's code is there when it is called.
+    unsafe { at_the_programs_exit(hang_at_the_programs_own_exit) };
+}
+
+fn hang_saying(what: &str) {
+    println!("{what} runs");
+    hang();
+}
+
+impl Entry for Ending {
+    fn activate(&self, context: &Context) -> Pending<Finished> {
+        if std::env::var_os(LEAVES_VARIABLE).is_none() {
+            return Providing.activate(context);
+        }
+        let _ = PLUGIN.set(context.manifest().import_name.clone());
+        if leaves("running") {
+            stay_loaded();
+            std::thread::spawn(hang);
+        }
+        if leaves("working") {
+            plugin_thread(hang).expect("the thread is started");
+        }
+        if leaves("polling") {
+            // SAFETY: the handler lies in this library, whose unload runs it before the code goes.
+            unsafe { atexit(hang_at_an_exit) };
+            for _ in 0..3 {
+                let polling = context.clone();
+                plugin_thread(move || {
+                    loop {
+                        let _ = polling.get(HOST_PROBE);
+                    }
+                })
+                .expect("the thread is started");
+            }
+        }
+        if leaves("writing") {
+            let writing = context.clone();
+            plugin_thread(move || {
+                loop {
+                    write(&writing, "x".repeat(LONG_TEXT_LENGTH));
+                }
+            })
+            .expect("the thread is started");
+        }
+        if leaves("serving") {
+            let methods = Relay::new("alpha".to_owned(), |_| ())
+                .methods()
+                .with("wait", |_| {
+                    hang_saying("wait");
+                    Ok(None)
+                });
+            context
+                .provide(RELAY_ID, Arc::new(methods))
+                .expect("the relay is provided");
+        }
+        if leaves("calling") {
+            let step = [("wait".to_owned(), Json::Number(5.0))].into();
+            relay_step(context, &step, &Mutex::default());
+        }
+        if leaves("activating") {
+            hang_saying("activate");
+        }
+        finished(Ok(()))
+    }
+
+    fn deactivate(&self) -> Option<Pending<Finished>> {
+        if leaves("held") {
+            hang_saying("deactivate");
+        }
+        if leaves("printing") {
+            // SAFETY: the call takes a number.
+            unsafe { putchar(b'!'.into()) };
+        }
+        if leaves("exiting") {
+            hang_at_the_programs_exit();
+        }
+        if leaves("late") {
+            std::thread::spawn(fill_standard_error);
+            std::thread::sleep(LATE);
+        }
+        if leaves("lingering") {
+            // SAFETY: the handler lies in this library, whose unload runs it before the code goes.
+            unsafe { atexit(hang_at_an_exit) };
+        }
+        if leaves("slowly") {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+        None
+    }
+
+    fn actions(&self) -> weivel_rust::host::Methods {
+        weivel_rust::host::Methods::new().with("wave", |_| {
+            if leaves("acting") {
+                hang_saying("wave");
+            }
+            Ok(None)
+        })
+    }
+}
+
+extern "C" fn hang_at_an_exit() {
+    hang();
+}
+
+/// The plugin this copy of the library is, none for a library of the plan.
+static PLUGIN: OnceLock<String> = OnceLock::new();
+
+/// How long the copy of the library that `who` is takes to unload, of `LEAVES_VARIABLE`'s `unload <who>=<how long>...`.
+fn unloading_of(who: &str) -> Option<String> {
+    let asked = std::env::var(LEAVES_VARIABLE).ok()?;
+    asked
+        .strip_prefix("unload ")?
+        .split(' ')
+        .find_map(|word| word.strip_prefix(who)?.strip_prefix('='))
+        .map(str::to_owned)
+}
+
+extern "C" fn unload_as_asked() {
+    let who = PLUGIN.get().map_or("plan", String::as_str);
+    let Some(asked) = unloading_of(who) else {
+        return;
+    };
+    println!("{who} unloads");
+    match asked.parse() {
+        Ok(milliseconds) => std::thread::sleep(std::time::Duration::from_millis(milliseconds)),
+        Err(_) => hang(),
+    }
+    println!("{who} unloaded");
+}
+
+extern "C" fn hang_at_the_programs_own_exit() {
+    hang_saying("exit");
+}
+
+unsafe extern "C" {
+    fn atexit(handler: extern "C" fn()) -> std::ffi::c_int;
+    fn putchar(character: std::ffi::c_int) -> std::ffi::c_int;
+    #[cfg(windows)]
+    fn _crt_atexit(handler: extern "C" fn()) -> std::ffi::c_int;
+    #[cfg(unix)]
+    fn dladdr(address: *const (), found: *mut [*const std::ffi::c_char; 4]) -> std::ffi::c_int;
+    #[cfg(unix)]
+    fn dlopen(path: *const std::ffi::c_char, how: std::ffi::c_int) -> *mut std::ffi::c_void;
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetModuleHandleExW(
+        how: u32,
+        address: *const (),
+        library: *mut *mut std::ffi::c_void,
+    ) -> std::ffi::c_int;
+}
+
+/// The one bytes function this library declares when a test loads it as a library of a plan, which nobody calls.
+#[unsafe(no_mangle)]
+pub extern "C" fn lasting_nothing() -> std::ffi::c_int {
+    1
+}
+
+/// What frees a bytes function's answer, which a declaration of one names.
+#[unsafe(no_mangle)]
+pub extern "C" fn lasting_release() {}
+
+/// Run by the system as it loads this library: with `LEAVES_VARIABLE` saying `unloading`, the library's own end never
+/// returns, which a run that loaded it as a library of its plan comes to once `stop` answered; saying `unload`, it
+/// takes as long as that says.
+#[used]
+#[cfg_attr(windows, unsafe(link_section = ".CRT$XCU"))]
+#[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+#[cfg_attr(
+    all(unix, not(target_os = "macos")),
+    unsafe(link_section = ".init_array")
+)]
+static AT_LOAD: extern "C" fn() = {
+    extern "C" fn at_load() {
+        if leaves("unloading") {
+            // SAFETY: the handler lies in this library, whose unload runs it before the code goes.
+            unsafe { atexit(hang_at_an_exit) };
+        }
+        if std::env::var(LEAVES_VARIABLE).is_ok_and(|asked| asked.starts_with("unload ")) {
+            // SAFETY: as above.
+            unsafe { atexit(unload_as_asked) };
+        }
+    }
+    at_load
+};
 
 /// Wants the providing plugin's probe and writes the address its want settles with, and the ids it may reach.
 #[derive(Default)]
@@ -221,7 +514,7 @@ impl Entry for Describing {
     }
 }
 
-weivel_rust::export_entry!(Providing);
+weivel_rust::export_entry!(Ending);
 weivel_rust::export_entry!(consuming_entry, Consuming);
 weivel_rust::export_entry!(panicking_entry, Panicking);
 weivel_rust::export_entry!(owning_entry, Owning::default());
@@ -440,7 +733,7 @@ impl Entry for TreeStashing {
                     *TREE_STASH.lock().unwrap() = Some(bound.clone());
                     Ok(None)
                 }
-                other => Err(format!("stash was handed {other:?}")),
+                other => Err(format!("stash was handed {other:?}").into()),
             })
             .with("call_stashed", |_| {
                 let stashed = TREE_STASH.lock().unwrap().clone();
@@ -465,7 +758,7 @@ impl Entry for TreeStashing {
                             .extend(answers.value().cloned());
                         Ok(None)
                     }
-                    other => Err(format!("open answered {other:?}")),
+                    other => Err(format!("open answered {other:?}").into()),
                 }
             })
             .with("serve_counter", |_| {
@@ -559,7 +852,7 @@ impl Entry for ConfigKeeping {
                 weivel_rust::standard::Config::of(&object).ok_or("the config is not bound")?;
             match config.get("greeting") {
                 Ok(setting) => Ok(Some(weivel_rust::host::Tree::Text(format!("{setting:?}")))),
-                Err(refused) => Err(refused.to_string()),
+                Err(refused) => Err(refused.into()),
             }
         })
     }

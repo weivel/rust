@@ -9,6 +9,7 @@ pub(crate) const STATUS_NONE: i32 = 1;
 pub(crate) const STATUS_MALFORMED: i32 = 2;
 pub(crate) const STATUS_REFUSED: i32 = 3;
 pub(crate) const STATUS_OUT_OF_MEMORY: i32 = 4;
+pub(crate) const STATUS_OUTCOME_UNKNOWN: i32 = 5;
 
 pub(crate) const EVENT_LOG: u32 = 1;
 pub(crate) const EVENT_REFUSAL: u32 = 2;

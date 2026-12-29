@@ -3,6 +3,8 @@
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use super::signals::terminate_signals;
+
 /// Milliseconds since the Unix epoch, as the program's clock reads; 0 for a clock set before it.
 pub(super) fn now_millis() -> i64 {
     SystemTime::now()
@@ -22,12 +24,27 @@ pub(super) enum WaitEnd {
     Woken,
 }
 
+/// How far a run is: at its plan, leaving its plugins, or past `stop`, with the code it ends with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum RunStage {
+    #[default]
+    AtItsPlan,
+    Leaving,
+    Stopped(u32),
+}
+
 #[derive(Default)]
 struct StopState {
     requested: bool,
     /// Set once the run's event bus woke it, until the serving run delivers. It lives beside the stop because a serving
     /// run waits on the stop's condition alone.
     events_waiting: bool,
+    /// How far the run is, for whoever bounds its end.
+    stage: RunStage,
+    /// How many terminate signals had been heard when the run reached [`RunStage::Stopped`].
+    signals_until_stopped: u32,
+    /// What the run waits on that may never end.
+    holding: Option<String>,
 }
 
 /// How a host program is asked to end a run: once requested, it stays requested. Cloning it shares it, so the one
@@ -65,6 +82,60 @@ impl StopRequest {
     /// Whether the stop is requested.
     pub fn is_requested(&self) -> bool {
         self.state().requested
+    }
+
+    /// Tells whoever waits on the request how far its run is.
+    pub(super) fn reach(&self, stage: RunStage) {
+        let mut state = self.state();
+        state.stage = stage;
+        state.signals_until_stopped = terminate_signals();
+        drop(state);
+        self.shared.1.notify_all();
+    }
+
+    /// Whether a terminate signal was heard once the run had ended.
+    pub(super) fn is_asked_after_the_run(&self) -> bool {
+        let state = self.state();
+        matches!(state.stage, RunStage::Stopped(_))
+            && state.signals_until_stopped != terminate_signals()
+    }
+
+    pub(super) fn stage(&self) -> RunStage {
+        self.state().stage
+    }
+
+    /// Notes `line` as what the run waits on until `wait` ended.
+    pub(super) fn while_holding<Answer>(
+        &self,
+        line: &str,
+        wait: impl FnOnce() -> Answer,
+    ) -> Answer {
+        self.note_holding(Some(line.to_owned()));
+        let answer = wait();
+        self.note_holding(None);
+        answer
+    }
+
+    /// Notes what the run waits on that may never end, or nothing any more.
+    pub(super) fn note_holding(&self, holding: Option<String>) {
+        self.state().holding = holding;
+    }
+
+    /// What the run waits on that may never end.
+    pub(super) fn holding(&self) -> Option<String> {
+        self.state().holding.clone()
+    }
+
+    /// Waits at most `longest` for the request or the run's own end, answering whether either came.
+    pub(super) fn wait_for_an_end(&self, longest: Duration) -> bool {
+        let goes_on =
+            |state: &mut StopState| !state.requested && state.stage == RunStage::AtItsPlan;
+        let (state, _) = self
+            .shared
+            .1
+            .wait_timeout_while(self.state(), longest, goes_on)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.requested || state.stage != RunStage::AtItsPlan
     }
 
     /// Marks events waiting and wakes whoever waits on the request, from any thread: what the run's event bus calls.

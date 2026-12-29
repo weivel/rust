@@ -21,13 +21,11 @@ use super::read::{Answering, Reader};
 use super::served::served;
 use super::value::{Members, Tree, TreeDefinition, Value};
 use super::write::Writer;
-use crate::host::Methods;
+use crate::core::{STATUS_NONE, STATUS_OK, STATUS_OUTCOME_UNKNOWN, STATUS_REFUSED};
+use crate::host::{MethodFailure, Methods};
 
 /// A refusal's member a refused method's text is written to.
 const REFUSAL_DETAIL: &str = "detail";
-const STATUS_OK: u32 = 0;
-const STATUS_NONE: u32 = 1;
-const STATUS_REFUSED: u32 = 3;
 
 /// What was written into answered memory: the arena each place's answer lies in, kept until the RELEASE record naming
 /// the place, and each handle answered with a release, under the handle, with no arena; each place's oldest first,
@@ -60,8 +58,31 @@ pub(crate) struct NativeContract {
     written: Mutex<Written>,
 }
 
-/// What became of one served call: the `weivel_status` to answer it with.
-pub(crate) type ServedStatus = u32;
+/// What became of one served call.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ServedCall {
+    /// The `weivel_status` to answer it with.
+    pub(crate) status: i32,
+    /// Why its outcome is unknown, which has no refusal to tell it.
+    pub(crate) unknown: Option<String>,
+}
+
+impl ServedCall {
+    fn answered(status: i32) -> ServedCall {
+        ServedCall {
+            status,
+            unknown: None,
+        }
+    }
+
+    /// The work may have been done, so its caller is not told that nothing happened.
+    fn unknown(why: String) -> ServedCall {
+        ServedCall {
+            status: STATUS_OUTCOME_UNKNOWN,
+            unknown: Some(why),
+        }
+    }
+}
 
 /// What reading a served call's inputs makes of a handle, the number its provider answered for it, and of a
 /// definition, which is bound by the description the contract nests for it. A definition handed in is held by whoever
@@ -376,8 +397,9 @@ impl NativeContract {
 
     /// Calls the method of `methods` the operation at `operation` names with the inputs `native` holds, and writes what
     /// it answered where the answers' pointers point: OK with the record of its answers, NONE when it answered nothing
-    /// or null, REFUSED with its failure as the refusal's detail, and REFUSED for an operation the object does not
-    /// offer or a value it cannot carry.
+    /// or null, REFUSED with its failure as the refusal's detail, REFUSED for an operation the object does not offer or
+    /// an input it cannot read, and OUTCOME_UNKNOWN for an answer it cannot carry, since the method ran, and for a
+    /// failure that says so.
     ///
     /// # Safety
     /// `native` is a SERVE record's native arguments for the operation, the engine's until the call is answered.
@@ -386,9 +408,9 @@ impl NativeContract {
         methods: &Methods,
         operation: u32,
         native: *const *mut c_void,
-    ) -> ServedStatus {
+    ) -> ServedCall {
         let Some(operation) = self.operation(operation) else {
-            return STATUS_REFUSED;
+            return ServedCall::answered(STATUS_REFUSED);
         };
         let parameters = &operation.parameters[1.min(operation.parameters.len())..];
         // SAFETY: as the caller promised, one pointer per parameter after the context.
@@ -402,21 +424,26 @@ impl NativeContract {
         };
         let answered = methods
             .call(&operation.name, Some(&Tree::Record(inputs)))
-            .unwrap_or_else(|| Err(format!("the provider offers no {}", operation.name)));
+            .unwrap_or_else(|| Err(format!("the provider offers no {}", operation.name).into()));
         if matches!(answered, Ok(None) | Ok(Some(Tree::Null)))
             && operation.returns == RETURNS_STATUS
         {
-            return STATUS_NONE;
+            return ServedCall::answered(STATUS_NONE);
         }
-        match answered.and_then(answers_of) {
-            // SAFETY: each answer's place is an empty place of its kind.
-            Ok(answers) => {
-                match unsafe { self.write_answers(operation, parameters, &places, &answers) } {
-                    Ok(()) => STATUS_OK,
-                    Err(detail) => self.refuse(operation, parameters, &places, &detail),
-                }
+        let answered = match answered {
+            Ok(answered) => answered,
+            Err(MethodFailure::OutcomeUnknown(why)) => return ServedCall::unknown(why),
+            Err(MethodFailure::Refused(why)) => {
+                return self.refuse(operation, parameters, &places, &why);
             }
-            Err(detail) => self.refuse(operation, parameters, &places, &detail),
+        };
+        let written = answers_of(answered).and_then(|answers| {
+            // SAFETY: each answer's place is an empty place of its kind.
+            unsafe { self.write_answers(operation, parameters, &places, &answers) }
+        });
+        match written {
+            Ok(()) => ServedCall::answered(STATUS_OK),
+            Err(why) => ServedCall::unknown(why),
         }
     }
 
@@ -508,7 +535,7 @@ impl NativeContract {
         parameters: &[Parameter],
         places: &[usize],
         detail: &str,
-    ) -> ServedStatus {
+    ) -> ServedCall {
         let refusal = parameters
             .iter()
             .zip(places)
@@ -522,7 +549,7 @@ impl NativeContract {
                 let _ = unsafe { self.fill(operation, parameter, &Tree::Record(members), block) };
             }
         }
-        STATUS_REFUSED
+        ServedCall::answered(STATUS_REFUSED)
     }
 
     /// # Safety
@@ -700,8 +727,8 @@ impl NativeContract {
 mod tests {
     use std::ffi::{c_char, c_void};
 
-    use super::NativeContract;
-    use crate::host::Methods;
+    use super::{NativeContract, ServedCall};
+    use crate::core::{STATUS_OK, STATUS_OUTCOME_UNKNOWN, STATUS_REFUSED};
     use crate::host::description::abi::{
         KIND_CONTEXT, KIND_F64, KIND_I64, KIND_SIZE, KIND_TEXT, KIND_U32, KIND_U64, RETURNS_STATUS,
         ROLE_ANSWER, ROLE_INPUT,
@@ -709,7 +736,8 @@ mod tests {
     use crate::host::description::definition::Binding;
     use crate::host::description::described::{Description, Operation, Parameter};
     use crate::host::description::holdings::{Holdings, Mapping};
-    use crate::host::description::value::Tree;
+    use crate::host::description::value::{CallStatus, DescribedCallError, Tree};
+    use crate::host::{MethodFailure, MethodResult, Methods};
 
     fn parameter(name: &str, kind: u32, role: u32) -> Parameter {
         Parameter {
@@ -762,8 +790,8 @@ mod tests {
             (&raw const found).cast_mut().cast::<c_void>(),
         ];
         // SAFETY: one pointer per parameter after the context, each at its value, as a SERVE record's.
-        let status = unsafe { contract.serve(methods, 0, native.as_ptr()) };
-        assert_eq!(status, super::STATUS_OK);
+        let served = unsafe { contract.serve(methods, 0, native.as_ptr()) };
+        assert_eq!(served, ServedCall::answered(STATUS_OK));
         text as usize
     }
 
@@ -782,6 +810,80 @@ mod tests {
         assert_eq!(first, second);
         let written = contract.written.lock().expect("unpoisoned");
         assert_eq!(written.unreleased.len(), 1);
+    }
+
+    /// What one `find` is told whose method ends as `ended`.
+    fn told(ended: fn() -> MethodResult) -> ServedCall {
+        let key = c"key".as_ptr();
+        let mut text: *const c_char = std::ptr::null();
+        let found: *mut *const c_char = &mut text;
+        let native = [
+            (&raw const key).cast_mut().cast::<c_void>(),
+            (&raw const found).cast_mut().cast::<c_void>(),
+        ];
+        let methods = Methods::new().with("find", move |_| ended());
+        // SAFETY: one pointer per parameter after the context, each at its value, as a SERVE record's.
+        unsafe { finder().serve(&methods, 0, native.as_ptr()) }
+    }
+
+    #[test]
+    fn an_answer_that_cannot_be_handed_over_is_an_unknown_outcome_and_a_failure_a_refusal() {
+        let unwritable: fn() -> MethodResult = || {
+            Ok(Some(Tree::Record(vec![(
+                "found".to_owned(),
+                Tree::Number(1.0),
+            )])))
+        };
+        let no_record: fn() -> MethodResult = || Ok(Some(Tree::Text("found".to_owned())));
+        for ended in [unwritable, no_record] {
+            let served = told(ended);
+            assert_eq!(served.status, STATUS_OUTCOME_UNKNOWN);
+            assert!(served.unknown.is_some());
+        }
+        assert_eq!(
+            told(|| Err("nothing done".into())),
+            ServedCall::answered(STATUS_REFUSED)
+        );
+    }
+
+    /// What a call of another program's `find` ended with, as a method that made it is told.
+    fn nested(status: CallStatus) -> DescribedCallError {
+        DescribedCallError {
+            operation: "find".to_owned(),
+            status,
+            detail: None,
+            fix: None,
+        }
+    }
+
+    #[test]
+    fn a_method_that_panicked_may_have_done_its_work() {
+        let served = told(|| panic!("half way"));
+        assert_eq!(served.status, STATUS_OUTCOME_UNKNOWN);
+        assert!(served.unknown.is_some_and(|why| why.contains("half way")));
+    }
+
+    #[test]
+    fn a_method_passes_on_what_the_call_it_made_was_told() {
+        let served = told(|| Err(nested(CallStatus::Returned(STATUS_OUTCOME_UNKNOWN)).into()));
+        assert_eq!(served.status, STATUS_OUTCOME_UNKNOWN);
+        assert!(served.unknown.is_some_and(|why| why.contains("find")));
+        assert_eq!(
+            told(|| Err(nested(CallStatus::ProviderFault).into())).status,
+            STATUS_OUTCOME_UNKNOWN
+        );
+        for beyond in [STATUS_OUTCOME_UNKNOWN + 1, 77, -1] {
+            let failed = nested(CallStatus::Returned(beyond));
+            assert!(failed.is_outcome_unknown());
+            assert!(matches!(failed.into(), MethodFailure::OutcomeUnknown(_)));
+        }
+        for nothing_done in [
+            || Err(nested(CallStatus::Returned(STATUS_REFUSED)).into()),
+            || Err(nested(CallStatus::CallersMistake).into()),
+            || Err(nested(CallStatus::Unloaded).into()),
+        ] {
+            assert_eq!(told(nothing_done), ServedCall::answered(STATUS_REFUSED));
+        }
     }
 
     /// The wire probe's `scalars`, as its description lays it out: eleven parameters, the context included.
@@ -877,8 +979,8 @@ mod tests {
             (&raw const answers[4]).cast_mut().cast::<c_void>(),
         ];
         // SAFETY: one pointer per parameter after the context, each at its value, as a SERVE record's.
-        let status = unsafe { contract.serve(&methods, 0, native.as_ptr()) };
-        assert_eq!(status, super::STATUS_OK);
+        let served = unsafe { contract.serve(&methods, 0, native.as_ptr()) };
+        assert_eq!(served, ServedCall::answered(STATUS_OK));
         assert_eq!(
             (inverted, doubled, negated, half, grown),
             (0xF0F0_F0F0, 2048, 12, 2.75, 42)

@@ -12,7 +12,7 @@ use super::closures::MadeDefinition;
 use super::definition::Binding;
 use super::handed::HandedDefinition;
 use super::native::NativeContract;
-use crate::core::STATUS_REFUSED;
+use crate::core::STATUS_OUTCOME_UNKNOWN;
 use crate::host::Methods;
 
 /// What a served definition's context points at.
@@ -76,7 +76,8 @@ unsafe extern "C" fn serve(
             unsafe {
                 state
                     .contract
-                    .serve(&state.methods, index, arguments.cast_const()) as i32
+                    .serve(&state.methods, index, arguments.cast_const())
+                    .status
             }
         } else {
             let parameters = state.contract.parameters_after_context(index);
@@ -86,5 +87,5 @@ unsafe extern "C" fn serve(
             0
         }
     }))
-    .unwrap_or(STATUS_REFUSED)
+    .unwrap_or(STATUS_OUTCOME_UNKNOWN)
 }

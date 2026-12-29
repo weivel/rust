@@ -11,11 +11,12 @@ use std::sync::{Arc, Mutex, Weak};
 use super::abi::Answering;
 use crate::core::Answer;
 use crate::host::description::{Tree, TreeDefinition, WeakBoundDefinition};
-use crate::host::methods::{MethodResult, Methods};
+use crate::host::methods::{MethodFailure, MethodResult, Methods};
 
 const ANSWERED_NOTHING: u64 = 0;
 const ANSWERED_A_TREE: u64 = 1;
 const FAILED: u64 = 2;
+const OUTCOME_UNKNOWN: u64 = 3;
 
 const NULL: u8 = 0;
 const FALSE: u8 = 1;
@@ -471,17 +472,23 @@ pub(super) fn answering_of(
                 bytes,
                 ..Answering::default()
             }),
-            Err(failure) => Ok(Answering {
-                number: FAILED,
-                texts: vec![format!("the method answered what cannot cross: {failure}")],
-                ..Answering::default()
-            }),
+            Err(why) => Ok(failed(&MethodFailure::OutcomeUnknown(format!(
+                "the method answered what cannot cross: {why}"
+            )))),
         },
-        Err(failure) => Ok(Answering {
-            number: FAILED,
-            texts: vec![failure],
-            ..Answering::default()
-        }),
+        Err(failure) => Ok(failed(&failure)),
+    }
+}
+
+fn failed(failure: &MethodFailure) -> Answering {
+    let (number, why) = match failure {
+        MethodFailure::Refused(why) => (FAILED, why),
+        MethodFailure::OutcomeUnknown(why) => (OUTCOME_UNKNOWN, why),
+    };
+    Answering {
+        number,
+        texts: vec![why.clone()],
+        ..Answering::default()
     }
 }
 
@@ -493,13 +500,28 @@ pub(super) fn result_of(
 ) -> MethodResult {
     let answered = match answered {
         Ok(answered) => answered,
-        Err(Answer::Absent) => return Err(format!("the plugin offers no method {name}")),
-        Err(failure) => return Err(format!("the method {name} could not be called: {failure}")),
+        Err(Answer::Defect(why)) => {
+            return Err(MethodFailure::OutcomeUnknown(format!(
+                "the method {name} was called and answered nothing: {why}"
+            )));
+        }
+        Err(Answer::Absent) => return Err(format!("the plugin offers no method {name}").into()),
+        Err(failure) => {
+            return Err(format!("the method {name} could not be called: {failure}").into());
+        }
     };
     match answered.number {
         ANSWERED_NOTHING => Ok(None),
-        ANSWERED_A_TREE => decode(&answered.bytes, definitions).map(Some),
-        _ => Err(answered.texts.into_iter().next().unwrap_or_default()),
+        ANSWERED_A_TREE => decode(&answered.bytes, definitions)
+            .map(Some)
+            .map_err(MethodFailure::OutcomeUnknown),
+        number => {
+            let why = answered.texts.into_iter().next().unwrap_or_default();
+            Err(match number {
+                FAILED => MethodFailure::Refused(why),
+                _ => MethodFailure::OutcomeUnknown(why),
+            })
+        }
     }
 }
 

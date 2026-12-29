@@ -97,7 +97,7 @@ fn settles(shared: &Arc<Shared>, id: u64, active: bool) {
         }
     });
     if let Some(plugin) = releasing {
-        let _ = shared.host.release(plugin);
+        drop(shared.host.release(plugin));
     }
 }
 

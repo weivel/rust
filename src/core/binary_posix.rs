@@ -10,7 +10,7 @@ const RTLD_LOCAL: c_int = 4;
 #[cfg(not(target_os = "macos"))]
 const RTLD_LOCAL: c_int = 0;
 
-/// glibc before 2.34 keeps the loader in `libdl`; from 2.34 that library is an empty stub, so naming it costs nothing.
+// glibc before 2.34 keeps the loader in `libdl`; from 2.34 that library is an empty stub, so naming it costs nothing.
 #[cfg_attr(all(target_os = "linux", target_env = "gnu"), link(name = "dl"))]
 unsafe extern "C" {
     fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;

@@ -7,7 +7,7 @@ use super::crossing::Crossing;
 use super::events::RunEvents;
 use super::options::{FAILED_RUN_EXIT, ProgramLog, RunHostOptions, text_for_c};
 use super::plugins::PluginRun;
-use super::stop::{StopRequest, WaitEnd, now_millis};
+use super::stop::{RunStage, StopRequest, WaitEnd, now_millis};
 use crate::context::{Object, Pending, Settle, pending};
 use crate::core::CoreBinary;
 use crate::host::{DescribedCallError, Host, HostOptions, LoadedLibrary};
@@ -91,6 +91,16 @@ impl Starting {
         }
     }
 
+    /// Lets go of the run's plugins, and with them of the host and the core they hold.
+    fn end(&self) {
+        let plugins = self
+            .plugins
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        drop(plugins);
+    }
+
     fn plugins(&self) -> Option<Arc<PluginRun>> {
         self.plugins
             .lock()
@@ -118,17 +128,24 @@ impl Run<'_> {
         if let Err(ending) = self.carry_out_the_plan(starting) {
             log_ending(&self.log, "carrying out the plan", ending);
         }
+        self.options.stop.reach(RunStage::Leaving);
         if let Some(crossing) = &self.crossing {
-            crossing.stop_serving();
+            crossing.stop_serving(&self.options.stop);
         }
         if let Some(plugins) = &self.plugins {
             plugins.release_every();
         }
         if let Some(crossing) = &self.crossing {
-            crossing.await_providers_idle();
-            crossing.end();
+            crossing.await_providers_idle(&self.options.stop);
+            crossing.end(&self.options.stop);
         }
-        match self.provider.stop() {
+        let stopped = self
+            .options
+            .stop
+            .while_holding("its plugins left, but the run did not end", || {
+                self.provider.stop()
+            });
+        match stopped {
             Ok(code) => code,
             Err(refused) => {
                 log_ending(&self.log, "stop", Ending::Refused(refused));
@@ -168,6 +185,7 @@ impl Run<'_> {
             self.log.clone(),
             &self.libraries,
             events,
+            self.options.stop.clone(),
         ));
         self.plugins = Some(plugins.clone());
         self.crossing = Crossing::open(
@@ -176,6 +194,7 @@ impl Run<'_> {
             &self.log,
             &self.plan,
             &self.libraries,
+            &self.options.stop,
         );
         if let Some(crossing) = &self.crossing {
             crossing.await_imports(&self.options.stop);
@@ -271,15 +290,29 @@ impl Run<'_> {
             _ => plugins.action_of(plan.action_plugin.as_deref(), plan.action_name.as_deref()),
         };
         let ran = action.and_then(|action| {
+            self.options
+                .stop
+                .note_holding(Some(action_that_holds(plan)));
             let ran = action(plan.action_arguments.as_ref());
+            self.options.stop.note_holding(None);
             plugins.deliver();
-            ran
+            ran.map_err(|failure| failure.to_string())
         });
         match ran {
             Ok(result) => ActionEnding::Answered(result),
             Err(failure) => ActionEnding::Failed(text_for_c(&failure)),
         }
     }
+}
+
+/// What a run whose action never ends waits on.
+fn action_that_holds(plan: &HostPlan) -> String {
+    let action = match (&plan.action_service, &plan.action_method) {
+        (Some(service), Some(method)) => format!("{service}.{method}"),
+        _ => plan.action_name.clone().unwrap_or_default(),
+    };
+    let plugin = plan.action_plugin.as_deref().unwrap_or_default();
+    format!("the action {action} of {plugin} has not ended")
 }
 
 /// One run of the program over a host it made, answering the code it exits with.
@@ -365,6 +398,7 @@ fn run_to_the_end(options: &RunHostOptions, starting: &Starting) -> u32 {
         }
     };
     let exit = run_on(&host, &standard, options, starting);
+    options.stop.reach(RunStage::Stopped(exit));
     host.destroy().wait();
     exit
 }
@@ -416,8 +450,9 @@ impl RunningHost {
 /// describes, on a thread of its own in this process, and answers the running host once `started` has been told every
 /// plugin's outcome, or once the run has ended without getting that far. Every decision is the provider's; the program
 /// reads the clock and carries its answers out, and once `start` answered OK it calls `stop` last whatever happened.
-/// `options.stop` and the answer's [`RunningHost::stop`] are the same stop request. The libraries are unloaded, and the
-/// core destroyed, once the run has ended.
+/// `options.stop` and the answer's [`RunningHost::stop`] are the same stop request. The host's libraries and the core
+/// are unloaded before the run counts as ended, unless [`RunningHost::service`] is being asked on another thread just
+/// then, whose answer keeps the core loaded until it is given; a plugin's library follows on a thread of the seam's.
 pub fn start_host(options: RunHostOptions) -> RunningHost {
     let (reached, settle_reached) = pending::<()>();
     let (ended, settle_ended) = pending::<u32>();
@@ -434,6 +469,8 @@ pub fn start_host(options: RunHostOptions) -> RunningHost {
                 run_to_the_end(&options, &running)
             }))
             .unwrap_or(FAILED_RUN_EXIT);
+            let let_go = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| running.end()));
+            let exit = let_go.map_or(FAILED_RUN_EXIT, |()| exit);
             running.reach(None);
             settle_ended.settle(exit);
         });

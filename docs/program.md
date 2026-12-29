@@ -14,7 +14,7 @@ a program with one embeds `start_host` and draws while the run goes on. Its file
 | `RunningHost::service(plugin, id)` | the object the plugin whose manifest's `importName` is `plugin` itself registered under `id`, and still has; `None` for a registration of another plugin or of the host, and once the run has ended |
 | `RunningHost::stop()`, `RunningHost::ended()` | the stop request, and the exit code the run ends with, each a `Pending<u32>` a caller waits for, awaits or hands a callback |
 | `run_host(options) -> u32` | the run from start to end, answering its exit code |
-| `main(command_line) -> u32` | the `weivel-host` binary's command line, `weivel-host [--core <path>] [--standard <path>] <host library> [arguments...]`, the core's and the standard's shared libraries found beside the binary unless named, each terminate signal of the platform a stop request |
+| `main(command_line) -> !` | the `weivel-host` binary's command line, `weivel-host [--core <path>] [--standard <path>] [--end-within <milliseconds>] <host library> [arguments...]`, the core's and the standard's shared libraries found beside the binary unless named, each terminate signal of the platform a stop request, the process ended within a bound (below), `END_WITHIN` by default |
 
 ## One run
 
@@ -89,10 +89,13 @@ tells the provider that holds a NUL is written with each NUL as `\0`, so a C tex
 A plan with `exports` or `imports` is carried through the standard's driver (`weivel/wire_driver.h`), which runs every
 thread and whose engine (`weivel/wire_engine.h`) owns every byte that crosses, so the program writes no wire code; the
 code is in [src/program/crossing/](source/src/program/crossing/README.md). Once the bus is made the program makes the
-driver, refusing an engine table older than version 11, hands the engine the contract of each capability a loaded
+driver, refusing an engine table older than version 13, hands the engine the contract of each capability a loaded
 library publishes, the first library winning, registers and listens at each export, and connects to each import; what
-fails is logged and left out. Before the first plugin is activated it waits until each import's list was read and
-every mirror of it settled, or its connection ended, or a stop was requested.
+fails is logged and left out. An import that ended, also by the five seconds of its handshake on a loaded computer, is
+not connected again in that run: what it provided stays missing until the importing program is started again. The log
+names a deadline that passed, and says nothing when the other program closed the connection or died. Before the first
+plugin is activated it waits until each import's list was read and every mirror of it settled, or its connection ended,
+or a stop was requested.
 
 For each provider another program lists, the program registers one mirror plugin under the provider's import name and
 identity providing each listed capability by the engine's stand-in, bound by the contract of the library that published
@@ -107,7 +110,9 @@ thread of the driver as the method of the operation's name, handed a record of t
 contract's description: a number for every scalar and handle (a handle as the number its provider answered), a text or
 null, a list for texts, bytes and arrays, a record for a struct, and a value tree as itself, a parameter counting
 another left out. It answers a record of the answers by name, each written by the description into memory the program
-keeps for it, OK; nothing or null, NONE; or it fails, REFUSED with the failure as the refusal's detail. What it
+keeps for it, OK; nothing or null, NONE; or it fails, REFUSED with the failure as the refusal's detail, or
+OUTCOME_UNKNOWN when the failure says so, as `?` on a call it made to another program passes on. An answer the contract
+cannot carry is answered OUTCOME_UNKNOWN too, since the method ran. Each of the two is logged with its reason. What it
 answered is kept until the engine's release of that answer, or for an answer its operation names no release for, which
 is the provider's, as long as the provider is served. A release of a handle the method answered calls the method of
 the release's name with the handle under its parameter's name. A plugin providing several capabilities of one export
@@ -121,7 +126,7 @@ lies in, as any answer does. The host watches each capability an export serves f
 (`Host::host_context`), so a provider whose plugin leaves ACTIVE mid-run, quarantined or released, is withdrawn on the
 core's word that its implementation left. Before `stop` the program stops those watches, withdraws every provider and
 ends every connection the driver lists as accepted for its exports and not yet ended (one whose handshake is still to
-finish among them), which fails each call waiting on one at once and runs the cancel a description names (`@cancels`)
+finish among them), which ends each call waiting on one at once, its outcome unknown to its caller unless the call never left, and runs the cancel a description names (`@cancels`)
 for each call served on it; it waits until the driver reports (`cancels_ran`) that each connection it ended ran every
 cancel its drop queued, since a cancel reaches its provider only while its plugin is active, but never for the calls
 they cancel, warning after 5 seconds and every 60 after that; then it releases the plan's plugins, whose deactivation
@@ -134,10 +139,58 @@ every mirror plugin still held and destroys the driver.
 A run's stop request is a `StopRequest`, shared by the run and whoever started it, and once requested it stays
 requested; `RunningHost::stop` and the options' `stop` are the same request. The command line hooks SIGINT and SIGTERM
 on POSIX systems with `signal`, and Ctrl+C and Ctrl+Break, SIGINT and SIGBREAK, on Windows with
-`SetConsoleCtrlHandler`, each declared by hand, a handler only setting a flag, which a thread of the program's reads and
-turns into the stop request; that file is the module's only `unsafe`. The design named `sigaction`; `signal` is used
+`SetConsoleCtrlHandler`, each declared by hand, a handler only setting a flag, which the thread that bounds the end
+reads and turns into the stop request; that file, `signals.rs`, and `ending.rs`, which ends the process, are the
+module's only `unsafe`. The design named `sigaction`; `signal` is used
 instead because `struct sigaction` is laid out differently on Linux and on macOS, so declaring it by hand would mean one
 declaration per system, while `signal` takes only the number and the handler and leaves the handler installed on both.
 
 The command line exits with the run's code modulo 256, `process_exit_code`, since a process's exit status holds one
 byte on every platform, as a TypeScript host program's does.
+
+## The end is bounded
+
+A plugin whose release never returns, or a library whose unloading never does, would keep a program that was asked to
+end. So the command line's process ends within `--end-within` milliseconds, a whole number from 1 to 2147483647, 15000
+(`END_WITHIN`) unless a program's caller says otherwise, the same option and the same default in every language's host
+program (`src/program/ending.rs`).
+
+- The time counts once, on a clock no change of the system's time moves and that stands still while the machine sleeps,
+  from the stop request, whatever the run was doing then, or, when none came, from the moment the run left its plan: a
+  tick refused, an action finished, a failure. It goes on past `stop`, until the process is gone.
+- A request counts during an activation and during an action too, since one that hangs has to end as well. Whichever
+  outlasts the bound is cut off, and `started`, `finished` and `stop` are then never called. A program whose actions or
+  activations take long after a request passes a longer bound.
+- A run that ends in time is not touched, and it ends as soon as it can: the bound is no wait.
+- Once the run has ended, what its plugins left behind has two seconds, or what is left of the bound when that is less:
+  a thread started through `plugin_thread`, the drop of an entry, a library that unloads, a call into the host still
+  running. The program then says which plugin left what and ends the process with the run's code. A call is counted for
+  no plugin in particular, so it is told of every plugin whose library is still loaded. A library of the plan that
+  never unloads is part of the run and has the whole bound. Libraries are unloaded one at a time, so
+  a plugin's that never unloads keeps the run's own waiting: its two seconds count from when its turn came, and one that
+  waits for a library of the plan is neither cut off nor named.
+- The program always ends its process where it stands, never by returning from `main`: a thread a plugin left would run
+  beside the exit handlers of the libraries, and on Windows the system ends every other thread before it tells a loaded
+  library, so one that hangs there could no longer be ended. So a library still loaded then, since it pinned itself,
+  hears nothing of the end: neither its exit handlers nor its destructors run. On macOS that is every Rust plugin, whose
+  standard library's thread-locals keep it loaded. What the C library's streams hold is written out first.
+- When the time is over, the program says on standard error what has not ended: the plugin being activated or released
+  by its manifest, the action by its name, the imports that have not been connected or have not settled, the calls
+  other programs made into this one, or the closing of the calls between programs. It writes out its standard output
+  and what the C library's streams still hold, for at most a second more, and ends the process where it stands. It
+  exits with the code `stop` answered, or with 1 when `stop` had not answered, as it was then never called or never
+  returned.
+- A terminate signal that arrives once the run ended, while something a plugin or a library left still holds the
+  process, ends it at once in the same way. A further one that arrives before the run ended changes nothing.
+- On Windows a library that hangs as it is loaded or unloaded holds the loader's lock, and a terminate signal is heard on
+  a new thread that waits for that lock. Such a signal goes unheard; a bound that counts already still ends the process.
+- Whoever writes a plugin has that long from the stop request, together with every other plugin of the run, to leave.
+  What must not be lost is saved in `deactivate` first, before anything that can wait. A thread a plugin started in
+  any other way than through `plugin_thread` is waited for by nobody and ends with the process. One that
+  sits in a read of a C stream, as in `getchar()`, holds the end until the bound and a second more, as writing out the
+  streams waits for it. A plugin is a library with a standard library of its own, so what it printed without a line end
+  is in its own buffer, which nobody writes out for it, at the bound as at an ordinary end.
+- A host library that ends its plugins itself, with a shorter time of its own, comes first and can still log and clean
+  up. Whatever it leaves for `stop` to remove stays when the program's time is over before.
+- Only the command line does this, since the process is its own. A program that starts a run with `start_host` keeps its
+  process: it asks the run to stop, waits as long as it likes on a thread of its own, and ends its process itself.

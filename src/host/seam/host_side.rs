@@ -6,10 +6,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::ffi::{CString, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{Sender, channel};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 
 use super::abi::enum_texts;
 use super::abi::{
@@ -24,6 +22,7 @@ use super::abi::{
     size_of_table,
 };
 use super::locked;
+use super::retiring::{CallFromAPlugin, EntryNote, Retired, retire};
 use super::trees::{
     CrossedDefinition, CrossingCount, SeamDefinitions, StandIns, answering_of, decode, encode,
     result_of, struct_crossing,
@@ -57,28 +56,8 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 static CONTEXT_IDS: Mutex<BTreeMap<u64, Weak<ContextBox>>> = Mutex::new(BTreeMap::new());
 static COMPLETION_IDS: Mutex<BTreeMap<u64, Weak<CompletionRecord>>> = Mutex::new(BTreeMap::new());
 
-/// How many calls a plugin made into a host's side of the seam are running now, which a plugin's library is never
-/// closed under, since each returns into that library's code.
-static CALLS_FROM_PLUGINS: AtomicUsize = AtomicUsize::new(0);
-
 fn next_id() -> u64 {
     NEXT_ID.fetch_add(1, Ordering::Relaxed)
-}
-
-/// Counts one call a plugin made into the host's side while it runs.
-struct CallFromAPlugin;
-
-impl CallFromAPlugin {
-    fn enter() -> CallFromAPlugin {
-        CALLS_FROM_PLUGINS.fetch_add(1, Ordering::AcqRel);
-        CallFromAPlugin
-    }
-}
-
-impl Drop for CallFromAPlugin {
-    fn drop(&mut self) {
-        CALLS_FROM_PLUGINS.fetch_sub(1, Ordering::AcqRel);
-    }
 }
 
 /// An activate or deactivate in flight, kept until it is finished or its context is forgotten.
@@ -336,6 +315,7 @@ struct EntryHandle {
     table: SeamEntry,
     library: Option<Arc<PluginLibrary>>,
     stand_ins: StandIns,
+    note: EntryNote,
 }
 
 // SAFETY: the table's `data` is the plugin's, whose every function may be called from any thread, as the seam's
@@ -344,53 +324,29 @@ unsafe impl Send for EntryHandle {}
 // SAFETY: as above.
 unsafe impl Sync for EntryHandle {}
 
-/// An entry the host let go of, freed and its library dropped on the seam's own thread once no call a plugin made
-/// into the host is running, so neither runs inside a call that will return into the library's code.
-struct Retired {
-    table: SeamEntry,
-    library: Option<Arc<PluginLibrary>>,
-}
-
-// SAFETY: as for `EntryHandle`.
-unsafe impl Send for Retired {}
-
-fn retire(retired: Retired) {
-    static RETIRING: OnceLock<Mutex<Sender<Retired>>> = OnceLock::new();
-    let sender = RETIRING.get_or_init(|| {
-        let (sender, receiving) = channel::<Retired>();
-        let started = std::thread::Builder::new()
-            .name("weivel-seam-retire".to_owned())
-            .spawn(move || {
-                for retired in receiving {
-                    free_once_no_plugin_calls_in(retired);
-                }
-            });
-        if started.is_err() {
-            eprintln!("weivel: the seam's retiring thread could not be started, so retired entries stay loaded");
-        }
-        Mutex::new(sender)
-    });
-    if let Err(unsent) = locked(sender).send(retired) {
-        std::mem::forget(unsent.0);
-    }
-}
-
-fn free_once_no_plugin_calls_in(retired: Retired) {
-    while CALLS_FROM_PLUGINS.load(Ordering::Acquire) > 0 {
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    forget_crossed_out(retired.table.data as usize);
-    // SAFETY: nothing of the host holds the entry any more, so nothing calls the table after this.
-    let _ = catch_unwind(|| unsafe { (retired.table.free)(retired.table.data) });
-    drop(retired.library);
-}
-
 impl Drop for EntryHandle {
     fn drop(&mut self) {
+        let entry = FreedOnce(self.table);
+        let library = self.library.take();
         retire(Retired {
-            table: self.table,
-            library: self.library.take(),
+            note: self.note.again(),
+            free: Box::new(move || entry.free()),
+            unload: Box::new(move || drop(library)),
         });
+    }
+}
+
+/// The table of an entry nothing of the host calls any more.
+struct FreedOnce(SeamEntry);
+
+// SAFETY: as for `EntryHandle`.
+unsafe impl Send for FreedOnce {}
+
+impl FreedOnce {
+    fn free(self) {
+        forget_crossed_out(self.0.data as usize);
+        // SAFETY: nothing of the host holds the entry any more, so nothing calls the table after this.
+        let _ = catch_unwind(|| unsafe { (self.0.free)(self.0.data) });
     }
 }
 
@@ -457,7 +413,8 @@ impl EntryHandle {
         let Some(call) = self.table.call.filter(|_| self.calls_methods()) else {
             return Err(format!(
                 "the plugin's entry table carries no calls of methods, so {name} cannot be called"
-            ));
+            )
+            .into());
         };
         let definitions = DefinitionsOfPlugin {
             entry: self,
@@ -987,6 +944,7 @@ impl Host {
                 table,
                 library: Some(Arc::new(PluginLibrary { _library: library })),
                 stand_ins: StandIns::default(),
+                note: EntryNote::of(path),
             }),
             registry: Arc::downgrade(&self.shared.seam),
             contexts: Mutex::new(HashMap::new()),
@@ -1014,6 +972,7 @@ pub(super) fn entry_of_table(table: SeamEntry) -> Arc<dyn Entry> {
             table,
             library: None,
             stand_ins: StandIns::default(),
+            note: EntryNote::of(Path::new("")),
         }),
         registry: Weak::new(),
         contexts: Mutex::new(HashMap::new()),
@@ -1050,6 +1009,7 @@ impl SeamEntryOf {
     /// The box of `context`'s plugin, made at its first activate; what its last open made is let go of, since the
     /// core ended it.
     fn box_for(&self, registry: &Arc<SeamRegistry>, context: &Context) -> Arc<ContextBox> {
+        self.entry.note.name(&context.manifest().import_name);
         let mut contexts = locked(&self.contexts);
         let id = *contexts.entry(context.plugin()).or_insert_with(next_id);
         let boxed = locked(&registry.contexts)
