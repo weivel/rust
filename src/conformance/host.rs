@@ -841,9 +841,7 @@ impl Exporter {
                 let deadline = Instant::now() + HOST_VECTOR_BOUND * 2;
                 while !ended.load(Ordering::Acquire) && Instant::now() < deadline {
                     if let Some(release) = release_alone.take_if(|release| {
-                        record_lines(&release.witnessed)
-                            .iter()
-                            .any(|seen| *seen == release.after)
+                        record_lines(&release.witnessed).contains(&release.after)
                     }) && let Some(run) = &*running
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
