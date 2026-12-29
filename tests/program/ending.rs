@@ -190,7 +190,7 @@ impl Leaving {
         assert!(said.contains(&warned), "{said:?}");
     }
 
-    /// The child ends with its run's code before its bound.
+    /// The child ends with its run's code before its bound, with nothing left that has to be waited for.
     fn expect_the_runs_own_end(&mut self) {
         let (ended, after, said) = self.end();
         assert_eq!(
@@ -198,7 +198,7 @@ impl Leaving {
             Some(RUN_EXIT),
             "after {after:?}, {said:?}"
         );
-        assert!(!said.contains("did not end within"), "{said:?}");
+        assert!(!said.contains("so its process is ended"), "{said:?}");
     }
 }
 
