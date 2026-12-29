@@ -313,6 +313,9 @@ fn a_plugins_library_that_never_unloads_costs_a_long_bound_two_seconds() {
         );
 }
 
+/// @implNote only Windows unloads the test plugin that early: elsewhere a thread that ran a Rust library's code keeps
+/// that library loaded until the thread ends, and the run's own thread is one.
+#[cfg(windows)]
 #[test]
 fn a_plugins_library_that_hangs_before_the_host_unloads_its_own_costs_a_long_bound_two_seconds() {
     Leaving::start("unloading-first", "unloading", SERVES, LONGER_BOUND)
