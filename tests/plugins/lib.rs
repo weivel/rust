@@ -75,8 +75,8 @@ const LATE: std::time::Duration = std::time::Duration::from_millis(1600);
 /// The default entry, the one the command line can load: [`Providing`] unless `LEAVES_VARIABLE` says how it leaves:
 /// `held`, its deactivate never returning once it said on standard output that it runs; `slowly`, after two
 /// seconds; `running`, a thread of it going on; `quietly`, at once; `late`, a little past the test's bound, a
-/// thread of it filling standard error for good meanwhile, its library's own end then never returning; `lingering`,
-/// its entry going only a while after the run ended and its library's own end then never returning; `exiting`, the
+/// thread of it filling standard error for good meanwhile, its entry's drop then never returning; `lingering`, its
+/// entry going only a while after the run ended and its library's own end then never returning; `exiting`, the
 /// program's exit never returning once it said so on standard output; `working`, a thread it had [`plugin_thread`]
 /// start going on; `dropping`, its entry's drop never returning once it said on standard output that it runs;
 /// `polling`, three such threads asking the host for a service again and again, its library's own end never
@@ -94,6 +94,9 @@ impl Drop for Ending {
         }
         if leaves("dropping") {
             hang_saying("drop");
+        }
+        if leaves("late") {
+            hang();
         }
     }
 }
@@ -228,8 +231,6 @@ impl Entry for Ending {
             hang_at_the_programs_exit();
         }
         if leaves("late") {
-            // SAFETY: the handler lies in this library, whose unload runs it before the code goes.
-            unsafe { atexit(hang_at_an_exit) };
             std::thread::spawn(fill_standard_error);
             std::thread::sleep(LATE);
         }
