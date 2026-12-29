@@ -11,7 +11,7 @@ use super::command_line::process_exit_code;
 use super::options::FAILED_RUN_EXIT;
 use super::signals::{listen, terminate_signals};
 use super::stop::{RunStage, StopRequest};
-use crate::host::{await_the_retired, what_plugins_left};
+use crate::host::{await_the_retired, is_held_by_a_plugins_library, what_plugins_left};
 
 const POLL: Duration = Duration::from_millis(20);
 
@@ -97,12 +97,22 @@ fn await_the_end_of_the_plan(stop: &StopRequest) {
     }
 }
 
-/// Waits until `bound` passed, or a terminate signal came once the run had ended.
+/// Waits until `bound` passed, a terminate signal came once the run had ended, or a plugin's library that never unloads
+/// kept the ended run from unloading its own.
 fn await_a_cause(stop: &StopRequest, bound: Duration) -> Cause {
     let since = platform::awake();
+    let mut ended_at = None;
     while platform::awake().saturating_sub(since) < bound {
         if stop.is_asked_after_the_run() {
             return Cause::AskedAfterTheRun;
+        }
+        if matches!(stop.stage(), RunStage::Stopped(_)) {
+            let ended_at = *ended_at.get_or_insert_with(platform::awake);
+            if platform::awake().saturating_sub(ended_at) >= LEFT_BEHIND
+                && is_held_by_a_plugins_library(LEFT_BEHIND)
+            {
+                return Cause::LeftBehind;
+            }
         }
         std::thread::sleep(POLL);
     }

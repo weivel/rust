@@ -2,6 +2,8 @@
 
 use std::ffi::{CStr, c_void};
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
+use std::time::Instant;
 
 #[cfg(unix)]
 #[path = "binary_posix.rs"]
@@ -9,6 +11,31 @@ mod platform;
 #[cfg(windows)]
 #[path = "binary_windows.rs"]
 mod platform;
+
+/// When each library being closed now began to.
+static CLOSING: Mutex<Vec<Instant>> = Mutex::new(Vec::new());
+
+fn closing() -> MutexGuard<'static, Vec<Instant>> {
+    CLOSING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// When the library that has been closing longest began to, `None` when none is.
+pub(crate) fn oldest_closing() -> Option<Instant> {
+    closing().iter().min().copied()
+}
+
+fn close_noted(handle: *mut c_void) -> bool {
+    let began = Instant::now();
+    closing().push(began);
+    let is_closed = platform::close(handle);
+    let mut closing = closing();
+    if let Some(at) = closing.iter().position(|noted| *noted == began) {
+        closing.swap_remove(at);
+    }
+    is_closed
+}
 
 /// An open shared library, closed when dropped or by [`SharedLibrary::close`].
 pub(crate) struct SharedLibrary {
@@ -39,14 +66,14 @@ impl SharedLibrary {
     /// Closes the library now, answering whether the platform's loader closed it.
     pub(crate) fn close(mut self) -> bool {
         let handle = std::mem::replace(&mut self.handle, std::ptr::null_mut());
-        platform::close(handle)
+        close_noted(handle)
     }
 }
 
 impl Drop for SharedLibrary {
     fn drop(&mut self) {
         if !self.handle.is_null() {
-            platform::close(self.handle);
+            close_noted(self.handle);
         }
     }
 }

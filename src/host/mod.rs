@@ -60,6 +60,6 @@ pub use seam::{
     SeamEntry, SeamEvent, SeamManifest, SeamNumber, SeamOffer, SeamRefusal, SeamText, SeamTexts,
     SeamWant, SeamWantLimits, plugin_thread, seam_entry,
 };
-pub(crate) use seam::{await_the_retired, what_plugins_left};
+pub(crate) use seam::{await_the_retired, is_held_by_a_plugins_library, what_plugins_left};
 pub use services::HostService;
 pub use state::Host;

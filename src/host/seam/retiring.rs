@@ -9,6 +9,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use super::locked;
+use crate::core::binary::oldest_closing;
 
 const POLL: Duration = Duration::from_millis(1);
 
@@ -46,6 +47,8 @@ struct NotedEntry {
     /// The plugin, in the words a warning names it by.
     plugin: String,
     step: Step,
+    /// When it came to its step.
+    since: Instant,
 }
 
 /// Every entry a host loaded whose library is not closed yet, in the order they were loaded.
@@ -62,6 +65,7 @@ impl EntryNote {
         let noted = NotedEntry {
             plugin: format!("the plugin of {}", path.display()),
             step: Step::Held,
+            since: Instant::now(),
         };
         locked(&ENTRIES).insert(id, noted);
         EntryNote(id)
@@ -73,7 +77,10 @@ impl EntryNote {
     }
 
     fn reach(&self, step: Step) {
-        self.change(|noted| noted.step = step);
+        self.change(|noted| {
+            noted.step = step;
+            noted.since = Instant::now();
+        });
     }
 
     fn change(&self, change: impl FnOnce(&mut NotedEntry)) {
@@ -158,6 +165,20 @@ fn is_any_retiring() -> bool {
     locked(&ENTRIES)
         .values()
         .any(|noted| noted.step != Step::Held)
+}
+
+/// Whether a plugin's library has been unloading for `longest` and may keep whatever else this process unloads waiting.
+///
+/// @implNote the platform's loader unloads one library at a time, so a library that began to unload before the
+/// plugin's is the one that goes on, and the plugin's only waits for it.
+pub(crate) fn is_held_by_a_plugins_library(longest: Duration) -> bool {
+    let began = locked(&ENTRIES)
+        .values()
+        .find(|noted| noted.step == Step::Unloading)
+        .map(|noted| noted.since);
+    began.is_some_and(|began| {
+        began.elapsed() >= longest && oldest_closing().is_some_and(|oldest| oldest >= began)
+    })
 }
 
 /// What plugins left that has not ended, `None` when nothing is known of. A call into the host is counted for no plugin

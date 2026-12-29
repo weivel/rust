@@ -29,7 +29,7 @@ pub use abi::{
 pub use host_side::DEFAULT_ENTRY_SYMBOL;
 pub(crate) use host_side::SeamRegistry;
 pub use plugin_side::seam_entry;
-pub(crate) use retiring::{await_the_retired, what_plugins_left};
+pub(crate) use retiring::{await_the_retired, is_held_by_a_plugins_library, what_plugins_left};
 pub use threads::plugin_thread;
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

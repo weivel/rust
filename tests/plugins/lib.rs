@@ -1,6 +1,7 @@
 //! The test plugins the suite loads across the plugin seam, each exported under a symbol of its own, so one library
 //! carries every plugin a test hosts. Each writes what it saw to the host's log, where the suite reads it.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use weivel_rust::context::{
@@ -80,10 +81,12 @@ const LATE: std::time::Duration = std::time::Duration::from_millis(1600);
 /// program's exit never returning once it said so on standard output; `working`, a thread it had [`plugin_thread`]
 /// start going on; `dropping`, its entry's drop never returning once it said on standard output that it runs;
 /// `polling`, three such threads asking the host for a service again and again, its library's own end never
-/// returning; `writing`, such a thread writing to the host's log until nobody reads it. With `activating` its
-/// activate never returns, and with `acting` its action `wave`, each once it said on standard output that it runs.
-/// With `serving` it provides a relay whose `wait` says so and never returns, which it calls in another program
-/// with `calling`.
+/// returning; `writing`, such a thread writing to the host's log until nobody reads it; `printing`, a character of
+/// it still in the C library's standard output; `unloading`, its library's own end never returning from the start;
+/// `after-the-plan`, its library going only once a library of the plan, a copy of this one, is unloading, which
+/// takes that one four seconds. With `activating` its activate never returns, and with `acting` its action `wave`,
+/// each once it said on standard output that it runs. With `serving` it provides a relay whose `wait` says so and
+/// never returns, which it calls in another program with `calling`.
 #[derive(Default)]
 pub struct Ending;
 
@@ -91,6 +94,9 @@ impl Drop for Ending {
     fn drop(&mut self) {
         if leaves("lingering") {
             std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        if leaves("after-the-plan") {
+            std::thread::sleep(std::time::Duration::from_secs(1));
         }
         if leaves("dropping") {
             hang_saying("drop");
@@ -173,6 +179,7 @@ impl Entry for Ending {
         if std::env::var_os(LEAVES_VARIABLE).is_none() {
             return Providing.activate(context);
         }
+        IS_ACTIVATED.store(true, Ordering::Relaxed);
         if leaves("running") {
             stay_loaded();
             std::thread::spawn(hang);
@@ -227,6 +234,10 @@ impl Entry for Ending {
         if leaves("held") {
             hang_saying("deactivate");
         }
+        if leaves("printing") {
+            // SAFETY: the call takes a number.
+            unsafe { putchar(b'!'.into()) };
+        }
         if leaves("exiting") {
             hang_at_the_programs_exit();
         }
@@ -258,12 +269,24 @@ extern "C" fn hang_at_an_exit() {
     hang();
 }
 
+/// Whether this copy of the library is a plugin's, not a library of the plan.
+static IS_ACTIVATED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn unload_slowly_in_a_plan() {
+    if !IS_ACTIVATED.load(Ordering::Relaxed) {
+        println!("unload runs");
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        println!("unload ended");
+    }
+}
+
 extern "C" fn hang_at_the_programs_own_exit() {
     hang_saying("exit");
 }
 
 unsafe extern "C" {
     fn atexit(handler: extern "C" fn()) -> std::ffi::c_int;
+    fn putchar(character: std::ffi::c_int) -> std::ffi::c_int;
     #[cfg(windows)]
     fn _crt_atexit(handler: extern "C" fn()) -> std::ffi::c_int;
     #[cfg(unix)]
@@ -293,7 +316,8 @@ pub extern "C" fn lasting_nothing() -> std::ffi::c_int {
 pub extern "C" fn lasting_release() {}
 
 /// Run by the system as it loads this library: with `LEAVES_VARIABLE` saying `unloading`, the library's own end never
-/// returns, which a run that loaded it as a library of its plan comes to once `stop` answered.
+/// returns, which a run that loaded it as a library of its plan comes to once `stop` answered; saying
+/// `after-the-plan`, it takes four seconds where the library is one of the plan.
 #[used]
 #[cfg_attr(windows, unsafe(link_section = ".CRT$XCU"))]
 #[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
@@ -306,6 +330,10 @@ static AT_LOAD: extern "C" fn() = {
         if leaves("unloading") {
             // SAFETY: the handler lies in this library, whose unload runs it before the code goes.
             unsafe { atexit(hang_at_an_exit) };
+        }
+        if leaves("after-the-plan") {
+            // SAFETY: as above.
+            unsafe { atexit(unload_slowly_in_a_plan) };
         }
     }
     at_load

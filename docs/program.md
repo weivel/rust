@@ -166,7 +166,8 @@ program (`src/program/ending.rs`).
   a thread started through `plugin_thread`, the drop of an entry, a library that unloads, a call into the host still
   running. The program then says which plugin left what and ends the process with the run's code. A call is counted for
   no plugin in particular, so it is told of every plugin whose library is still loaded. A library of the plan that
-  never unloads is part of the run and has the whole bound.
+  never unloads is part of the run and has the whole bound. A plugin's library that never unloads keeps the loader from
+  unloading the run's own, so its two seconds count from there on, unless one of the plan began to unload before it.
 - The program always ends its process where it stands, never by returning from `main`: a thread a plugin left would run
   beside the exit handlers of the libraries, and on Windows the system ends every other thread before it tells a loaded
   library, so one that hangs there could no longer be ended. So a library still loaded then, since it pinned itself,
@@ -184,9 +185,10 @@ program (`src/program/ending.rs`).
   a new thread that waits for that lock. Such a signal goes unheard; a bound that counts already still ends the process.
 - Whoever writes a plugin has that long from the stop request, together with every other plugin of the run, to leave.
   What must not be lost is saved in `deactivate` first, before anything that can wait. A thread a plugin started in
-  any other way than through `plugin_thread` is waited for by nobody and ends with the process. A plugin is a library
-  with a standard library of its own, so what it printed without a line end is in its own buffer, which nobody writes
-  out for it, at the bound as at an ordinary end.
+  any other way than through `plugin_thread` is waited for by nobody and ends with the process. One that
+  sits in a read of a C stream, as in `getchar()`, holds the end until the bound and a second more, as writing out the
+  streams waits for it. A plugin is a library with a standard library of its own, so what it printed without a line end
+  is in its own buffer, which nobody writes out for it, at the bound as at an ordinary end.
 - A host library that ends its plugins itself, with a shorter time of its own, comes first and can still log and clean
   up. Whatever it leaves for `stop` to remove stays when the program's time is over before.
 - Only the command line does this, since the process is its own. A program that starts a run with `start_host` keeps its
