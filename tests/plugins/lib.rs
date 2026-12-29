@@ -576,6 +576,17 @@ impl Entry for LateDeactivating {
     }
 }
 
+/// Writes the name of the thread its activate runs on.
+#[derive(Default)]
+pub struct ThreadNaming;
+
+impl Entry for ThreadNaming {
+    fn activate(&self, context: &Context) -> Pending<Finished> {
+        write(context, format!("on {:?}", std::thread::current().name()));
+        finished(Ok(()))
+    }
+}
+
 static STASH: Mutex<Option<Object>> = Mutex::new(None);
 
 /// Stashes the described mirror where code of this library outlives its plugin.
@@ -708,6 +719,7 @@ impl HostVectorPlugin {
 
 weivel_rust::export_entry!(keeping_entry, Keeping::default());
 weivel_rust::export_entry!(late_entry, LateDeactivating);
+weivel_rust::export_entry!(thread_naming_entry, ThreadNaming);
 weivel_rust::export_entry!(stashing_entry, Stashing);
 weivel_rust::export_entry!(stash_calling_entry, StashCalling);
 weivel_rust::export_entry!(cursoring_entry, Cursoring::default());

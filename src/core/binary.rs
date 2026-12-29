@@ -70,10 +70,23 @@ unsafe impl Sync for SharedLibrary {}
 impl SharedLibrary {
     /// Opens the library at `path`, or answers `None` when it is no library this process can load.
     pub(crate) fn open(path: &Path) -> Option<SharedLibrary> {
+        SharedLibrary::opened_by(platform::open, path)
+    }
+
+    /// Opens the library at `path` as [`SharedLibrary::open`] does, one that has the system run its code as a thread
+    /// ends, so a thread that ran its code may end after its close.
+    pub(crate) fn open_threaded(path: &Path) -> Option<SharedLibrary> {
+        SharedLibrary::opened_by(platform::open_threaded, path)
+    }
+
+    fn opened_by(
+        open: impl FnOnce(&Path) -> Option<*mut c_void>,
+        path: &Path,
+    ) -> Option<SharedLibrary> {
         if path.as_os_str().is_empty() {
             return None;
         }
-        let handle = platform::open(path)?;
+        let handle = open(path)?;
         Some(SharedLibrary { handle })
     }
 

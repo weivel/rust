@@ -8,6 +8,8 @@ mod arity;
 mod carried;
 mod descriptions;
 mod json;
+#[cfg(target_os = "linux")]
+mod let_go;
 mod libraries;
 mod offers;
 mod races;

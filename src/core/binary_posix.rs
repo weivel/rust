@@ -1,14 +1,21 @@
 //! The library calls on `dlopen`, `dlsym` and `dlclose`.
 
+use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 const RTLD_NOW: c_int = 2;
 #[cfg(target_os = "macos")]
 const RTLD_LOCAL: c_int = 4;
 #[cfg(not(target_os = "macos"))]
 const RTLD_LOCAL: c_int = 0;
+#[cfg(target_os = "macos")]
+const RTLD_NODELETE: c_int = 0x80;
+#[cfg(not(target_os = "macos"))]
+const RTLD_NODELETE: c_int = 0x1000;
 
 // glibc before 2.34 keeps the loader in `libdl`; from 2.34 that library is an empty stub, so naming it costs nothing.
 #[cfg_attr(all(target_os = "linux", target_env = "gnu"), link(name = "dl"))]
@@ -19,9 +26,55 @@ unsafe extern "C" {
 }
 
 pub(super) fn open(path: &Path) -> Option<*mut c_void> {
+    open_with(path, RTLD_NOW | RTLD_LOCAL)
+}
+
+/// Opens the library so that it stays mapped after its close.
+///
+/// @implNote Rust's standard library, a copy of which each Rust library has, gives the system a function to run as a
+/// thread ends, and glibc unmaps the library without taking that function back.
+pub(super) fn open_threaded(path: &Path) -> Option<*mut c_void> {
+    open_with(&named_apart(path), RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE)
+}
+
+/// A file by its device and its number on it, which no other file is given while a library of it is mapped.
+type FileIdentity = (u64, u64);
+
+/// Every path a library that stays mapped was opened at, with the files that were there, oldest first.
+static OPENED: Mutex<BTreeMap<PathBuf, Vec<FileIdentity>>> = Mutex::new(BTreeMap::new());
+
+/// `path`, written another way for each file that took the place of an earlier one there, since the loader answers a
+/// name it knows with the library it has mapped under it.
+fn named_apart(path: &Path) -> PathBuf {
+    let (Some(directory), Some(name), Ok(file)) =
+        (path.parent(), path.file_name(), path.metadata())
+    else {
+        return path.to_owned();
+    };
+    let identity = (file.dev(), file.ino());
+    let mut opened = OPENED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let files = opened.entry(path.to_owned()).or_default();
+    let earlier = files
+        .iter()
+        .position(|known| *known == identity)
+        .unwrap_or_else(|| {
+            files.push(identity);
+            files.len() - 1
+        });
+    if earlier == 0 {
+        return path.to_owned();
+    }
+    let mut named = directory.to_owned();
+    named.extend(std::iter::repeat_n(".", earlier));
+    named.join(name)
+}
+
+fn open_with(path: &Path, flags: c_int) -> Option<*mut c_void> {
     let path = CString::new(path.as_os_str().as_bytes()).ok()?;
     // SAFETY: `path` is NUL-terminated and outlives the call.
-    let handle = unsafe { dlopen(path.as_ptr(), RTLD_NOW | RTLD_LOCAL) };
+    let handle = unsafe { dlopen(path.as_ptr(), flags) };
     (!handle.is_null()).then_some(handle)
 }
 

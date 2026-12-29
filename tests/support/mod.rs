@@ -3,6 +3,8 @@
 
 #![allow(dead_code)]
 
+pub mod loaded;
+
 use std::env::consts::{DLL_PREFIX, DLL_SUFFIX, EXE_SUFFIX};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

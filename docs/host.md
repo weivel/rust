@@ -152,10 +152,29 @@ When the host drops an entry, the seam's own thread tells the plugin's side to f
 once no other entry of it is loaded, after every call any plugin made into the host has returned, so neither ever runs
 inside a call that returns into the library's code. A plugin's `free` returns only after every thread it started has
 ended, and the host frees it on its retiring thread only after no plugin call into the host runs, so its library never
-closes under its own code; the library is never pinned, so a plugin stays replaceable while the host runs. The plugin's
+closes under its own code. The plugin's
 side keeps the rule for threads started through `plugin_thread` while the seam calls into the entry, or from such a
 thread: the entry's `free` joins each, as a thread that finishes a deactivate and runs on after the finish needs.
 Everything the host keeps of the seam is the host's own and goes with it, whether or not it was destroyed first.
+
+### A plugin's library stays loaded on Linux and macOS
+
+A plugin's library is closed like any other, but on Linux and macOS its code stays in memory until the process ends. Each
+Rust library has a copy of Rust's standard library, which gives the system a function to run as a thread ends, on every
+thread that ran the plugin's code and asked which thread it is. glibc does not take that function back when it unloads
+the library, so any thread of the host that ended later would run unmapped code and end the process with SIGSEGV; the
+threads are the host's, a caller's or the C libraries', and nobody can wait for all of them. So:
+
+- a plugin stays replaceable while the host runs: a file put in the place of a plugin's is the one loaded next, beside
+  the old one, whose memory is not given back. Put it there by a rename. One written over in place, as `cp` does,
+  changes the code that is still mapped.
+- a plugin's exit handlers and its library's destructors run when the process ends, not when the host lets go of it, and
+  in `weivel-host` never.
+- the statics of a plugin keep their values from one load of the same file to the next.
+
+On Windows the library is unloaded, since the system tells only loaded libraries that a thread ends. A library loaded as
+host services is unloaded on every system once its last holder let go, so one written in Rust, or any other that has the
+system run its code as a thread ends, has to keep itself loaded.
 
 Every function on both sides catches a panic: a panic in a plugin's activate or deactivate is told to the host's error
 sink and finishes it as failed, so the host quarantines that plugin and goes on. A want made across the seam knows

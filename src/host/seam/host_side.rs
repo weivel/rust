@@ -918,7 +918,7 @@ impl Host {
             return Err(Answer::Destroyed);
         }
         let symbol = symbol.unwrap_or(DEFAULT_ENTRY_SYMBOL);
-        let library = SharedLibrary::open(path).ok_or_else(|| {
+        let library = SharedLibrary::open_threaded(path).ok_or_else(|| {
             Answer::Mistake(format!(
                 "{} names no library this process can load",
                 path.display()
