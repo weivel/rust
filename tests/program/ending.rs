@@ -617,9 +617,14 @@ fn a_second_request_while_the_plugins_leave_changes_nothing() {
 #[test]
 fn a_second_request_once_the_run_ended_ends_the_process_at_once() {
     let is_ended_by_the_second_request = |_| {
-        let mut run = Leaving::start("asked-again", "dropping", SERVES, LONGER_BOUND).ask();
+        let mut run = Leaving::start("asked-again", "dropping", SERVES, LONGER_BOUND);
+        run.await_written("record.txt", "tick 1 first");
+        let turn = Turn::take();
+        run.since = Instant::now();
+        turn.terminate(&run.child);
         run.await_written("output.txt", "drop runs");
-        terminate(&run.child);
+        turn.terminate(&run.child);
+        drop(turn);
         let (ended, after, said) = run.end();
         assert_eq!(
             ended.and_then(|ended| ended.code()),
