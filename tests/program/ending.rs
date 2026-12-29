@@ -1,7 +1,7 @@
 //! The end of the `weivel-host` process, whatever a plugin of it does: run as a child with a bound of its own, asked to
 //! end by its platform's terminate signal or by its host library, with the test plugins' default entry.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
@@ -265,96 +265,107 @@ fn a_plugin_that_never_leaves_a_run_its_host_library_ended_is_ended_with() {
         .expect_the_end_at_the_bound(FAILED_RUN_EXIT as i32, "alpha/manifest.json has not left");
 }
 
-/// Writes the declaration of the test plugins' library as a library of a plan.
-fn declaration_in(directory: &Path) -> PathBuf {
-    let declaration = directory.join("library.json");
-    write(
-        &declaration,
-        r#"{"importName": "lasting", "version": "1.0.0", "release": "lasting_release", "services": [{"id": "lasting",
-            "revision": 1, "functions": [{"name": "nothing", "symbol": "lasting_nothing", "kind": "bytes"}]}]}"#,
-    );
-    declaration
-}
-
-#[test]
-fn what_a_library_left_after_stop_answered_ends_with_the_runs_code() {
-    let declarations = run_directory("unloading-library");
-    let declaration = declaration_in(&declarations);
-    let plan = format!(
-        r#"{SERVES}, "plugins": [], "libraries": [{{"binary": "{}", "declaration": "{}"}}]"#,
-        json_text(&support::shared_library("weivel_test_plugins")),
-        json_text(&declaration)
-    );
-    let mut run = Leaving::start_a_plan("unloading", "unloading", &plan, BOUND).ask();
-    run.expect_the_end_at_the_bound(
-        RUN_EXIT,
-        "the run ended, but something a plugin or a library left holds the process",
-    );
-    assert!(run.has_stopped());
-    let _ = std::fs::remove_dir_all(&declarations);
-}
-
-#[test]
-fn a_plugins_library_that_never_unloads_has_no_longer_than_the_bound_leaves() {
-    let mut run = Leaving::start("lingering", "lingering", SERVES, BOUND).ask();
-    run.expect_the_end_at_the_bound(
-        RUN_EXIT,
-        "the library of the plugin alpha has not finished unloading",
-    );
-    assert!(run.has_stopped());
-}
-
-#[test]
-fn a_plugins_library_that_never_unloads_costs_a_long_bound_two_seconds() {
-    Leaving::start("lingering-long", "lingering", SERVES, LONGER_BOUND)
-        .ask()
-        .expect_a_warning_of_what_was_left(
-            "the library of the plugin alpha has not finished unloading",
-        );
-}
-
-/// @implNote only Windows unloads the test plugin that early: elsewhere a thread that ran a Rust library's code keeps
-/// that library loaded until the thread ends, and the run's own thread is one.
-#[cfg(windows)]
-#[test]
-fn a_plugins_library_that_hangs_before_the_host_unloads_its_own_costs_a_long_bound_two_seconds() {
-    Leaving::start("unloading-first", "unloading", SERVES, LONGER_BOUND)
-        .ask()
-        .expect_a_warning_of_what_was_left(
-            "the library of the plugin alpha has not finished unloading",
-        );
-}
-
-#[test]
-fn a_plugins_library_that_waits_for_a_slow_one_of_the_plan_cuts_nothing_off() {
-    let copies = run_directory("after-the-plan-copy");
-    let plugins = support::shared_library("weivel_test_plugins");
-    let copy = copies.join(format!(
-        "copied_{}",
-        plugins
-            .file_name()
-            .expect("the library is a file")
-            .to_string_lossy()
-    ));
-    std::fs::copy(&plugins, &copy).expect("the library is copied");
-    let plan = format!(
-        r#"{SERVES}, "libraries": [{{"binary": "{}", "declaration": "{}"}}]"#,
-        json_text(&copy),
-        json_text(&declaration_in(&copies))
-    );
-    let mut run = Leaving::start("after-the-plan", "after-the-plan", &plan, LONGER_BOUND).ask();
-    run.expect_the_runs_own_end();
-    run.await_written("output.txt", "unload ended");
-    drop(run);
-    let _ = std::fs::remove_dir_all(&copies);
-}
-
 #[test]
 fn what_a_plugin_left_in_the_c_librarys_output_is_written_out() {
     let mut run = Leaving::start("printing", "printing", SERVES, LONGER_BOUND).ask();
     run.expect_the_runs_own_end();
     let written = std::fs::read_to_string(run.directory.join("output.txt")).unwrap_or_default();
     assert!(written.contains('!'), "{written:?}");
+}
+
+/// Libraries whose unloading hangs or takes long.
+///
+/// @implNote macOS never unloads a library that has thread-locals, as every one of Rust's standard library has.
+#[cfg(not(target_os = "macos"))]
+mod unloading {
+    use std::path::Path;
+
+    use super::*;
+
+    /// Writes the declaration of the test plugins' library as a library of a plan.
+    fn declaration_in(directory: &Path) -> PathBuf {
+        let declaration = directory.join("library.json");
+        write(
+            &declaration,
+            r#"{"importName": "lasting", "version": "1.0.0", "release": "lasting_release", "services": [{"id": "lasting",
+            "revision": 1, "functions": [{"name": "nothing", "symbol": "lasting_nothing", "kind": "bytes"}]}]}"#,
+        );
+        declaration
+    }
+
+    #[test]
+    fn what_a_library_left_after_stop_answered_ends_with_the_runs_code() {
+        let declarations = run_directory("unloading-library");
+        let declaration = declaration_in(&declarations);
+        let plan = format!(
+            r#"{SERVES}, "plugins": [], "libraries": [{{"binary": "{}", "declaration": "{}"}}]"#,
+            json_text(&support::shared_library("weivel_test_plugins")),
+            json_text(&declaration)
+        );
+        let mut run = Leaving::start_a_plan("unloading", "unloading", &plan, BOUND).ask();
+        run.expect_the_end_at_the_bound(
+            RUN_EXIT,
+            "the run ended, but something a plugin or a library left holds the process",
+        );
+        assert!(run.has_stopped());
+        let _ = std::fs::remove_dir_all(&declarations);
+    }
+
+    #[test]
+    fn a_plugins_library_that_never_unloads_has_no_longer_than_the_bound_leaves() {
+        let mut run = Leaving::start("lingering", "lingering", SERVES, BOUND).ask();
+        run.expect_the_end_at_the_bound(
+            RUN_EXIT,
+            "the library of the plugin alpha has not finished unloading",
+        );
+        assert!(run.has_stopped());
+    }
+
+    #[test]
+    fn a_plugins_library_that_never_unloads_costs_a_long_bound_two_seconds() {
+        Leaving::start("lingering-long", "lingering", SERVES, LONGER_BOUND)
+            .ask()
+            .expect_a_warning_of_what_was_left(
+                "the library of the plugin alpha has not finished unloading",
+            );
+    }
+
+    /// @implNote only Windows unloads the test plugin that early: on Linux a thread that ran a Rust library's code keeps
+    /// that library loaded until the thread ends, and the run's own thread is one.
+    #[cfg(windows)]
+    #[test]
+    fn a_plugins_library_that_hangs_before_the_host_unloads_its_own_costs_a_long_bound_two_seconds()
+    {
+        Leaving::start("unloading-first", "unloading", SERVES, LONGER_BOUND)
+            .ask()
+            .expect_a_warning_of_what_was_left(
+                "the library of the plugin alpha has not finished unloading",
+            );
+    }
+
+    #[test]
+    fn a_plugins_library_that_waits_for_a_slow_one_of_the_plan_cuts_nothing_off() {
+        let copies = run_directory("after-the-plan-copy");
+        let plugins = support::shared_library("weivel_test_plugins");
+        let copy = copies.join(format!(
+            "copied_{}",
+            plugins
+                .file_name()
+                .expect("the library is a file")
+                .to_string_lossy()
+        ));
+        std::fs::copy(&plugins, &copy).expect("the library is copied");
+        let plan = format!(
+            r#"{SERVES}, "libraries": [{{"binary": "{}", "declaration": "{}"}}]"#,
+            json_text(&copy),
+            json_text(&declaration_in(&copies))
+        );
+        let mut run = Leaving::start("after-the-plan", "after-the-plan", &plan, LONGER_BOUND).ask();
+        run.expect_the_runs_own_end();
+        run.await_written("output.txt", "unload ended");
+        drop(run);
+        let _ = std::fs::remove_dir_all(&copies);
+    }
 }
 
 #[test]
