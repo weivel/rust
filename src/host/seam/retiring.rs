@@ -6,10 +6,11 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, OnceLock};
+use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 use super::locked;
-use crate::core::binary::oldest_closing;
+use crate::core::binary::{Closing, closing_now};
 
 const POLL: Duration = Duration::from_millis(1);
 
@@ -33,6 +34,9 @@ impl Drop for CallFromAPlugin {
     }
 }
 
+/// The seam's own thread, which alone closes the libraries of entries.
+static RETIRER: OnceLock<ThreadId> = OnceLock::new();
+
 /// How far the retiring of one entry is.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
@@ -47,8 +51,6 @@ struct NotedEntry {
     /// The plugin, in the words a warning names it by.
     plugin: String,
     step: Step,
-    /// When it came to its step.
-    since: Instant,
 }
 
 /// Every entry a host loaded whose library is not closed yet, in the order they were loaded.
@@ -65,7 +67,6 @@ impl EntryNote {
         let noted = NotedEntry {
             plugin: format!("the plugin of {}", path.display()),
             step: Step::Held,
-            since: Instant::now(),
         };
         locked(&ENTRIES).insert(id, noted);
         EntryNote(id)
@@ -77,10 +78,7 @@ impl EntryNote {
     }
 
     fn reach(&self, step: Step) {
-        self.change(|noted| {
-            noted.step = step;
-            noted.since = Instant::now();
-        });
+        self.change(|noted| noted.step = step);
     }
 
     fn change(&self, change: impl FnOnce(&mut NotedEntry)) {
@@ -125,6 +123,7 @@ pub(super) fn retire(retired: Retired) {
         let started = std::thread::Builder::new()
             .name("weivel-seam-retire".to_owned())
             .spawn(move || {
+                let _ = RETIRER.set(std::thread::current().id());
                 for retired in receiving {
                     while is_a_plugin_calling() {
                         std::thread::sleep(POLL);
@@ -167,23 +166,21 @@ fn is_any_retiring() -> bool {
         .any(|noted| noted.step != Step::Held)
 }
 
-/// Whether a plugin's library has been unloading for `longest` and may keep whatever else this process unloads waiting.
-///
-/// @implNote the platform's loader unloads one library at a time, so a library that began to unload before the
-/// plugin's is the one that goes on, and the plugin's only waits for it.
+/// The library the seam's own thread closes now, `None` while that one waits for another to be closed.
+fn closing_of_a_plugin() -> Option<Closing> {
+    closing_now().filter(|closing| RETIRER.get() == Some(&closing.by))
+}
+
+/// Whether a plugin's library has been unloading for `longest`, which keeps whatever else this process unloads waiting.
 pub(crate) fn is_held_by_a_plugins_library(longest: Duration) -> bool {
-    let began = locked(&ENTRIES)
-        .values()
-        .find(|noted| noted.step == Step::Unloading)
-        .map(|noted| noted.since);
-    began.is_some_and(|began| {
-        began.elapsed() >= longest && oldest_closing().is_some_and(|oldest| oldest >= began)
-    })
+    closing_of_a_plugin().is_some_and(|closing| closing.since.elapsed() >= longest)
 }
 
 /// What plugins left that has not ended, `None` when nothing is known of. A call into the host is counted for no plugin
-/// in particular, so one that does not return is told of every plugin whose library is still loaded.
+/// in particular, so one that does not return is told of every plugin whose library is still loaded. A library that
+/// waits for another to be unloaded is not told of.
 pub(crate) fn what_plugins_left() -> Option<String> {
+    let is_unloading = closing_of_a_plugin().is_some();
     let entries = locked(&ENTRIES);
     let ending = entries.values().find_map(|noted| match noted.step {
         Step::Held | Step::AwaitingCalls => None,
@@ -191,10 +188,8 @@ pub(crate) fn what_plugins_left() -> Option<String> {
             "a thread {} started, or the drop of its entry, has not ended",
             noted.plugin
         )),
-        Step::Unloading => Some(format!(
-            "the library of {} has not finished unloading",
-            noted.plugin
-        )),
+        Step::Unloading => is_unloading
+            .then(|| format!("the library of {} has not finished unloading", noted.plugin)),
     });
     ending.or_else(|| {
         let plugins: Vec<&str> = entries

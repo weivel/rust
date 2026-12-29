@@ -159,12 +159,11 @@ impl Leaving {
             "after {after:?}, {said:?}"
         );
         assert!(after >= self.bound, "it ended after {after:?}");
-        assert!(
-            said.contains(
-                "weivel-host: the run did not end within 1500 milliseconds, so its process is ended: "
-            ) && said.contains(held),
-            "{said:?}"
+        let ended_for = format!(
+            "weivel-host: the run did not end within {} milliseconds, so its process is ended: ",
+            self.bound.as_millis()
         );
+        assert!(said.contains(&ended_for) && said.contains(held), "{said:?}");
     }
 
     /// The child ends with its run's code once what its plugin left had its time, far before its bound.
@@ -343,28 +342,116 @@ mod unloading {
             );
     }
 
+    /// Copies of the test plugins' library, each a library of its own to the loader, removed with it.
+    struct Copies {
+        directory: PathBuf,
+    }
+
+    impl Copies {
+        fn new(name: &str) -> Copies {
+            Copies {
+                directory: run_directory(name),
+            }
+        }
+
+        fn copy(&self, name: &str) -> PathBuf {
+            let plugins = support::shared_library("weivel_test_plugins");
+            let file = plugins.file_name().expect("the library is a file");
+            let copy = self
+                .directory
+                .join(format!("{name}_{}", file.to_string_lossy()));
+            std::fs::copy(&plugins, &copy).expect("the library is copied");
+            copy
+        }
+
+        /// What a serving plan holds to load a copy as its library.
+        fn plan_with_a_library(&self) -> String {
+            format!(
+                r#"{SERVES}, "libraries": [{{"binary": "{}", "declaration": "{}"}}]"#,
+                json_text(&self.copy("plan")),
+                json_text(&declaration_in(&self.directory))
+            )
+        }
+
+        /// A serving plan of the plugins alpha and beta, each of a copy of its own.
+        #[cfg(windows)]
+        fn plan_of_two_plugins(&self) -> String {
+            let plugin = |name: &str| {
+                let manifest = self.directory.join(format!("{name}.json"));
+                write(&manifest, &PLAIN.replace("alpha", name));
+                format!(
+                    r#"{{"name": "{name}", "directory": "alpha", "manifest": "{}", "entry": "{}"}}"#,
+                    json_text(&manifest),
+                    json_text(&self.copy(name))
+                )
+            };
+            format!(
+                r#"{SERVES}, "plugins": [{}, {}]"#,
+                plugin("alpha"),
+                plugin("beta")
+            )
+        }
+    }
+
+    impl Drop for Copies {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.directory);
+        }
+    }
+
     #[test]
     fn a_plugins_library_that_waits_for_a_slow_one_of_the_plan_cuts_nothing_off() {
-        let copies = run_directory("after-the-plan-copy");
-        let plugins = support::shared_library("weivel_test_plugins");
-        let copy = copies.join(format!(
-            "copied_{}",
-            plugins
-                .file_name()
-                .expect("the library is a file")
-                .to_string_lossy()
-        ));
-        std::fs::copy(&plugins, &copy).expect("the library is copied");
-        let plan = format!(
-            r#"{SERVES}, "libraries": [{{"binary": "{}", "declaration": "{}"}}]"#,
-            json_text(&copy),
-            json_text(&declaration_in(&copies))
-        );
-        let mut run = Leaving::start("after-the-plan", "after-the-plan", &plan, LONGER_BOUND).ask();
+        let copies = Copies::new("slow-plan-copies");
+        let plan = copies.plan_with_a_library();
+        let mut run = Leaving::start("slow-plan", "unload plan=4000", &plan, LONGER_BOUND).ask();
         run.expect_the_runs_own_end();
-        run.await_written("output.txt", "unload ended");
-        drop(run);
-        let _ = std::fs::remove_dir_all(&copies);
+        run.await_written("output.txt", "plan unloaded");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_plugins_library_that_waited_for_a_slow_one_of_the_plan_has_its_own_two_seconds() {
+        let copies = Copies::new("honest-copies");
+        let plan = copies.plan_with_a_library();
+        let leaves = "unload plan=4000 alpha=1000";
+        let mut run = Leaving::start("honest", leaves, &plan, LONGER_BOUND).ask();
+        run.expect_the_runs_own_end();
+        run.await_written("output.txt", "alpha unloaded");
+    }
+
+    #[test]
+    fn a_plugins_library_that_waits_for_one_of_the_plan_that_never_unloads_is_not_blamed() {
+        let copies = Copies::new("blamed-copies");
+        let plan = copies.plan_with_a_library();
+        let bound = Duration::from_secs(5);
+        let mut run = Leaving::start("blamed", "unload plan=forever", &plan, bound).ask();
+        run.expect_the_end_at_the_bound(
+            RUN_EXIT,
+            "the run ended, but something a plugin or a library left holds the process",
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn one_of_two_plugins_whose_library_never_unloads_costs_a_long_bound_two_seconds() {
+        const ROUNDS: u32 = 4;
+        let rounds = |name: &str, leaves: &str, hangs: &str| {
+            let copies = Copies::new(&format!("{name}-copies"));
+            let plan = copies.plan_of_two_plugins();
+            for _ in 0..ROUNDS {
+                Leaving::start_a_plan(name, leaves, &plan, LONGER_BOUND)
+                    .ask()
+                    .expect_a_warning_of_what_was_left(&format!(
+                        "the library of the plugin {hangs} has not finished unloading"
+                    ));
+            }
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(|| rounds("first-hangs", "unload alpha=forever", "alpha"));
+            scope.spawn(|| rounds("second-hangs", "unload beta=forever", "beta"));
+            scope.spawn(|| rounds("slow-and-hangs", "unload alpha=300 beta=forever", "beta"));
+            scope.spawn(|| rounds("hangs-and-slow", "unload alpha=forever beta=300", "alpha"));
+        });
     }
 }
 

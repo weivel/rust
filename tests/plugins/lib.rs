@@ -1,8 +1,7 @@
 //! The test plugins the suite loads across the plugin seam, each exported under a symbol of its own, so one library
 //! carries every plugin a test hosts. Each writes what it saw to the host's log, where the suite reads it.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use weivel_rust::context::{
     Context, Object, Pending, PluginEvent, ServiceRegistration, WantLimits, address_of,
@@ -83,10 +82,11 @@ const LATE: std::time::Duration = std::time::Duration::from_millis(1600);
 /// `polling`, three such threads asking the host for a service again and again, its library's own end never
 /// returning; `writing`, such a thread writing to the host's log until nobody reads it; `printing`, a character of
 /// it still in the C library's standard output; `unloading`, its library's own end never returning from the start;
-/// `after-the-plan`, its library going only once a library of the plan, a copy of this one, is unloading, which
-/// takes that one four seconds. With `activating` its activate never returns, and with `acting` its action `wave`,
-/// each once it said on standard output that it runs. With `serving` it provides a relay whose `wait` says so and
-/// never returns, which it calls in another program with `calling`.
+/// `unload` with words such as `plan=4000 alpha=forever`, each copy of this library taking that many milliseconds
+/// to unload, by the name of the plugin it is or `plan` for a library of the plan, which a plugin's entry lets
+/// begin first. With `activating` its activate never returns, and with `acting` its action `wave`, each once it
+/// said on standard output that it runs. With `serving` it provides a relay whose `wait` says so and never returns,
+/// which it calls in another program with `calling`.
 #[derive(Default)]
 pub struct Ending;
 
@@ -95,7 +95,7 @@ impl Drop for Ending {
         if leaves("lingering") {
             std::thread::sleep(std::time::Duration::from_millis(300));
         }
-        if leaves("after-the-plan") {
+        if unloading_of("plan").is_some() {
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
         if leaves("dropping") {
@@ -179,7 +179,7 @@ impl Entry for Ending {
         if std::env::var_os(LEAVES_VARIABLE).is_none() {
             return Providing.activate(context);
         }
-        IS_ACTIVATED.store(true, Ordering::Relaxed);
+        let _ = PLUGIN.set(context.manifest().import_name.clone());
         if leaves("running") {
             stay_loaded();
             std::thread::spawn(hang);
@@ -269,15 +269,30 @@ extern "C" fn hang_at_an_exit() {
     hang();
 }
 
-/// Whether this copy of the library is a plugin's, not a library of the plan.
-static IS_ACTIVATED: AtomicBool = AtomicBool::new(false);
+/// The plugin this copy of the library is, none for a library of the plan.
+static PLUGIN: OnceLock<String> = OnceLock::new();
 
-extern "C" fn unload_slowly_in_a_plan() {
-    if !IS_ACTIVATED.load(Ordering::Relaxed) {
-        println!("unload runs");
-        std::thread::sleep(std::time::Duration::from_secs(4));
-        println!("unload ended");
+/// How long the copy of the library that `who` is takes to unload, of `LEAVES_VARIABLE`'s `unload <who>=<how long>...`.
+fn unloading_of(who: &str) -> Option<String> {
+    let asked = std::env::var(LEAVES_VARIABLE).ok()?;
+    asked
+        .strip_prefix("unload ")?
+        .split(' ')
+        .find_map(|word| word.strip_prefix(who)?.strip_prefix('='))
+        .map(str::to_owned)
+}
+
+extern "C" fn unload_as_asked() {
+    let who = PLUGIN.get().map_or("plan", String::as_str);
+    let Some(asked) = unloading_of(who) else {
+        return;
+    };
+    println!("{who} unloads");
+    match asked.parse() {
+        Ok(milliseconds) => std::thread::sleep(std::time::Duration::from_millis(milliseconds)),
+        Err(_) => hang(),
     }
+    println!("{who} unloaded");
 }
 
 extern "C" fn hang_at_the_programs_own_exit() {
@@ -316,8 +331,8 @@ pub extern "C" fn lasting_nothing() -> std::ffi::c_int {
 pub extern "C" fn lasting_release() {}
 
 /// Run by the system as it loads this library: with `LEAVES_VARIABLE` saying `unloading`, the library's own end never
-/// returns, which a run that loaded it as a library of its plan comes to once `stop` answered; saying
-/// `after-the-plan`, it takes four seconds where the library is one of the plan.
+/// returns, which a run that loaded it as a library of its plan comes to once `stop` answered; saying `unload`, it
+/// takes as long as that says.
 #[used]
 #[cfg_attr(windows, unsafe(link_section = ".CRT$XCU"))]
 #[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
@@ -331,9 +346,9 @@ static AT_LOAD: extern "C" fn() = {
             // SAFETY: the handler lies in this library, whose unload runs it before the code goes.
             unsafe { atexit(hang_at_an_exit) };
         }
-        if leaves("after-the-plan") {
+        if std::env::var(LEAVES_VARIABLE).is_ok_and(|asked| asked.starts_with("unload ")) {
             // SAFETY: as above.
-            unsafe { atexit(unload_slowly_in_a_plan) };
+            unsafe { atexit(unload_as_asked) };
         }
     }
     at_load

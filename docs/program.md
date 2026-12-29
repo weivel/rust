@@ -166,8 +166,9 @@ program (`src/program/ending.rs`).
   a thread started through `plugin_thread`, the drop of an entry, a library that unloads, a call into the host still
   running. The program then says which plugin left what and ends the process with the run's code. A call is counted for
   no plugin in particular, so it is told of every plugin whose library is still loaded. A library of the plan that
-  never unloads is part of the run and has the whole bound. A plugin's library that never unloads keeps the loader from
-  unloading the run's own, so its two seconds count from there on, unless one of the plan began to unload before it.
+  never unloads is part of the run and has the whole bound. Libraries are unloaded one at a time, so
+  a plugin's that never unloads keeps the run's own waiting: its two seconds count from when its turn came, and one that
+  waits for a library of the plan is neither cut off nor named.
 - The program always ends its process where it stands, never by returning from `main`: a thread a plugin left would run
   beside the exit handlers of the libraries, and on Windows the system ends every other thread before it tells a loaded
   library, so one that hangs there could no longer be ended. So a library still loaded then, since it pinned itself,
