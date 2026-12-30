@@ -371,7 +371,7 @@ impl Crossing {
             );
             return Some(crossing);
         }
-        if !crossing.makes_driver(standard) {
+        if !crossing.makes_driver(standard.wire().functions.clone()) {
             return Some(crossing);
         }
         crossing.hands_in_contracts(libraries);
@@ -383,8 +383,19 @@ impl Crossing {
         Some(crossing)
     }
 
-    fn makes_driver(&self, standard: &Standard) -> bool {
-        let functions = standard.wire().functions.clone();
+    fn makes_driver(&self, functions: Arc<WireFunctions>) -> bool {
+        // SAFETY: the function takes nothing and may be called before any driver is made.
+        let api = unsafe { (functions.api)() };
+        // SAFETY: a table the standard answered lives as long as its binary.
+        let version = (!api.is_null()).then(|| unsafe { (*api).version });
+        if !is_the_declared_engine(version) {
+            self.shared.log.error(format!(
+                "Calls between programs cannot be carried: the standard's wire engine is of version {version:?}, \
+                 not the {} this program is built against",
+                wire::ENGINE_VERSION
+            ));
+            return false;
+        }
         let callbacks = callbacks_of(&self.shared);
         let options = DriverOptions {
             size: size_of::<DriverOptions>() as u32,
@@ -403,20 +414,8 @@ impl Crossing {
             ));
             return false;
         }
-        // SAFETY: the driver was just made, and its engine and table live until it is destroyed.
-        let (engine, api) = unsafe { ((functions.engine)(driver), (functions.api)()) };
-        // SAFETY: a table the standard answered lives as long as its binary.
-        let version = (!api.is_null()).then(|| unsafe { (*api).version });
-        if !is_the_declared_engine(version) {
-            self.shared.log.error(format!(
-                "Calls between programs cannot be carried: the standard's wire engine is of version {version:?}, \
-                 not the {} this program is built against",
-                wire::ENGINE_VERSION
-            ));
-            // SAFETY: the driver was made here and nothing else holds it.
-            unsafe { (functions.destroy)(driver) };
-            return false;
-        }
+        // SAFETY: the driver was just made, and its engine lives until it is destroyed.
+        let engine = unsafe { (functions.engine)(driver) };
         *locked(&self.shared.wire) = Some(Wire {
             functions,
             driver,
@@ -760,6 +759,9 @@ fn is_quiet(state: &State) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::mem::MaybeUninit;
+    use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
+
     use super::*;
     use crate::program::stop::StopRequest;
 
@@ -776,6 +778,37 @@ mod tests {
                 given.trim_end_matches([',', 'u']).parse().ok()
             })
             .unwrap_or_else(|| panic!("{named} has no number in {}", header.display()))
+    }
+
+    static DRIVERS_ASKED: AtomicUsize = AtomicUsize::new(0);
+    static ENGINE_SERVED: AtomicPtr<EngineFunctions> = AtomicPtr::new(std::ptr::null_mut());
+
+    unsafe extern "C" fn refuses_a_driver(_: *const DriverOptions, _: *mut *mut Driver) -> u32 {
+        DRIVERS_ASKED.fetch_add(1, Ordering::SeqCst);
+        wire::ENGINE_DONE + 1
+    }
+
+    unsafe extern "C" fn the_engine_served() -> *const EngineFunctions {
+        ENGINE_SERVED.load(Ordering::SeqCst)
+    }
+
+    /// How many drivers a crossing asks of a standard whose engine is of `version`, or which serves none.
+    fn drivers_asked_of(version: Option<u32>) -> usize {
+        let served = version.map_or(std::ptr::null_mut(), |version| {
+            let table = Box::leak(Box::new(MaybeUninit::<EngineFunctions>::zeroed())).as_mut_ptr();
+            // SAFETY: the table is leaked and nothing else reaches it yet.
+            unsafe { (&raw mut (*table).version).write(version) };
+            table
+        });
+        ENGINE_SERVED.store(served, Ordering::SeqCst);
+        DRIVERS_ASKED.store(0, Ordering::SeqCst);
+        let bound = wire::StandardWire::load(native("lib:weivel_standard"))
+            .unwrap_or_else(|_| panic!("the pinned standard loads"));
+        let mut functions = Arc::into_inner(bound.functions).expect("nothing shares the binding");
+        functions.api = the_engine_served;
+        functions.create = refuses_a_driver;
+        assert!(!crossing_of(State::default(), None).makes_driver(Arc::new(functions)));
+        DRIVERS_ASKED.load(Ordering::SeqCst)
     }
 
     fn a_plan_of_nothing() -> HostPlan {
@@ -795,11 +828,16 @@ mod tests {
     }
 
     #[test]
-    fn an_engine_of_any_other_version_is_refused() {
-        assert!(is_the_declared_engine(Some(wire::ENGINE_VERSION)));
-        assert!(!is_the_declared_engine(Some(wire::ENGINE_VERSION - 1)));
-        assert!(!is_the_declared_engine(Some(wire::ENGINE_VERSION + 1)));
-        assert!(!is_the_declared_engine(None));
+    fn no_driver_is_asked_of_an_engine_of_another_version() {
+        let declared = header_number("VERSION");
+        for (version, drivers) in [
+            (None, 0),
+            (Some(declared - 1), 0),
+            (Some(declared + 1), 0),
+            (Some(declared), 1),
+        ] {
+            assert_eq!(drivers_asked_of(version), drivers, "{version:?}");
+        }
     }
 
     #[test]
