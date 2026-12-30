@@ -2,6 +2,7 @@
 //! signal ending its run, and a running host answering the service a plugin registered.
 
 mod ending;
+mod refusing;
 #[path = "../support/mod.rs"]
 mod support;
 mod terminate;

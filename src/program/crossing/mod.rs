@@ -763,6 +763,21 @@ mod tests {
     use super::*;
     use crate::program::stop::StopRequest;
 
+    /// The number the pinned standard's `wire_engine.h` gives `WEIVEL_STANDARD_WIRE_ENGINE_<name>`.
+    fn header_number(name: &str) -> u32 {
+        let header = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("siblings/standard/include/weivel/wire_engine.h");
+        let text = std::fs::read_to_string(&header).expect("the standard's header reads");
+        let named = format!("WEIVEL_STANDARD_WIRE_ENGINE_{name}");
+        text.lines()
+            .find_map(|line| {
+                let line = line.trim().trim_start_matches("#define ");
+                let given = line.strip_prefix(&named)?.trim_start_matches([' ', '=']);
+                given.trim_end_matches([',', 'u']).parse().ok()
+            })
+            .unwrap_or_else(|| panic!("{named} has no number in {}", header.display()))
+    }
+
     fn a_plan_of_nothing() -> HostPlan {
         HostPlan {
             mode: 0,
@@ -788,8 +803,8 @@ mod tests {
     }
 
     #[test]
-    fn an_import_refused_for_its_version_is_told_as_refused() {
-        for why in [wire::WHY_HANDSHAKE, wire::WHY_VERSION] {
+    fn an_import_refused_by_its_handshake_or_its_version_is_told_as_refused() {
+        for why in [header_number("WHY_HANDSHAKE"), header_number("WHY_VERSION")] {
             assert_eq!(
                 end_line(Some("there"), why, "wire version 2"),
                 Some(EndLine::Error(
@@ -801,20 +816,24 @@ mod tests {
 
     #[test]
     fn an_end_one_side_chose_is_told_of_nobody() {
-        for why in [wire::WHY_HOST, wire::WHY_CLOSED] {
+        for why in [header_number("WHY_HOST"), header_number("WHY_CLOSED")] {
             assert_eq!(end_line(Some("there"), why, "closed"), None);
             assert_eq!(end_line(None, why, "closed"), None);
         }
     }
 
     #[test]
-    fn an_end_for_a_reason_not_known_here_is_told_as_an_end() {
-        assert_eq!(
-            end_line(Some("there"), 99, "news"),
-            Some(EndLine::Warning(
-                "The import from there ended: news".to_owned()
-            ))
-        );
+    fn an_end_for_any_other_reason_is_told_as_an_end() {
+        let others = ["WHY_PROTOCOL", "WHY_DEADLINE", "WHY_BOUND", "WHY_MEMORY"];
+        for why in others.map(header_number).into_iter().chain([99]) {
+            assert_eq!(
+                end_line(Some("there"), why, "news"),
+                Some(EndLine::Warning(
+                    "The import from there ended: news".to_owned()
+                )),
+                "{why}"
+            );
+        }
     }
 
     /// A crossing of `state` whose driver is gone, its mirror worker the thread `worker`.
