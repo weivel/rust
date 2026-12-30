@@ -52,7 +52,11 @@ struct StopState {
 #[derive(Clone, Default)]
 pub struct StopRequest {
     shared: Arc<(Mutex<StopState>, Condvar)>,
+    /// Has what the run's thread waits in give up, while it waits where it hears no stop.
+    gives_up: Arc<Mutex<Option<GiveUp>>>,
 }
+
+type GiveUp = Box<dyn Fn() + Send>;
 
 impl std::fmt::Debug for StopRequest {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -77,6 +81,35 @@ impl StopRequest {
     pub fn request(&self) {
         self.state().requested = true;
         self.shared.1.notify_all();
+        self.give_up();
+    }
+
+    fn giving_up(&self) -> MutexGuard<'_, Option<GiveUp>> {
+        self.gives_up
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn give_up(&self) {
+        if let Some(gives_up) = self.giving_up().as_ref() {
+            gives_up();
+        }
+    }
+
+    /// Runs `wait`, which hears no stop itself, the request calling `gives_up` meanwhile, at once when it was made
+    /// already. No call of `gives_up` runs once this returned.
+    pub(super) fn while_giving_up<Answer>(
+        &self,
+        gives_up: impl Fn() + Send + 'static,
+        wait: impl FnOnce() -> Answer,
+    ) -> Answer {
+        *self.giving_up() = Some(Box::new(gives_up));
+        if self.is_requested() {
+            self.give_up();
+        }
+        let answer = wait();
+        *self.giving_up() = None;
+        answer
     }
 
     /// Whether the stop is requested.

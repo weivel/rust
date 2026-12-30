@@ -1,9 +1,10 @@
 //! What `weivel-host` says of an import the exporting program refused, two of it run as children against each other.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::endpoint::Endpoint;
 use crate::{record, run_directory, support, weivel_host_without_a_library, write};
 
 /// Longer than a run takes to start or to end, on a machine under load too.
@@ -53,52 +54,9 @@ impl Program {
     }
 }
 
-/// An endpoint of this test alone, a socket's in a directory only its user reaches, whose path is short enough for one.
-struct Endpoint {
-    sockets: Option<PathBuf>,
-    name: String,
-}
-
-impl Endpoint {
-    fn make() -> Endpoint {
-        let unique = format!("weivel-rust-refusing-{}", std::process::id());
-        if cfg!(windows) {
-            return Endpoint {
-                sockets: None,
-                name: format!(r"\\.\pipe\{unique}"),
-            };
-        }
-        let sockets = Path::new("/tmp").join(unique);
-        let _ = std::fs::remove_dir_all(&sockets);
-        std::fs::create_dir_all(&sockets).expect("the sockets' directory is made");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&sockets, std::fs::Permissions::from_mode(0o700))
-                .expect("the sockets' directory is the user's alone");
-        }
-        Endpoint {
-            name: sockets.join("a").to_string_lossy().into_owned(),
-            sockets: Some(sockets),
-        }
-    }
-
-    fn in_json(&self) -> String {
-        self.name.replace('\\', "\\\\")
-    }
-}
-
-impl Drop for Endpoint {
-    fn drop(&mut self) {
-        if let Some(sockets) = &self.sockets {
-            let _ = std::fs::remove_dir_all(sockets);
-        }
-    }
-}
-
 #[test]
 fn an_import_with_another_secret_is_said_to_be_refused() {
-    let endpoint = Endpoint::make();
+    let endpoint = Endpoint::make("refusing");
     let mut exporter = Program::start(
         "refusing-exporter",
         &format!(

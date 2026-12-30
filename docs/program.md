@@ -96,7 +96,9 @@ what fails is logged and left out. An import that ended, also by the five second
 not connected again in that run: what it provided stays missing until the importing program is started again. The log
 names a deadline that passed, and says nothing when the other program closed the connection or died. Before the first
 plugin is activated it waits until each import's list was read and every mirror of it settled, or its connection ended,
-or a stop was requested.
+or a stop was requested. A stop requested while the imports connect has the driver give up every connect
+(`weivel_standard_wire_driver_stop_connecting`), so a busy endpoint, which is waited for up to five seconds, holds up no
+stop; the log tells each as given up, not as failed.
 
 For each provider another program lists, the program registers one mirror plugin under the provider's import name and
 identity providing each listed capability by the engine's stand-in, bound by the contract of the library that published

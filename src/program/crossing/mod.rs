@@ -82,6 +82,7 @@ struct State {
 }
 
 /// The driver and its engine, made once, which every thread the driver runs calls through.
+#[derive(Clone)]
 struct Wire {
     functions: Arc<WireFunctions>,
     driver: *mut Driver,
@@ -99,6 +100,12 @@ impl Wire {
     fn api(&self) -> &EngineFunctions {
         // SAFETY: the table the standard answered lives as long as its binary, which `functions` keeps open.
         unsafe { &*self.api }
+    }
+
+    /// Has every connect answer that it was given up, for whoever requests the run's stop on another thread.
+    fn stops_connecting(&self) {
+        // SAFETY: the driver is destroyed only once the connects returned, after which nothing calls this.
+        unsafe { (self.functions.stop_connecting)(self.driver) };
     }
 }
 
@@ -378,7 +385,7 @@ impl Crossing {
         crossing.opens_exports();
         stop.while_holding(
             "the imports from other programs have not been connected",
-            || crossing.opens_imports(),
+            || crossing.opens_imports_until(stop),
         );
         Some(crossing)
     }
@@ -563,6 +570,13 @@ impl Crossing {
         }
     }
 
+    /// Connects each import on the run's own thread, so whoever requests `stop` is who has the driver give them up.
+    fn opens_imports_until(&self, stop: &StopRequest) {
+        if let Some(wire) = self.shared.with_wire(Wire::clone) {
+            stop.while_giving_up(move || wire.stops_connecting(), || self.opens_imports());
+        }
+    }
+
     fn opens_imports(&self) {
         for planned in &self.plan.imports {
             let endpoint_text = planned
@@ -589,16 +603,23 @@ impl Crossing {
                             &mut refusal,
                         )
                     };
-                    if outcome == wire::ENGINE_DONE {
-                        Ok(connection)
-                    } else {
-                        Err(refusal_text(&wire.functions, &mut refusal))
+                    let detail = refusal_text(&wire.functions, &mut refusal);
+                    match outcome {
+                        wire::ENGINE_DONE => Ok(connection),
+                        wire::ENGINE_ENDED => Err(None),
+                        _ => Err(Some(detail)),
                     }
                 })
             });
             let connection = match connected {
                 Some(Ok(connection)) => connection,
-                Some(Err(detail)) => {
+                Some(Err(None)) => {
+                    self.shared.log.info(format!(
+                        "The import from {endpoint_text} was given up, since the run was asked to stop"
+                    ));
+                    0
+                }
+                Some(Err(Some(detail))) => {
                     self.shared.log.error(format!(
                         "The import from {endpoint_text} could not connect: {detail}"
                     ));

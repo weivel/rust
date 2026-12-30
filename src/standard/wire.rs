@@ -13,6 +13,7 @@ use crate::core::binary::SharedLibrary;
 /// `WEIVEL_STANDARD_WIRE_ENGINE_VERSION` this binding is built against.
 pub(crate) const ENGINE_VERSION: u32 = 15;
 pub(crate) const ENGINE_DONE: u32 = 0;
+pub(crate) const ENGINE_ENDED: u32 = 3;
 pub(crate) const SERVED_BY_HOST_NATIVE: u32 = 3;
 pub(crate) const MIRROR_ACTIVE: u32 = 1;
 pub(crate) const MIRROR_REFUSED: u32 = 2;
@@ -165,6 +166,7 @@ type DriverConnect = unsafe extern "C" fn(
     *mut u64,
     *mut StandardRefusal,
 ) -> u32;
+type DriverStopConnecting = unsafe extern "C" fn(*mut Driver);
 type DriverEnd = unsafe extern "C" fn(*mut Driver, u64) -> u32;
 type DriverAccepted = unsafe extern "C" fn(*mut Driver, u64, *mut u64, usize, *mut usize) -> u32;
 type DriverDestroy = unsafe extern "C" fn(*mut Driver);
@@ -177,6 +179,7 @@ pub(crate) struct WireFunctions {
     pub(crate) api: DriverApi,
     pub(crate) listen: DriverListen,
     pub(crate) connect: DriverConnect,
+    pub(crate) stop_connecting: DriverStopConnecting,
     pub(crate) end: DriverEnd,
     pub(crate) accepted: DriverAccepted,
     pub(crate) destroy: DriverDestroy,
@@ -205,6 +208,7 @@ impl StandardWire {
         let api = resolve(&library, c"weivel_standard_wire_driver_api")?;
         let listen = resolve(&library, c"weivel_standard_wire_driver_listen")?;
         let connect = resolve(&library, c"weivel_standard_wire_driver_connect")?;
+        let stop_connecting = resolve(&library, c"weivel_standard_wire_driver_stop_connecting")?;
         let end = resolve(&library, c"weivel_standard_wire_driver_end")?;
         let accepted = resolve(&library, c"weivel_standard_wire_driver_accepted")?;
         let destroy = resolve(&library, c"weivel_standard_wire_driver_destroy")?;
@@ -217,6 +221,9 @@ impl StandardWire {
                 api: std::mem::transmute::<*mut c_void, DriverApi>(api),
                 listen: std::mem::transmute::<*mut c_void, DriverListen>(listen),
                 connect: std::mem::transmute::<*mut c_void, DriverConnect>(connect),
+                stop_connecting: std::mem::transmute::<*mut c_void, DriverStopConnecting>(
+                    stop_connecting,
+                ),
                 end: std::mem::transmute::<*mut c_void, DriverEnd>(end),
                 accepted: std::mem::transmute::<*mut c_void, DriverAccepted>(accepted),
                 destroy: std::mem::transmute::<*mut c_void, DriverDestroy>(destroy),

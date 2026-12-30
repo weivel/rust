@@ -150,6 +150,13 @@ pub fn recorded_core(options: &CoreOptions) -> (Core, Heard, Arc<Told>) {
     (core, heard, told)
 }
 
+/// The function `symbol` of the pinned standard's shared library, which stays loaded for the process.
+pub fn standard_function(symbol: &std::ffi::CStr) -> *mut std::ffi::c_void {
+    let function = loader::symbol(&shared_library("weivel_standard"), symbol);
+    assert!(!function.is_null(), "the standard exports {symbol:?}");
+    function
+}
+
 /// The description the function `symbol` of the shared library at `library` answers, the library loaded and kept
 /// loaded for the process; none when it exports no such symbol.
 pub fn description_of(library: &Path, symbol: &str) -> Option<*const std::ffi::c_void> {
