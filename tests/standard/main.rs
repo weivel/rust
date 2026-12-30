@@ -169,7 +169,7 @@ fn run_directory() -> PathBuf {
     std::fs::create_dir_all(&directory).expect("the run directory is made");
     std::fs::write(
         directory.join("stub-host.json"),
-        r#"{"mode": "serve", "ticks": [40], "exit": 3, "plugins": [{"name": "alpha", "directory": "alpha",
+        r#"{"mode": "serve", "ticks": [40], "exit": 3, "recordsDetails": true, "plugins": [{"name": "alpha", "directory": "alpha",
             "manifest": "alpha/manifest.json", "entry": "alpha/entry", "scope": true,
             "settings": {"greeting": "hello", "count": 3, "on": true}}]}"#,
     )
@@ -311,20 +311,26 @@ fn the_typed_services_reach_a_scope_the_stub_host_opens() {
             detail: None,
         }])
         .expect("started answers OK");
-    let not_served = provider.joined(&HostJoined {
-        id: 1,
-        state: 1,
-        why: 0,
-        was_listed: false,
-        detail: None,
-        capabilities: Vec::new(),
-    });
-    assert!(
-        not_served
-            .as_ref()
-            .is_err_and(|refused| refused.is_callers_mistake()),
-        "the stub host serves no joined: {not_served:?}"
-    );
+    for joined in [
+        HostJoined {
+            id: 0x1_0000_0009,
+            state: 2,
+            why: 0,
+            was_listed: false,
+            detail: None,
+            capabilities: vec!["stub-host.relay".to_owned(), "stub-host.other".to_owned()],
+        },
+        HostJoined {
+            id: 0x1_0000_0009,
+            state: 4,
+            why: 5,
+            was_listed: true,
+            detail: Some("it left".to_owned()),
+            capabilities: Vec::new(),
+        },
+    ] {
+        assert_eq!(provider.joined(&joined), Ok(()), "{joined:?}");
+    }
     assert_eq!(
         provider.tick(1_000),
         Ok(HostNext {
@@ -347,6 +353,8 @@ fn the_typed_services_reach_a_scope_the_stub_host_opens() {
             "log alpha info \"hello\"",
             "started 1",
             "outcome alpha activated no-detail",
+            "joined 4294967305 listed why 0 was-listed 0 no-detail \"stub-host.relay\" \"stub-host.other\"",
+            "joined 4294967305 ended why 5 was-listed 1 \"it left\"",
             "tick 1 first",
             "tick 2 on-time",
             "stop",
