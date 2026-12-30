@@ -2,6 +2,7 @@ The `program` module's tests beside the `host` vectors: the `weivel-host` comman
 
 <!-- generated: source-children -->
 - [busy.rs](../../../../tests/program/busy.rs) - a stop while the plan's imports connect to an endpoint whose listener is alive and takes no connection
+- [child.rs](../../../../tests/program/child.rs) - `weivel-host` run as a child of a test, over a plan of its own
 - [ending.rs](../../../../tests/program/ending.rs) - the end of the command line's process at its bound, for a plugin that never leaves and a library whose unload never returns, two seconds after the run for what a plugin left behind, and at once for a run that leaves
 - [endpoint.rs](../../../../tests/program/endpoint.rs) - an endpoint two programs of a test meet at
 - [main.rs](../../../../tests/program/main.rs) - the command line run as a child, a terminate signal ending its run, and a running host answering its plugin's service

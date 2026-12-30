@@ -77,8 +77,10 @@ impl StopRequest {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Requests the stop; a later request changes nothing.
+    /// Requests the stop; a later request changes nothing. It takes a lock, so it is never called from a POSIX signal
+    /// handler.
     pub fn request(&self) {
+        // In this order, and the hook called under its lock: each closes a race that no steady test can show.
         self.state().requested = true;
         self.shared.1.notify_all();
         self.give_up();
@@ -213,5 +215,37 @@ impl StopRequest {
         }
         state.events_waiting = false;
         WaitEnd::Woken
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    /// How often a request made while `stop` waits, and one made after, had the wait give up.
+    fn give_ups_during_and_after(stop: &StopRequest) -> (usize, usize) {
+        let given_up = Arc::new(AtomicUsize::new(0));
+        let counted = given_up.clone();
+        let gives_up = move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+        };
+        stop.while_giving_up(gives_up, || stop.request());
+        let during = given_up.load(Ordering::SeqCst);
+        stop.request();
+        (during, given_up.load(Ordering::SeqCst) - during)
+    }
+
+    #[test]
+    fn a_request_after_the_wait_has_nothing_give_up() {
+        assert_eq!(give_ups_during_and_after(&StopRequest::new()), (1, 0));
+    }
+
+    #[test]
+    fn a_wait_begun_after_the_request_gives_up_at_once() {
+        let stop = StopRequest::new();
+        stop.request();
+        assert_eq!(give_ups_during_and_after(&stop), (2, 0));
     }
 }

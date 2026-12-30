@@ -615,7 +615,7 @@ impl Crossing {
                 Some(Ok(connection)) => connection,
                 Some(Err(None)) => {
                     self.shared.log.info(format!(
-                        "The import from {endpoint_text} was given up, since the run was asked to stop"
+                        "The import from {endpoint_text} was given up, since the run ends"
                     ));
                     0
                 }

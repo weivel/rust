@@ -2,6 +2,7 @@
 //! signal ending its run, and a running host answering the service a plugin registered.
 
 mod busy;
+mod child;
 mod ending;
 mod endpoint;
 mod refusing;
