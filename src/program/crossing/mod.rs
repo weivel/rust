@@ -895,6 +895,43 @@ mod tests {
         }
     }
 
+    #[derive(Default)]
+    struct Records(Mutex<Vec<(crate::core::LogLevel, String)>>);
+
+    impl crate::context::HostLog for Records {
+        fn write(&self, record: &crate::context::LogRecord) {
+            locked(&self.0).push((record.level, record.text.clone()));
+        }
+    }
+
+    #[test]
+    fn an_unexpected_end_of_an_exports_connection_is_logged_as_a_warning() {
+        let records = Arc::new(Records::default());
+        let mut options = crate::program::RunHostOptions::new("", "", "");
+        options.log = Some(records.clone());
+        let mut shared = Shared::of_host(mirrors::tests::core_host());
+        Arc::get_mut(&mut shared).expect("nobody else holds it").log = ProgramLog::of(&options);
+
+        // SAFETY: the context is a `Shared` and the detail a text, both alive during the call.
+        unsafe {
+            on_ended(
+                Arc::as_ptr(&shared).cast_mut().cast(),
+                7,
+                1,
+                header_number("WHY_PROTOCOL"),
+                c"a record of no kind".as_ptr(),
+            );
+        }
+
+        assert_eq!(
+            *locked(&records.0),
+            [(
+                crate::core::LogLevel::WARNING,
+                "A connection to an export ended: a record of no kind".to_owned()
+            )]
+        );
+    }
+
     /// A crossing of `state` whose driver is gone, its mirror worker the thread `worker`.
     fn crossing_of(state: State, worker: Option<JoinHandle<()>>) -> Arc<Crossing> {
         let shared = Shared::of_host(mirrors::tests::core_host());
