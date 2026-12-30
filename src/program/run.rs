@@ -11,7 +11,9 @@ use super::stop::{RunStage, StopRequest, WaitEnd, now_millis};
 use crate::context::{Object, Pending, Settle, pending};
 use crate::core::CoreBinary;
 use crate::host::{DescribedCallError, Host, HostOptions, LoadedLibrary};
-use crate::standard::{ActionEnding, HostPlan, HostProvider, NextTick, Standard, host_modes};
+use crate::standard::{
+    ActionEnding, HostNext, HostPlan, HostProvider, NextTick, Standard, host_modes,
+};
 
 /// Why a run ends early: a refusal the provider answered, or anything else that went wrong.
 enum Ending {
@@ -250,12 +252,7 @@ impl Run<'_> {
         if let Some(plugins) = &self.plugins {
             plugins.deliver();
         }
-        match self.provider.tick(now_millis())? {
-            NextTick::Malformed(has_next) => Err(Ending::Failed(format!(
-                "tick answered has_next {has_next}, which is neither 0 nor 1"
-            ))),
-            next => Ok(next),
-        }
+        next_tick_of(self.provider.tick(now_millis())?)
     }
 
     /// Ticks at once, then at each time a tick answered, until a stop is requested, delivering whenever the event bus
@@ -302,6 +299,23 @@ impl Run<'_> {
             Ok(result) => ActionEnding::Answered(result),
             Err(failure) => ActionEnding::Failed(text_for_c(&failure)),
         }
+    }
+}
+
+/// The next tick of a run the provider's answer lets go on. This program connects to the plan's imports alone, so a
+/// join ends the run, since the provider would wait for the states of one passed over.
+fn next_tick_of(next: HostNext) -> Result<NextTick, Ending> {
+    if let NextTick::Malformed(has_next) = next.tick {
+        return Err(Ending::Failed(format!(
+            "tick answered has_next {has_next}, which is neither 0 nor 1"
+        )));
+    }
+    match next.joins.first() {
+        Some(join) => Err(Ending::Failed(format!(
+            "tick answered the join {}, and this program connects to no import beyond the plan's",
+            join.id
+        ))),
+        None => Ok(next.tick),
     }
 }
 
@@ -493,4 +507,44 @@ pub fn start_host(options: RunHostOptions) -> RunningHost {
 /// [`FAILED_RUN_EXIT`] when `start` did not answer OK, in which case nothing else is called.
 pub fn run_host(options: RunHostOptions) -> u32 {
     start_host(options).ended().wait()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::standard::HostJoin;
+
+    fn failure_of(next: HostNext) -> Option<String> {
+        match next_tick_of(next) {
+            Err(Ending::Failed(failure)) => Some(failure),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_tick_that_answers_a_join_ends_the_run() {
+        let next = HostNext {
+            tick: NextTick::Never,
+            joins: vec![HostJoin {
+                id: 7,
+                endpoint: Some("there".to_owned()),
+                secret: vec![1; 32],
+            }],
+        };
+        assert_eq!(
+            failure_of(next).as_deref(),
+            Some(
+                "tick answered the join 7, and this program connects to no import beyond the plan's"
+            )
+        );
+    }
+
+    #[test]
+    fn a_tick_that_answers_no_join_lets_the_run_go_on() {
+        let next = HostNext {
+            tick: NextTick::At(5),
+            joins: Vec::new(),
+        };
+        assert!(matches!(next_tick_of(next), Ok(NextTick::At(5))));
+    }
 }

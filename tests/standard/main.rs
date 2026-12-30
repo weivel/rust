@@ -12,8 +12,8 @@ use std::sync::Arc;
 use weivel_rust::context::Object;
 use weivel_rust::host::{BoundDefinition, Host, HostOptions, LoadedLibrary};
 use weivel_rust::standard::{
-    Config, HostOutcome, HostProvider, Log, LogLevel, NextTick, Paths, Scopes, Secrets, Setting,
-    Standard, host_modes, plugin_states,
+    Config, HostJoined, HostNext, HostOutcome, HostProvider, Log, LogLevel, NextTick, Paths,
+    Scopes, Secrets, Setting, Standard, host_modes, plugin_states,
 };
 
 fn standard() -> Standard {
@@ -311,8 +311,31 @@ fn the_typed_services_reach_a_scope_the_stub_host_opens() {
             detail: None,
         }])
         .expect("started answers OK");
-    assert!(matches!(provider.tick(1_000), Ok(NextTick::At(1_040))));
-    assert_eq!(provider.tick(1_040), Ok(NextTick::Never));
+    let not_served = provider.joined(&HostJoined {
+        id: 1,
+        state: 1,
+        why: 0,
+        was_listed: false,
+        detail: None,
+        capabilities: Vec::new(),
+    });
+    assert!(
+        not_served
+            .as_ref()
+            .is_err_and(|refused| refused.is_callers_mistake()),
+        "the stub host serves no joined: {not_served:?}"
+    );
+    assert_eq!(
+        provider.tick(1_000),
+        Ok(HostNext {
+            tick: NextTick::At(1_040),
+            joins: Vec::new(),
+        })
+    );
+    assert_eq!(
+        provider.tick(1_040).map(|next| next.tick),
+        Ok(NextTick::Never)
+    );
     assert_eq!(provider.stop(), Ok(3));
     host.destroy().wait();
     assert_eq!(

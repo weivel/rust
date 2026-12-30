@@ -55,7 +55,7 @@ first shape that the provider does not offer is the caller's mistake, calling no
 | `Log` | `weivel_standard_log` | `write` of an entry at a `LogLevel`, with fields as a record |
 | `Events` | `weivel_standard_events` | `publish` of a value tree, or nothing, on a topic; `subscribe` of a closure hearing each `HeardEvent` (topic, publisher, payload, dropped count) on the host program's thread, answering a `Subscription` released by `release` or its drop |
 | `Scopes` | `weivel_standard_scopes` | `open` of one plugin's `Scope`: its config, secrets, paths and log, and each further `ScopeService` beside them, an id and an `UnboundDefinition`, each the plugin's alone until `Scope::release` |
-| `HostProvider` | `weivel_standard_host` | `start`, answering a `HostPlan`; `started`, told each `HostOutcome`; `tick`, answering a `NextTick`; `finished`, told an `ActionEnding`; `stop`, answering the exit code |
+| `HostProvider` | `weivel_standard_host` | `start`, answering a `HostPlan`; `started`, told each `HostOutcome`; `tick`, answering a `HostNext`, its `NextTick` and each `HostJoin`; `joined`, told a `HostJoined`; `finished`, told an `ActionEnding`; `stop`, answering the exit code |
 
 `Config`, `Secrets`, `Paths`, `Log` and `Events` are made from the object a plugin's context resolved, `Scopes` and
 `HostProvider` from the definition a loaded library withheld for its caller. A plan's text that is NULL, and a member

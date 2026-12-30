@@ -204,6 +204,7 @@ impl Shared {
 unsafe extern "C" fn on_ended(
     context: *mut c_void,
     connection: u64,
+    _export_id: u64,
     why: u32,
     detail: *const c_char,
 ) {
@@ -224,22 +225,40 @@ unsafe extern "C" fn on_ended(
     let said = Some(text_at(detail))
         .filter(|said| !said.is_empty())
         .unwrap_or_else(|| "no detail".to_owned());
-    match endpoint {
-        Some(endpoint) if why == wire::WHY_HANDSHAKE => {
-            shared
-                .log
-                .error(format!("The import from {endpoint} was refused: {said}"));
-        }
-        Some(endpoint) if why != wire::WHY_HOST => {
-            shared
-                .log
-                .warn(format!("The import from {endpoint} ended: {said}"));
-        }
-        None if why != wire::WHY_HOST => shared
-            .log
-            .warn(format!("A connection to an export ended: {said}")),
-        _ => {}
+    match end_line(endpoint.as_deref(), why, &said) {
+        Some(EndLine::Error(line)) => shared.log.error(line),
+        Some(EndLine::Warning(line)) => shared.log.warn(line),
+        None => {}
     }
+}
+
+/// What the log says of a connection's end.
+#[derive(Debug, PartialEq, Eq)]
+enum EndLine {
+    Error(String),
+    Warning(String),
+}
+
+/// What is said of the end of the import from `endpoint`, or of a connection to an export for `None`: nothing when
+/// one side ended it, by its choice or its death.
+fn end_line(endpoint: Option<&str>, why: u32, said: &str) -> Option<EndLine> {
+    if matches!(why, wire::WHY_HOST | wire::WHY_CLOSED) {
+        return None;
+    }
+    let was_refused = matches!(why, wire::WHY_HANDSHAKE | wire::WHY_VERSION);
+    Some(match endpoint {
+        Some(endpoint) if was_refused => {
+            EndLine::Error(format!("The import from {endpoint} was refused: {said}"))
+        }
+        Some(endpoint) => EndLine::Warning(format!("The import from {endpoint} ended: {said}")),
+        None => EndLine::Warning(format!("A connection to an export ended: {said}")),
+    })
+}
+
+/// Whether an engine of `version` is the one this program's declarations were written for; any other's callbacks and
+/// records may differ from them unseen.
+fn is_the_declared_engine(version: Option<u32>) -> bool {
+    version == Some(wire::ENGINE_VERSION)
 }
 
 unsafe extern "C" fn on_listed(context: *mut c_void, connection: u64, _providers: u32) {
@@ -388,10 +407,10 @@ impl Crossing {
         let (engine, api) = unsafe { ((functions.engine)(driver), (functions.api)()) };
         // SAFETY: a table the standard answered lives as long as its binary.
         let version = (!api.is_null()).then(|| unsafe { (*api).version });
-        if version.is_none_or(|version| version < wire::ENGINE_VERSION) {
+        if !is_the_declared_engine(version) {
             self.shared.log.error(format!(
                 "Calls between programs cannot be carried: the standard's wire engine is of version {version:?}, \
-                 below the {} this program is built against",
+                 not the {} this program is built against",
                 wire::ENGINE_VERSION
             ));
             // SAFETY: the driver was made here and nothing else holds it.
@@ -758,6 +777,44 @@ mod tests {
             exports: Vec::new(),
             imports: Vec::new(),
         }
+    }
+
+    #[test]
+    fn an_engine_of_any_other_version_is_refused() {
+        assert!(is_the_declared_engine(Some(wire::ENGINE_VERSION)));
+        assert!(!is_the_declared_engine(Some(wire::ENGINE_VERSION - 1)));
+        assert!(!is_the_declared_engine(Some(wire::ENGINE_VERSION + 1)));
+        assert!(!is_the_declared_engine(None));
+    }
+
+    #[test]
+    fn an_import_refused_for_its_version_is_told_as_refused() {
+        for why in [wire::WHY_HANDSHAKE, wire::WHY_VERSION] {
+            assert_eq!(
+                end_line(Some("there"), why, "wire version 2"),
+                Some(EndLine::Error(
+                    "The import from there was refused: wire version 2".to_owned()
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn an_end_one_side_chose_is_told_of_nobody() {
+        for why in [wire::WHY_HOST, wire::WHY_CLOSED] {
+            assert_eq!(end_line(Some("there"), why, "closed"), None);
+            assert_eq!(end_line(None, why, "closed"), None);
+        }
+    }
+
+    #[test]
+    fn an_end_for_a_reason_not_known_here_is_told_as_an_end() {
+        assert_eq!(
+            end_line(Some("there"), 99, "news"),
+            Some(EndLine::Warning(
+                "The import from there ended: news".to_owned()
+            ))
+        );
     }
 
     /// A crossing of `state` whose driver is gone, its mirror worker the thread `worker`.

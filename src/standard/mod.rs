@@ -27,8 +27,9 @@ pub use contracts::{StandardContracts, StandardContractsReader};
 pub use events::{EventBus, EventBusRefused, PluginEvents, StandardEvents};
 pub use json::{Json, JsonRefusal, StandardJson};
 pub use services::{
-    ActionEnding, Config, Events, HeardEvent, HostOutcome, HostPlan, HostProvider, Log, LogLevel,
-    NextTick, Paths, PlannedExport, PlannedImport, PlannedLibrary, PlannedPlugin, Scope,
-    ScopeService, Scopes, Secrets, Setting, Subscription, host_modes, plugin_states,
+    ActionEnding, Config, Events, HeardEvent, HostJoin, HostJoined, HostNext, HostOutcome,
+    HostPlan, HostProvider, Log, LogLevel, NextTick, Paths, PlannedExport, PlannedImport,
+    PlannedLibrary, PlannedPlugin, Scope, ScopeService, Scopes, Secrets, Setting, Subscription,
+    host_modes, plugin_states,
 };
 pub use wire::StandardWire;

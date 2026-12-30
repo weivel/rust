@@ -633,12 +633,49 @@ pub struct HostOutcome {
     pub detail: Option<String>,
 }
 
+/// One more import a tick asks of the running program, `weivel_standard_host_join`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostJoin {
+    /// The provider's name for this one attempt, never 0.
+    pub id: u64,
+    /// Where the exporting program listens.
+    pub endpoint: Option<String>,
+    /// The secret that program checks.
+    pub secret: Vec<u8>,
+}
+
+/// What a tick answered, `weivel_standard_host_next`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostNext {
+    /// When to tick next.
+    pub tick: NextTick,
+    /// What the program is to connect to as well, each handed out once.
+    pub joins: Vec<HostJoin>,
+}
+
+/// The state one join reached, as `joined` is told it, `weivel_standard_host_joined`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostJoined {
+    /// The join's own `id`.
+    pub id: u64,
+    /// A `weivel_standard_host_join_state`.
+    pub state: u32,
+    /// A `weivel_standard_host_join_why` for a join not opened or ended, else 0.
+    pub why: u32,
+    /// Whether a join that ended had been listed.
+    pub was_listed: bool,
+    /// What happened, for a log and never for a decision.
+    pub detail: Option<String>,
+    /// Each capability an active mirror of a listed join provides, named once.
+    pub capabilities: Vec<String>,
+}
+
 /// When to tick next, as `tick` answered it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NextTick {
     /// At these milliseconds since the Unix epoch.
     At(i64),
-    /// Never again.
+    /// Not by itself, only once a state of a join was told.
     Never,
     /// A `has_next` of neither 0 nor 1, which ends the run.
     Malformed(u32),
@@ -734,6 +771,51 @@ fn plan_of(members: &Members) -> HostPlan {
     }
 }
 
+fn host_join(value: &Value) -> Option<HostJoin> {
+    let Value::Struct(members) = value else {
+        return None;
+    };
+    Some(HostJoin {
+        id: number_member(members, "id").unwrap_or(0),
+        endpoint: text_member(members, "endpoint"),
+        secret: bytes_member(members, "secret"),
+    })
+}
+
+fn next_of(members: &Members) -> HostNext {
+    let at = match member(members, "next") {
+        Some(Value::I64(at)) => *at,
+        _ => 0,
+    };
+    HostNext {
+        tick: match number_member(members, "has_next").unwrap_or(0) {
+            0 => NextTick::Never,
+            1 => NextTick::At(at),
+            other => NextTick::Malformed(other as u32),
+        },
+        joins: array_member(members, "joins", host_join),
+    }
+}
+
+fn joined_value(joined: &HostJoined) -> Value {
+    let capabilities = joined.capabilities.iter().cloned().map(Some).collect();
+    Value::Struct(
+        [
+            ("id".to_owned(), Value::U64(joined.id)),
+            ("state".to_owned(), Value::U32(joined.state)),
+            ("why".to_owned(), Value::U32(joined.why)),
+            (
+                "was_listed".to_owned(),
+                Value::U32(u32::from(joined.was_listed)),
+            ),
+            ("detail".to_owned(), Value::Text(joined.detail.clone())),
+            ("capabilities".to_owned(), Value::Texts(capabilities)),
+        ]
+        .into_iter()
+        .collect(),
+    )
+}
+
 fn outcome_value(outcome: &HostOutcome) -> Value {
     Value::Struct(
         [
@@ -780,23 +862,23 @@ impl HostProvider {
         self.bound.call("started", &given).map(|_| ())
     }
 
-    /// Lets the provider act on the time, milliseconds since the Unix epoch, and asks when to tick next.
-    pub fn tick(&self, now: i64) -> Result<NextTick, DescribedCallError> {
+    /// Lets the provider act on the time, milliseconds since the Unix epoch, and asks when to tick next and
+    /// what to connect to.
+    pub fn tick(&self, now: i64) -> Result<HostNext, DescribedCallError> {
         let answer = self
             .bound
             .call("tick", &inputs([("now", Value::I64(now))]))?;
-        let next = answered(answer)
+        answered(answer)
             .and_then(|answers| struct_answer(&answers, "next"))
-            .ok_or_else(|| fault("tick", "the provider answered no next tick"))?;
-        let at = match member(&next, "next") {
-            Some(Value::I64(at)) => *at,
-            _ => 0,
-        };
-        Ok(match number_member(&next, "has_next").unwrap_or(0) {
-            0 => NextTick::Never,
-            1 => NextTick::At(at),
-            other => NextTick::Malformed(other as u32),
-        })
+            .map(|next| next_of(&next))
+            .ok_or_else(|| fault("tick", "the provider answered no next tick"))
+    }
+
+    /// Tells the provider which state a join reached. A provider that serves no `joined` answers the caller's mistake.
+    pub fn joined(&self, joined: &HostJoined) -> Result<(), DescribedCallError> {
+        self.bound
+            .call("joined", &inputs([("change", joined_value(joined))]))
+            .map(|_| ())
     }
 
     /// Tells the provider how the action ended.
@@ -819,5 +901,42 @@ impl HostProvider {
                 _ => None,
             })
             .ok_or_else(|| fault("stop", "the provider answered no exit code"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn members<const N: usize>(pairs: [(&str, Value); N]) -> Members {
+        pairs
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect()
+    }
+
+    #[test]
+    fn a_tick_is_read_with_each_join_it_answers() {
+        let join = members([
+            ("id", Value::U64(7)),
+            ("endpoint", text("there")),
+            ("secret", Value::Bytes(vec![1; 32])),
+        ]);
+        let next = next_of(&members([
+            ("has_next", Value::U32(1)),
+            ("next", Value::I64(40)),
+            ("joins", Value::Array(vec![Value::Struct(join)])),
+        ]));
+        assert_eq!(
+            next,
+            HostNext {
+                tick: NextTick::At(40),
+                joins: vec![HostJoin {
+                    id: 7,
+                    endpoint: Some("there".to_owned()),
+                    secret: vec![1; 32],
+                }],
+            }
+        );
     }
 }
