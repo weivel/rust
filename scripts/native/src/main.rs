@@ -10,8 +10,6 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-const BENCHMARKS: &str = "conformance/benchmarks";
-
 /// One target a sibling's CMake project builds: the file CMake writes for it and the name it is gathered under.
 struct BuiltTarget {
     target: &'static str,
@@ -86,7 +84,7 @@ fn native_siblings() -> Vec<NativeSibling> {
             companions: &[],
         },
         NativeSibling {
-            project: BENCHMARKS,
+            project: "conformance/benchmarks",
             build_name: "bm",
             targets: vec![
                 program(
@@ -226,94 +224,8 @@ fn copy(from: &Path, to: &Path) -> Result<(), String> {
     })
 }
 
-/// The revision a header's `@revision` states, as text.
-fn stated_revision(header: &str) -> Option<&str> {
-    let after = header.split_once("@revision ")?.1;
-    let end = after
-        .find(|character: char| !character.is_ascii_digit())
-        .unwrap_or(after.len());
-    (end > 0).then(|| &after[..end])
-}
-
-/// The declaration with `weivel.host` at `revision` wherever it names one.
-fn with_host_revision(declaration: &str, revision: &str) -> String {
-    const NAMED: &str = "\"weivel.host\", \"revision\": ";
-    let mut parts = declaration.split(NAMED);
-    let mut written = parts.next().unwrap_or_default().to_owned();
-    for part in parts {
-        written.push_str(NAMED);
-        written.push_str(revision);
-        written.push_str(part.trim_start_matches(|character: char| character.is_ascii_digit()));
-    }
-    written
-}
-
-/// Writes a declaration of the kit's again with the revision of the pinned standard's header.
-///
-/// @implNote The kit states the revision of `weivel.host` by hand while its stub host's text takes it from that
-/// header, and a host loads no library whose two differ.
-fn write_declaration(root: &Path, from: &Path, to: &Path) -> Result<(), String> {
-    let header = root.join("siblings/standard/include/weivel/host.h");
-    let read = |path: &Path| {
-        fs::read_to_string(path)
-            .map_err(|error| format!("{} could not be read: {error}", path.display()))
-    };
-    let stated = read(&header)?;
-    let revision = stated_revision(&stated)
-        .ok_or_else(|| format!("{} states no @revision", header.display()))?;
-    fs::write(to, with_host_revision(&read(from)?, revision))
-        .map_err(|error| format!("{} could not be written: {error}", to.display()))
-}
-
-/// The kit's reader of an ended connection as the pinned standard calls it, with the export between the two.
-///
-/// @implNote The kit declares it for an older standard, and its benchmark program is built with warnings as errors.
-fn with_export_of_an_end(source: &str) -> String {
-    source.replace(
-        "on_ended(void *context, uint64_t connection, uint32_t why, const char *detail) {",
-        "on_ended(void *context, uint64_t connection, uint64_t export_id, uint32_t why, \
-         const char *detail) {\n    (void)export_id;",
-    )
-}
-
-fn copy_folder(from: &Path, to: &Path) -> Result<(), String> {
-    let said = |error| format!("{} could not be copied: {error}", from.display());
-    fs::create_dir_all(to).map_err(said)?;
-    for entry in fs::read_dir(from).map_err(said)? {
-        let entry = entry.map_err(said)?;
-        let target = to.join(entry.file_name());
-        if entry.path().is_dir() {
-            copy_folder(&entry.path(), &target)?;
-        } else {
-            copy(&entry.path(), &target)?;
-        }
-    }
-    Ok(())
-}
-
-/// Writes the kit's benchmark program under `build` as the pinned standard takes it, and answers where.
-fn write_benchmark_source(root: &Path, kit: &Path) -> Result<PathBuf, String> {
-    let written = root.join("build").join("benchmark-source");
-    for folder in ["benchmarks", "runner"] {
-        copy_folder(&kit.join(folder), &written.join(folder))?;
-    }
-    let host = written.join("benchmarks").join("driver_host.c");
-    fs::read_to_string(&host)
-        .and_then(|source| fs::write(&host, with_export_of_an_end(&source)))
-        .map_err(|error| format!("{} could not be written: {error}", host.display()))?;
-    Ok(written.join("benchmarks"))
-}
-
-fn source_of(root: &Path, sibling: &NativeSibling) -> Result<PathBuf, String> {
-    let source = require_sibling(root, sibling.project)?;
-    match source.parent() {
-        Some(kit) if sibling.project == BENCHMARKS => write_benchmark_source(root, kit),
-        _ => Ok(source),
-    }
-}
-
 fn build_sibling(root: &Path, sibling: &NativeSibling, gathered: &Path) -> Result<(), String> {
-    let source = source_of(root, sibling)?;
+    let source = require_sibling(root, sibling.project)?;
     let build_directory = root.join("build").join(sibling.build_name);
     let gathered = gathered.join(sibling.gathered_under);
     fs::create_dir_all(&gathered)
@@ -330,7 +242,10 @@ fn build_sibling(root: &Path, sibling: &NativeSibling, gathered: &Path) -> Resul
         copy(&from, &gathered.join(&built.gathered_name))?;
     }
     for companion in sibling.companions {
-        write_declaration(root, &source.join(companion), &gathered.join(companion))?;
+        copy(
+            &build_directory.join("declarations").join(companion),
+            &gathered.join(companion),
+        )?;
     }
     Ok(())
 }
@@ -379,36 +294,5 @@ fn main() -> ExitCode {
             eprintln!("native: {message}");
             ExitCode::FAILURE
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_ended_connection_is_read_with_its_export() {
-        let older = "static void on_ended(void *context, uint64_t connection, uint32_t why, const char *detail) {\n}";
-        let written = with_export_of_an_end(older);
-        assert!(written.contains("uint64_t connection, uint64_t export_id, uint32_t why"));
-        assert_eq!(with_export_of_an_end(&written), written);
-    }
-
-    #[test]
-    fn a_header_states_its_revision() {
-        assert_eq!(stated_revision(" * @revision 12\n */"), Some("12"));
-        assert_eq!(stated_revision(" * @revision none"), None);
-        assert_eq!(stated_revision("no word of it"), None);
-    }
-
-    #[test]
-    fn a_declaration_takes_the_revision_for_the_host_alone() {
-        assert_eq!(
-            with_host_revision(
-                r#"[{ "id": "weivel.host", "revision": 1 }, { "id": "weivel.scope", "revision": 1 }]"#,
-                "2"
-            ),
-            r#"[{ "id": "weivel.host", "revision": 2 }, { "id": "weivel.scope", "revision": 1 }]"#
-        );
     }
 }
