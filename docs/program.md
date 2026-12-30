@@ -72,7 +72,8 @@ may come from any thread, only marks the run's stop request and wakes whoever wa
 A stop requested before `started` returned takes effect then, with no tick and no action. In SERVE mode the program
 ticks at once, then at each time a tick answered, reading its clock again before each tick and waiting again while it
 still reads before that time, until a stop is requested; a tick answering no next time is followed by a wait for the
-stop request and the bus's wakes alone, and a `has_next` of neither 0 nor 1 ends the run. In ACTION mode it never
+stop request and the bus's wakes alone, and a `has_next` of neither 0 nor 1 ends the run, as does a
+join, which this program does not carry out: it connects to the plan's imports alone. In ACTION mode it never
 ticks: with `action_service` and `action_method` both set it calls the method of that name of the service object the
 plugin itself registered, which is a `Methods`, and otherwise the action `action_name` among its entry's `actions`; a
 plugin not activated, a service it does not provide, or a method or action it does not offer is told to `finished` as
@@ -89,13 +90,15 @@ tells the provider that holds a NUL is written with each NUL as `\0`, so a C tex
 A plan with `exports` or `imports` is carried through the standard's driver (`weivel/wire_driver.h`), which runs every
 thread and whose engine (`weivel/wire_engine.h`) owns every byte that crosses, so the program writes no wire code; the
 code is in [src/program/crossing/](source/src/program/crossing/README.md). Once the bus is made the program makes the
-driver, refusing an engine table older than version 13, hands the engine the contract of each capability a loaded
-library publishes, the first library winning, registers and listens at each export, and connects to each import; what
-fails is logged and left out. An import that ended, also by the five seconds of its handshake on a loaded computer, is
+driver, refusing an engine of any version but the one it declares, hands the engine the contract of each capability a
+loaded library publishes, the first library winning, registers and listens at each export, and connects to each import;
+what fails is logged and left out. An import that ended, also by the five seconds of its handshake on a loaded computer, is
 not connected again in that run: what it provided stays missing until the importing program is started again. The log
 names a deadline that passed, and says nothing when the other program closed the connection or died. Before the first
 plugin is activated it waits until each import's list was read and every mirror of it settled, or its connection ended,
-or a stop was requested.
+or a stop was requested. A stop requested while the imports connect has the driver give up every connect
+(`weivel_standard_wire_driver_stop_connecting`), so a busy endpoint, which is waited for up to five seconds, holds up no
+stop; the log tells each as given up, not as failed.
 
 For each provider another program lists, the program registers one mirror plugin under the provider's import name and
 identity providing each listed capability by the engine's stand-in, bound by the contract of the library that published

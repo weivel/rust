@@ -12,8 +12,8 @@ use std::sync::Arc;
 use weivel_rust::context::Object;
 use weivel_rust::host::{BoundDefinition, Host, HostOptions, LoadedLibrary};
 use weivel_rust::standard::{
-    Config, HostOutcome, HostProvider, Log, LogLevel, NextTick, Paths, Scopes, Secrets, Setting,
-    Standard, host_modes, plugin_states,
+    Config, HostJoined, HostNext, HostOutcome, HostProvider, Log, LogLevel, NextTick, Paths,
+    Scopes, Secrets, Setting, Standard, host_modes, plugin_states,
 };
 
 fn standard() -> Standard {
@@ -169,7 +169,7 @@ fn run_directory() -> PathBuf {
     std::fs::create_dir_all(&directory).expect("the run directory is made");
     std::fs::write(
         directory.join("stub-host.json"),
-        r#"{"mode": "serve", "ticks": [40], "exit": 3, "plugins": [{"name": "alpha", "directory": "alpha",
+        r#"{"mode": "serve", "ticks": [40], "exit": 3, "recordsDetails": true, "plugins": [{"name": "alpha", "directory": "alpha",
             "manifest": "alpha/manifest.json", "entry": "alpha/entry", "scope": true,
             "settings": {"greeting": "hello", "count": 3, "on": true}}]}"#,
     )
@@ -311,8 +311,37 @@ fn the_typed_services_reach_a_scope_the_stub_host_opens() {
             detail: None,
         }])
         .expect("started answers OK");
-    assert!(matches!(provider.tick(1_000), Ok(NextTick::At(1_040))));
-    assert_eq!(provider.tick(1_040), Ok(NextTick::Never));
+    for joined in [
+        HostJoined {
+            id: 0x1_0000_0009,
+            state: 2,
+            why: 0,
+            was_listed: false,
+            detail: None,
+            capabilities: vec!["stub-host.relay".to_owned(), "stub-host.other".to_owned()],
+        },
+        HostJoined {
+            id: 0x1_0000_0009,
+            state: 4,
+            why: 5,
+            was_listed: true,
+            detail: Some("it left".to_owned()),
+            capabilities: Vec::new(),
+        },
+    ] {
+        assert_eq!(provider.joined(&joined), Ok(()), "{joined:?}");
+    }
+    assert_eq!(
+        provider.tick(1_000),
+        Ok(HostNext {
+            tick: NextTick::At(1_040),
+            joins: Vec::new(),
+        })
+    );
+    assert_eq!(
+        provider.tick(1_040).map(|next| next.tick),
+        Ok(NextTick::Never)
+    );
     assert_eq!(provider.stop(), Ok(3));
     host.destroy().wait();
     assert_eq!(
@@ -324,6 +353,8 @@ fn the_typed_services_reach_a_scope_the_stub_host_opens() {
             "log alpha info \"hello\"",
             "started 1",
             "outcome alpha activated no-detail",
+            "joined 4294967305 listed why 0 was-listed 0 no-detail \"stub-host.relay\" \"stub-host.other\"",
+            "joined 4294967305 ended why 5 was-listed 1 \"it left\"",
             "tick 1 first",
             "tick 2 on-time",
             "stop",

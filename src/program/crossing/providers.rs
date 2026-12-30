@@ -500,7 +500,7 @@ mod tests {
             "a report before the wait is kept"
         );
         // SAFETY: as above; no detail is handed.
-        unsafe { super::super::on_ended(context, 5, wire::WHY_HOST, std::ptr::null()) };
+        unsafe { super::super::on_ended(context, 5, 1, wire::WHY_HOST, std::ptr::null()) };
         assert!(
             locked(&shared.state).cancels_ran_early.is_empty(),
             "a kept report goes with its connection's end"

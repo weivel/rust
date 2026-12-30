@@ -324,6 +324,9 @@ impl<'a> Writer<'a> {
     }
 
     fn texts(&mut self, texts: &[Option<String>]) -> Result<Reached, String> {
+        if texts.is_empty() {
+            return Ok(NOTHING);
+        }
         let address = self.arena.block(texts.len() * size_of::<usize>());
         for (index, text) in texts.iter().enumerate() {
             let pointer = match text {
@@ -357,6 +360,9 @@ impl<'a> Writer<'a> {
         place: usize,
         depth: usize,
     ) -> Result<Reached, String> {
+        if items.is_empty() {
+            return Ok(NOTHING);
+        }
         let stride = self.layouts.element_size(element, type_name).unwrap_or(0);
         let address = self.arena.block(stride * items.len());
         for (index, item) in items.iter().enumerate() {
@@ -635,5 +641,52 @@ impl<'a> Writer<'a> {
             });
         }
         Ok(address)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::described::Description;
+    use super::*;
+
+    fn describes_nothing() -> Description {
+        Description {
+            address: 0,
+            definition: "nothing".to_owned(),
+            types: Vec::new(),
+            enums: Vec::new(),
+            operations: Vec::new(),
+            blocking: Vec::new(),
+            cancelled: Vec::new(),
+            cancelling: Vec::new(),
+            definitions: Vec::new(),
+            revision: 0,
+        }
+    }
+
+    #[test]
+    fn an_empty_list_is_null_beside_a_count_of_zero_and_a_filled_one_is_not() {
+        let lists = [
+            (KIND_TEXTS, Value::Texts(Vec::new()), (false, 0)),
+            (KIND_ARRAY, Value::Array(Vec::new()), (false, 0)),
+            (KIND_TEXTS, Value::Texts(vec![None]), (true, 1)),
+            (
+                KIND_ARRAY,
+                Value::Array(vec![Value::Tree(Tree::Null)]),
+                (true, 1),
+            ),
+        ];
+        let layouts = Layouts::new(&describes_nothing()).expect("nothing is laid out");
+        let mut writer = Writer::new(&layouts, 0, Arena::take());
+        let mut written = |kind, value| {
+            let place = writer.place(None, Step::Member("list"));
+            let reached = writer
+                .reached(kind, KIND_VALUE, None, Some(value), place, 0)
+                .expect("the list is written");
+            (reached.address != 0, reached.count)
+        };
+        for (kind, list, expected) in &lists {
+            assert_eq!(written(*kind, list), *expected, "{list:?}");
+        }
     }
 }

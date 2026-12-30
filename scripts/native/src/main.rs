@@ -242,7 +242,10 @@ fn build_sibling(root: &Path, sibling: &NativeSibling, gathered: &Path) -> Resul
         copy(&from, &gathered.join(&built.gathered_name))?;
     }
     for companion in sibling.companions {
-        copy(&source.join(companion), &gathered.join(companion))?;
+        copy(
+            &build_directory.join("declarations").join(companion),
+            &gathered.join(companion),
+        )?;
     }
     Ok(())
 }

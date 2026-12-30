@@ -82,6 +82,7 @@ struct State {
 }
 
 /// The driver and its engine, made once, which every thread the driver runs calls through.
+#[derive(Clone)]
 struct Wire {
     functions: Arc<WireFunctions>,
     driver: *mut Driver,
@@ -99,6 +100,12 @@ impl Wire {
     fn api(&self) -> &EngineFunctions {
         // SAFETY: the table the standard answered lives as long as its binary, which `functions` keeps open.
         unsafe { &*self.api }
+    }
+
+    /// Has every connect answer that it was given up, for whoever requests the run's stop on another thread.
+    fn stops_connecting(&self) {
+        // SAFETY: the driver is destroyed only once the connects returned, after which nothing calls this.
+        unsafe { (self.functions.stop_connecting)(self.driver) };
     }
 }
 
@@ -204,6 +211,7 @@ impl Shared {
 unsafe extern "C" fn on_ended(
     context: *mut c_void,
     connection: u64,
+    _export_id: u64,
     why: u32,
     detail: *const c_char,
 ) {
@@ -224,22 +232,40 @@ unsafe extern "C" fn on_ended(
     let said = Some(text_at(detail))
         .filter(|said| !said.is_empty())
         .unwrap_or_else(|| "no detail".to_owned());
-    match endpoint {
-        Some(endpoint) if why == wire::WHY_HANDSHAKE => {
-            shared
-                .log
-                .error(format!("The import from {endpoint} was refused: {said}"));
-        }
-        Some(endpoint) if why != wire::WHY_HOST => {
-            shared
-                .log
-                .warn(format!("The import from {endpoint} ended: {said}"));
-        }
-        None if why != wire::WHY_HOST => shared
-            .log
-            .warn(format!("A connection to an export ended: {said}")),
-        _ => {}
+    match end_line(endpoint.as_deref(), why, &said) {
+        Some(EndLine::Error(line)) => shared.log.error(line),
+        Some(EndLine::Warning(line)) => shared.log.warn(line),
+        None => {}
     }
+}
+
+/// What the log says of a connection's end.
+#[derive(Debug, PartialEq, Eq)]
+enum EndLine {
+    Error(String),
+    Warning(String),
+}
+
+/// What is said of the end of the import from `endpoint`, or of a connection to an export for `None`: nothing when
+/// one side ended it, by its choice or its death.
+fn end_line(endpoint: Option<&str>, why: u32, said: &str) -> Option<EndLine> {
+    if matches!(why, wire::WHY_HOST | wire::WHY_CLOSED) {
+        return None;
+    }
+    let was_refused = matches!(why, wire::WHY_HANDSHAKE | wire::WHY_VERSION);
+    Some(match endpoint {
+        Some(endpoint) if was_refused => {
+            EndLine::Error(format!("The import from {endpoint} was refused: {said}"))
+        }
+        Some(endpoint) => EndLine::Warning(format!("The import from {endpoint} ended: {said}")),
+        None => EndLine::Warning(format!("A connection to an export ended: {said}")),
+    })
+}
+
+/// Whether an engine of `version` is the one this program's declarations were written for; any other's callbacks and
+/// records may differ from them unseen.
+fn is_the_declared_engine(version: Option<u32>) -> bool {
+    version == Some(wire::ENGINE_VERSION)
 }
 
 unsafe extern "C" fn on_listed(context: *mut c_void, connection: u64, _providers: u32) {
@@ -352,20 +378,31 @@ impl Crossing {
             );
             return Some(crossing);
         }
-        if !crossing.makes_driver(standard) {
+        if !crossing.makes_driver(standard.wire().functions.clone()) {
             return Some(crossing);
         }
         crossing.hands_in_contracts(libraries);
         crossing.opens_exports();
         stop.while_holding(
             "the imports from other programs have not been connected",
-            || crossing.opens_imports(),
+            || crossing.opens_imports_until(stop),
         );
         Some(crossing)
     }
 
-    fn makes_driver(&self, standard: &Standard) -> bool {
-        let functions = standard.wire().functions.clone();
+    fn makes_driver(&self, functions: Arc<WireFunctions>) -> bool {
+        // SAFETY: the function takes nothing and may be called before any driver is made.
+        let api = unsafe { (functions.api)() };
+        // SAFETY: a table the standard answered lives as long as its binary.
+        let version = (!api.is_null()).then(|| unsafe { (*api).version });
+        if !is_the_declared_engine(version) {
+            self.shared.log.error(format!(
+                "Calls between programs cannot be carried: the standard's wire engine is of version {version:?}, \
+                 not the {} this program is built against",
+                wire::ENGINE_VERSION
+            ));
+            return false;
+        }
         let callbacks = callbacks_of(&self.shared);
         let options = DriverOptions {
             size: size_of::<DriverOptions>() as u32,
@@ -384,20 +421,8 @@ impl Crossing {
             ));
             return false;
         }
-        // SAFETY: the driver was just made, and its engine and table live until it is destroyed.
-        let (engine, api) = unsafe { ((functions.engine)(driver), (functions.api)()) };
-        // SAFETY: a table the standard answered lives as long as its binary.
-        let version = (!api.is_null()).then(|| unsafe { (*api).version });
-        if version.is_none_or(|version| version < wire::ENGINE_VERSION) {
-            self.shared.log.error(format!(
-                "Calls between programs cannot be carried: the standard's wire engine is of version {version:?}, \
-                 below the {} this program is built against",
-                wire::ENGINE_VERSION
-            ));
-            // SAFETY: the driver was made here and nothing else holds it.
-            unsafe { (functions.destroy)(driver) };
-            return false;
-        }
+        // SAFETY: the driver was just made, and its engine lives until it is destroyed.
+        let engine = unsafe { (functions.engine)(driver) };
         *locked(&self.shared.wire) = Some(Wire {
             functions,
             driver,
@@ -545,6 +570,13 @@ impl Crossing {
         }
     }
 
+    /// Connects each import on the run's own thread, so whoever requests `stop` is who has the driver give them up.
+    fn opens_imports_until(&self, stop: &StopRequest) {
+        if let Some(wire) = self.shared.with_wire(Wire::clone) {
+            stop.while_giving_up(move || wire.stops_connecting(), || self.opens_imports());
+        }
+    }
+
     fn opens_imports(&self) {
         for planned in &self.plan.imports {
             let endpoint_text = planned
@@ -571,16 +603,23 @@ impl Crossing {
                             &mut refusal,
                         )
                     };
-                    if outcome == wire::ENGINE_DONE {
-                        Ok(connection)
-                    } else {
-                        Err(refusal_text(&wire.functions, &mut refusal))
+                    let detail = refusal_text(&wire.functions, &mut refusal);
+                    match outcome {
+                        wire::ENGINE_DONE => Ok(connection),
+                        wire::ENGINE_ENDED => Err(None),
+                        _ => Err(Some(detail)),
                     }
                 })
             });
             let connection = match connected {
                 Some(Ok(connection)) => connection,
-                Some(Err(detail)) => {
+                Some(Err(None)) => {
+                    self.shared.log.info(format!(
+                        "The import from {endpoint_text} was given up, since the run ends"
+                    ));
+                    0
+                }
+                Some(Err(Some(detail))) => {
                     self.shared.log.error(format!(
                         "The import from {endpoint_text} could not connect: {detail}"
                     ));
@@ -741,8 +780,57 @@ fn is_quiet(state: &State) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::mem::MaybeUninit;
+    use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
+
     use super::*;
     use crate::program::stop::StopRequest;
+
+    /// The number the pinned standard's `wire_engine.h` gives `WEIVEL_STANDARD_WIRE_ENGINE_<name>`.
+    fn header_number(name: &str) -> u32 {
+        let header = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("siblings/standard/include/weivel/wire_engine.h");
+        let text = std::fs::read_to_string(&header).expect("the standard's header reads");
+        let named = format!("WEIVEL_STANDARD_WIRE_ENGINE_{name}");
+        text.lines()
+            .find_map(|line| {
+                let line = line.trim().trim_start_matches("#define ");
+                let given = line.strip_prefix(&named)?.trim_start_matches([' ', '=']);
+                given.trim_end_matches([',', 'u']).parse().ok()
+            })
+            .unwrap_or_else(|| panic!("{named} has no number in {}", header.display()))
+    }
+
+    static DRIVERS_ASKED: AtomicUsize = AtomicUsize::new(0);
+    static ENGINE_SERVED: AtomicPtr<EngineFunctions> = AtomicPtr::new(std::ptr::null_mut());
+
+    unsafe extern "C" fn refuses_a_driver(_: *const DriverOptions, _: *mut *mut Driver) -> u32 {
+        DRIVERS_ASKED.fetch_add(1, Ordering::SeqCst);
+        wire::ENGINE_DONE + 1
+    }
+
+    unsafe extern "C" fn the_engine_served() -> *const EngineFunctions {
+        ENGINE_SERVED.load(Ordering::SeqCst)
+    }
+
+    /// How many drivers a crossing asks of a standard whose engine is of `version`, or which serves none.
+    fn drivers_asked_of(version: Option<u32>) -> usize {
+        let served = version.map_or(std::ptr::null_mut(), |version| {
+            let table = Box::leak(Box::new(MaybeUninit::<EngineFunctions>::zeroed())).as_mut_ptr();
+            // SAFETY: the table is leaked and nothing else reaches it yet.
+            unsafe { (&raw mut (*table).version).write(version) };
+            table
+        });
+        ENGINE_SERVED.store(served, Ordering::SeqCst);
+        DRIVERS_ASKED.store(0, Ordering::SeqCst);
+        let bound = wire::StandardWire::load(native("lib:weivel_standard"))
+            .unwrap_or_else(|_| panic!("the pinned standard loads"));
+        let mut functions = Arc::into_inner(bound.functions).expect("nothing shares the binding");
+        functions.api = the_engine_served;
+        functions.create = refuses_a_driver;
+        assert!(!crossing_of(State::default(), None).makes_driver(Arc::new(functions)));
+        DRIVERS_ASKED.load(Ordering::SeqCst)
+    }
 
     fn a_plan_of_nothing() -> HostPlan {
         HostPlan {
@@ -758,6 +846,90 @@ mod tests {
             exports: Vec::new(),
             imports: Vec::new(),
         }
+    }
+
+    #[test]
+    fn no_driver_is_asked_of_an_engine_of_another_version() {
+        let declared = header_number("VERSION");
+        for (version, drivers) in [
+            (None, 0),
+            (Some(declared - 1), 0),
+            (Some(declared + 1), 0),
+            (Some(declared), 1),
+        ] {
+            assert_eq!(drivers_asked_of(version), drivers, "{version:?}");
+        }
+    }
+
+    #[test]
+    fn an_import_refused_by_its_handshake_or_its_version_is_told_as_refused() {
+        for why in [header_number("WHY_HANDSHAKE"), header_number("WHY_VERSION")] {
+            assert_eq!(
+                end_line(Some("there"), why, "wire version 2"),
+                Some(EndLine::Error(
+                    "The import from there was refused: wire version 2".to_owned()
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn an_end_one_side_chose_is_told_of_nobody() {
+        for why in [header_number("WHY_HOST"), header_number("WHY_CLOSED")] {
+            assert_eq!(end_line(Some("there"), why, "closed"), None);
+            assert_eq!(end_line(None, why, "closed"), None);
+        }
+    }
+
+    #[test]
+    fn an_end_for_any_other_reason_is_told_as_an_end() {
+        let others = ["WHY_PROTOCOL", "WHY_DEADLINE", "WHY_BOUND", "WHY_MEMORY"];
+        for why in others.map(header_number).into_iter().chain([99]) {
+            assert_eq!(
+                end_line(Some("there"), why, "news"),
+                Some(EndLine::Warning(
+                    "The import from there ended: news".to_owned()
+                )),
+                "{why}"
+            );
+        }
+    }
+
+    #[derive(Default)]
+    struct Records(Mutex<Vec<(crate::core::LogLevel, String)>>);
+
+    impl crate::context::HostLog for Records {
+        fn write(&self, record: &crate::context::LogRecord) {
+            locked(&self.0).push((record.level, record.text.clone()));
+        }
+    }
+
+    #[test]
+    fn an_unexpected_end_of_an_exports_connection_is_logged_as_a_warning() {
+        let records = Arc::new(Records::default());
+        let mut options = crate::program::RunHostOptions::new("", "", "");
+        options.log = Some(records.clone());
+        let mut shared = Shared::of_host(mirrors::tests::core_host());
+        Arc::get_mut(&mut shared).expect("nobody else holds it").log = ProgramLog::of(&options);
+
+        // SAFETY: the context is a `Shared` and the detail a text, both alive during the call.
+        unsafe {
+            on_ended(
+                Arc::as_ptr(&shared).cast_mut().cast(),
+                7,
+                1,
+                header_number("WHY_PROTOCOL"),
+                c"a record of no kind".as_ptr(),
+            );
+        }
+
+        assert_eq!(
+            *locked(&records.0),
+            [(
+                crate::core::LogLevel::WARNING,
+                "A connection to an export ended: a record of no kind".to_owned()
+            )]
+        );
     }
 
     /// A crossing of `state` whose driver is gone, its mirror worker the thread `worker`.
