@@ -2,7 +2,6 @@
 //! signal ending its run, and a running host answering the service a plugin registered.
 
 mod ending;
-mod loaded;
 #[path = "../support/mod.rs"]
 mod support;
 mod terminate;
@@ -242,10 +241,10 @@ fn a_run_has_unloaded_its_core_when_it_ended() {
     );
     options.arguments = vec![directory.to_string_lossy().into_owned()];
     let running = start_host(options);
-    assert!(loaded::is_loaded(&core), "the run loaded no core");
+    assert!(support::loaded::is_loaded(&core), "the run loaded no core");
     let (tell, told) = std::sync::mpsc::channel();
     running.ended().on_settled(move |_| {
-        let _ = tell.send(loaded::is_loaded(&core));
+        let _ = tell.send(support::loaded::is_loaded(&core));
     });
     assert_eq!(running.stop().wait(), 6);
     assert_eq!(told.recv(), Ok(false), "the core was still loaded");

@@ -32,7 +32,7 @@ use crate::context::{
     PluginEvent, Revocation, ServiceRegistration, ServiceWatcher, Settle, Want, WantLimits,
     Watching, address_of, pending,
 };
-use crate::core::binary::SharedLibrary;
+use crate::core::binary::{PluginRefusal, SharedLibrary};
 use crate::core::{
     Answer, DescribedDefinition, Handle, LibraryBinary, LogLevel, Number, Refusal, panic_text,
 };
@@ -918,20 +918,10 @@ impl Host {
             return Err(Answer::Destroyed);
         }
         let symbol = symbol.unwrap_or(DEFAULT_ENTRY_SYMBOL);
-        let library = SharedLibrary::open(path).ok_or_else(|| {
-            Answer::Mistake(format!(
-                "{} names no library this process can load",
-                path.display()
-            ))
-        })?;
         let name = CString::new(symbol)
             .map_err(|_| Answer::Mistake(format!("the entry symbol {symbol:?} holds a NUL")))?;
-        let address = library.symbol(&name).ok_or_else(|| {
-            Answer::Mistake(format!(
-                "{} exports no entry symbol {symbol}",
-                path.display()
-            ))
-        })?;
+        let (library, address) = SharedLibrary::open_plugin(path, &name)
+            .map_err(|refusal| refused(&refusal, path, symbol))?;
         // SAFETY: an entry symbol is `const SeamEntry *f(void)`, as `export_entry!` writes it.
         let table = unsafe {
             std::mem::transmute::<*mut c_void, unsafe extern "C" fn() -> *const SeamEntry>(address)(
@@ -950,6 +940,15 @@ impl Host {
             contexts: Mutex::new(HashMap::new()),
         }))
     }
+}
+
+fn refused(refusal: &PluginRefusal, path: &Path, symbol: &str) -> Answer {
+    let path = path.display();
+    Answer::Mistake(match refusal {
+        PluginRefusal::NotALibrary => format!("{path} names no library this process can load"),
+        PluginRefusal::PathTooLong => format!("{path} is too long a path to load a plugin by"),
+        PluginRefusal::NoSymbol => format!("{path} exports no entry symbol {symbol}"),
+    })
 }
 
 /// Hands the plugin the host's objects table, where its entry table takes one.

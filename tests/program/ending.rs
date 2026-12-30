@@ -190,7 +190,7 @@ impl Leaving {
         assert!(said.contains(&warned), "{said:?}");
     }
 
-    /// The child ends with its run's code before its bound.
+    /// The child ends with its run's code before its bound, with nothing left that has to be waited for.
     fn expect_the_runs_own_end(&mut self) {
         let (ended, after, said) = self.end();
         assert_eq!(
@@ -198,7 +198,7 @@ impl Leaving {
             Some(RUN_EXIT),
             "after {after:?}, {said:?}"
         );
-        assert!(!said.contains("did not end within"), "{said:?}");
+        assert!(!said.contains("so its process is ended"), "{said:?}");
     }
 }
 
@@ -272,6 +272,17 @@ fn what_a_plugin_left_in_the_c_librarys_output_is_written_out() {
     assert!(written.contains('!'), "{written:?}");
 }
 
+/// @implNote only Windows unloads a plugin's library, so nothing of one that hangs while it unloads runs elsewhere.
+#[cfg(not(windows))]
+#[test]
+fn a_plugins_library_that_would_never_unload_does_not_keep_the_run() {
+    for leaves in ["lingering", "unloading"] {
+        Leaving::start(&format!("{leaves}-kept"), leaves, SERVES, LONGER_BOUND)
+            .ask()
+            .expect_the_runs_own_end();
+    }
+}
+
 /// Libraries whose unloading hangs or takes long.
 ///
 /// @implNote macOS never unloads a library that has thread-locals, as every one of Rust's standard library has.
@@ -310,6 +321,8 @@ mod unloading {
         let _ = std::fs::remove_dir_all(&declarations);
     }
 
+    /// @implNote only Windows unloads a plugin's library, here and below.
+    #[cfg(windows)]
     #[test]
     fn a_plugins_library_that_never_unloads_has_no_longer_than_the_bound_leaves() {
         let mut run = Leaving::start("lingering", "lingering", SERVES, BOUND).ask();
@@ -320,6 +333,7 @@ mod unloading {
         assert!(run.has_stopped());
     }
 
+    #[cfg(windows)]
     #[test]
     fn a_plugins_library_that_never_unloads_costs_a_long_bound_two_seconds() {
         Leaving::start("lingering-long", "lingering", SERVES, LONGER_BOUND)
@@ -329,8 +343,6 @@ mod unloading {
             );
     }
 
-    /// @implNote only Windows unloads the test plugin that early: on Linux a thread that ran a Rust library's code keeps
-    /// that library loaded until the thread ends, and the run's own thread is one.
     #[cfg(windows)]
     #[test]
     fn a_plugins_library_that_hangs_before_the_host_unloads_its_own_costs_a_long_bound_two_seconds()

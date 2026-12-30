@@ -57,6 +57,17 @@ fn in_turn(close: impl FnOnce() -> bool) -> bool {
     is_closed
 }
 
+/// How often a plugin's library is opened while other files take its place.
+const TRIES: usize = 16;
+
+/// Why a plugin's library is not opened.
+pub(crate) enum PluginRefusal {
+    NotALibrary,
+    #[cfg_attr(windows, allow(dead_code))]
+    PathTooLong,
+    NoSymbol,
+}
+
 /// An open shared library, closed when dropped or by [`SharedLibrary::close`].
 pub(crate) struct SharedLibrary {
     handle: *mut c_void,
@@ -75,6 +86,28 @@ impl SharedLibrary {
         }
         let handle = platform::open(path)?;
         Some(SharedLibrary { handle })
+    }
+
+    /// Opens the plugin's library that is at `path` now, though one that was there before may still be mapped, and
+    /// answers it with the address of its `symbol`. A thread that ran its code may end after its close.
+    pub(crate) fn open_plugin(
+        path: &Path,
+        symbol: &CStr,
+    ) -> Result<(SharedLibrary, *mut c_void), PluginRefusal> {
+        for _ in 0..TRIES {
+            let name = platform::plugin_name(path)?;
+            let library =
+                SharedLibrary::open(Path::new(&name)).ok_or(PluginRefusal::NotALibrary)?;
+            let is_replaced = platform::plugin_name(path)? != name;
+            if is_replaced {
+                continue;
+            }
+            let address = library.symbol(symbol).ok_or(PluginRefusal::NoSymbol)?;
+            if platform::keep_mapped(&name, library.handle) {
+                return Ok((library, address));
+            }
+        }
+        Err(PluginRefusal::NotALibrary)
     }
 
     /// The address of the exported symbol `name`, or `None` when the library exports none of that name.

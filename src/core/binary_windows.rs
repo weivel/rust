@@ -1,8 +1,10 @@
 //! The library calls on `LoadLibraryW`, `GetProcAddress` and `FreeLibrary`.
 
-use std::ffi::{CStr, c_char, c_int, c_void};
+use std::ffi::{CStr, OsStr, OsString, c_char, c_int, c_void};
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
+
+use super::PluginRefusal;
 
 const SEM_FAILCRITICALERRORS: u32 = 0x0001;
 
@@ -40,6 +42,16 @@ pub(super) fn open(path: &Path) -> Option<*mut c_void> {
         handle
     };
     (!handle.is_null()).then_some(handle)
+}
+
+/// Nothing to do: Windows tells no library it unloaded of a thread's end.
+pub(super) fn keep_mapped(_name: &OsStr, _handle: *mut c_void) -> bool {
+    true
+}
+
+/// `path` itself, since a library that was let go of is unloaded.
+pub(super) fn plugin_name(path: &Path) -> Result<OsString, PluginRefusal> {
+    Ok(path.as_os_str().to_owned())
 }
 
 pub(super) fn find(handle: *mut c_void, name: &CStr) -> *mut c_void {

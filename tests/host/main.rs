@@ -8,8 +8,12 @@ mod arity;
 mod carried;
 mod descriptions;
 mod json;
+#[cfg(unix)]
+mod let_go;
 mod libraries;
 mod offers;
+#[cfg(unix)]
+mod opening;
 mod races;
 mod seam;
 

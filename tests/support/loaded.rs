@@ -23,9 +23,21 @@ unsafe extern "C" {
 }
 
 #[cfg(unix)]
+const LAZY: std::ffi::c_int = 1;
+
+/// Loads the library for as long as the process lives.
+#[cfg(unix)]
+pub fn load_for_good(library: &Path) {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(library.as_os_str().as_bytes()).expect("a path has no NUL");
+    // SAFETY: the path lives across the call, and what the call answers is never given back.
+    let loaded = unsafe { dlopen(path.as_ptr(), LAZY) };
+    assert!(!loaded.is_null(), "{} loads", library.display());
+}
+
+#[cfg(unix)]
 pub fn is_loaded(library: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
-    const LAZY: std::ffi::c_int = 1;
     const ONLY_IF_LOADED: std::ffi::c_int = if cfg!(target_os = "macos") { 0x10 } else { 4 };
     let path = std::ffi::CString::new(library.as_os_str().as_bytes()).expect("a path has no NUL");
     // SAFETY: the path lives across the call, and what the call answers is given back at once.
