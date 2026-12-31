@@ -7,7 +7,7 @@ permissions:
 
 jobs:
   test:
-    uses: naula/workflows/.github/workflows/test.yml@main
+    uses: naula/workflows/.github/workflows/test.yml@wip/format-4-build
     with:
       toolchains: cmake cargo
       runners: '["ubuntu-latest","windows-latest","macos-latest"]'
@@ -20,7 +20,7 @@ jobs:
       cargo_args: '--locked'
 
   benchmarks:
-    uses: naula/workflows/.github/workflows/test.yml@main
+    uses: naula/workflows/.github/workflows/test.yml@wip/format-4-build
     with:
       toolchains: cmake cargo
       runners: '["ubuntu-latest","windows-latest","macos-latest"]'

@@ -7,7 +7,7 @@ permissions:
 
 jobs:
   drift:
-    uses: naula/workflows/.github/workflows/drift.yml@main
+    uses: naula/workflows/.github/workflows/drift.yml@wip/format-4-build
     with:
       kit_path: siblings/conformance
       role: rust
