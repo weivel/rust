@@ -1,5 +1,5 @@
 {
-  "format": 3,
+  "format": 4,
   "name": "rust",
   "description": "The Rust language implementation of weivel: it loads the C core its caller names and decides nothing itself.",
   "topics": [
@@ -9,7 +9,10 @@
     {
       "id": "git:8f2dedf283e6b152c703cce2dff8e6bb30f589ba",
       "at": [
-        "github:1426141679"
+        {
+          "url": "https://github.com/weivel/conformance.git",
+          "number": "github:1426141679"
+        }
       ],
       "standards": [
         {
@@ -21,7 +24,10 @@
     {
       "id": "git:48f4f179323bba14d0bbde60183da7c9d50acdbb",
       "at": [
-        "github:1455223370"
+        {
+          "url": "https://github.com/weivel/core.git",
+          "number": "github:1455223370"
+        }
       ],
       "standards": [
         {
@@ -33,7 +39,10 @@
     {
       "id": "git:d343862b1b1c21340122e4cc3c30793431ffad22",
       "at": [
-        "github:1456093642"
+        {
+          "url": "https://github.com/weivel/standard.git",
+          "number": "github:1456093642"
+        }
       ],
       "standards": [
         {
@@ -47,7 +56,10 @@
     {
       "id": "git:48f4f179323bba14d0bbde60183da7c9d50acdbb",
       "at": [
-        "github:1455223370"
+        {
+          "url": "https://github.com/weivel/core.git",
+          "number": "github:1455223370"
+        }
       ],
       "commit": "536ddaae53c1aec389356eff300286fc44a5bc5e",
       "path": "siblings/core"
@@ -55,7 +67,10 @@
     {
       "id": "git:d343862b1b1c21340122e4cc3c30793431ffad22",
       "at": [
-        "github:1456093642"
+        {
+          "url": "https://github.com/weivel/standard.git",
+          "number": "github:1456093642"
+        }
       ],
       "commit": "91eca22c5efd33320a17048c2667fb6d34f68c9a",
       "path": "siblings/standard"
@@ -63,15 +78,21 @@
     {
       "id": "git:8f2dedf283e6b152c703cce2dff8e6bb30f589ba",
       "at": [
-        "github:1426141679"
+        {
+          "url": "https://github.com/weivel/conformance.git",
+          "number": "github:1426141679"
+        }
       ],
-      "commit": "ad53855333cab5f7d9a57912124e0aed5e99f4a6",
+      "commit": "fb960d5f3b915bf35c255c1fe439f344ed85ce0e",
       "path": "siblings/conformance"
     },
     {
       "id": "git:c6dddbd02bad9654ed58cdb0feb360934d105dec",
       "at": [
-        "github:321154"
+        {
+          "url": "https://github.com/libffi/libffi.git",
+          "number": "github:321154"
+        }
       ],
       "commit": "0051b11c99779f8aa9ea912919c8421dea3e7a24",
       "path": "siblings/libffi"
