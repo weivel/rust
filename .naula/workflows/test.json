@@ -1,0 +1,102 @@
+{
+  "jobs": {
+    "change": {
+      "on": {
+        "push": [
+          "any"
+        ],
+        "pull": true,
+        "manual": true
+      },
+      "does": "check"
+    },
+    "test": {
+      "on": {
+        "push": [
+          "any"
+        ],
+        "pull": true,
+        "manual": true
+      },
+      "needs": [
+        "change"
+      ],
+      "systems": [
+        "linux-x64",
+        "windows-x64",
+        "macos-arm64"
+      ],
+      "minutes": 60,
+      "siblings": true,
+      "tools": {
+        "cmake": "4.4.4"
+      },
+      "run": [
+        [
+          "cargo",
+          "run",
+          "-p",
+          "native",
+          "--locked"
+        ],
+        [
+          "cargo",
+          "test",
+          "--workspace",
+          "--locked"
+        ]
+      ]
+    },
+    "benchmarks": {
+      "on": {
+        "push": [
+          "any"
+        ],
+        "pull": true,
+        "manual": true
+      },
+      "needs": [
+        "change"
+      ],
+      "systems": [
+        "linux-x64",
+        "windows-x64",
+        "macos-arm64"
+      ],
+      "minutes": 60,
+      "siblings": true,
+      "tools": {
+        "cmake": "4.4.4"
+      },
+      "run": [
+        [
+          "cargo",
+          "run",
+          "-p",
+          "native",
+          "--locked"
+        ],
+        [
+          "cargo",
+          "test",
+          "--release",
+          "--test",
+          "benchmarks",
+          "--locked"
+        ]
+      ]
+    },
+    "neutral": {
+      "on": {
+        "push": [
+          "any"
+        ],
+        "pull": true,
+        "manual": true
+      },
+      "history": true,
+      "login": "read",
+      "use": "neutral"
+    }
+  }
+}
