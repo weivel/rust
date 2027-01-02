@@ -1,0 +1,51 @@
+{
+  "format": 1,
+  "naula": "22df427e8859a6b6380b928bb471b3c5f4737050",
+  "shared": {
+    "neutral": {
+      "id": "git:66ee60af47df55119f00b9c1179a15c424cda79a",
+      "at": [{"url": "https://github.com/intisy/workflows.git", "number": "github:845030083"}],
+      "commit": "2daa7eb9529f2a94533b005a17d630937652e99a",
+      "path": "shared/neutral.json"
+    }
+  },
+  "jobs": {
+    "change": {
+      "on": { "push": ["any"], "pull": true, "manual": true },
+      "does": "check"
+    },
+    "test": {
+      "on": { "push": ["any"], "pull": true, "manual": true },
+      "needs": ["change"],
+      "systems": ["linux-x64", "windows-x64", "macos-arm64"],
+      "minutes": 60,
+      "siblings": true,
+      "tools": { "cmake": "4.4.4" },
+      "run": [["cargo", "run", "-p", "native", "--locked"], ["cargo", "test", "--workspace", "--locked"]]
+    },
+    "benchmarks": {
+      "on": { "push": ["any"], "pull": true, "manual": true },
+      "needs": ["change"],
+      "systems": ["linux-x64", "windows-x64", "macos-arm64"],
+      "minutes": 60,
+      "siblings": true,
+      "tools": { "cmake": "4.4.4" },
+      "run": [
+        ["cargo", "run", "-p", "native", "--locked"],
+        ["cargo", "test", "--release", "--test", "benchmarks", "--locked"]
+      ]
+    },
+    "neutral": {
+      "on": { "push": ["any"], "pull": true, "manual": true },
+      "history": true,
+      "login": "read",
+      "use": "neutral"
+    },
+    "promote": {
+      "on": { "push": ["development"] },
+      "needs": ["test", "benchmarks", "neutral"],
+      "marks": ["neutral"],
+      "does": "promote"
+    }
+  }
+}
